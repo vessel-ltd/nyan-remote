@@ -1,6 +1,6 @@
 // ★★ Teams (`/nyan-team` / docs/TEAM.md / 2026-11-19).
 //
-// One session (the leader: Claude Code or Codex) directs other sessions on this machine (the members: Claude Code,
+// One session (the leader: Claude Code, Codex or agy) directs other sessions on this machine (the members: Claude Code,
 // Codex or agy), across profiles. nyan carries every message both ways (2026-11-27 / docs/TEAM.md §10); this module
 // keeps who leads whom, lets the leader answer its members' approvals when the user chose so, and keeps the members'
 // turn-end pushes quiet.
@@ -28,13 +28,15 @@ export type TeamApprovalDuration = keyof typeof TEAM_APPROVAL_DURATIONS
 /** At most this many members (a leader reading eight threads is already a lot) */
 export const MAX_TEAM_MEMBERS = 8
 
-/** ★ agy (2026-11-22 / docs/TEAM.md §9): a member only so far (a lead is phase ③ / docs/TEAM.md §10) */
+/** ★ agy (2026-11-22 / docs/TEAM.md §9): a member, and a lead since phase ③ (2026-11-29 / docs/TEAM.md §10.7) */
 export type TeamTool = 'claude' | 'codex' | 'agy'
 
 /**
  * ★ The lead. A Claude lead is bound to its process instance (pid + start time); a Codex lead (2026-11-27 / docs/TEAM.md
  *   §10) to its row id (`codex-<home>-<thread>`): every Codex thread runs in the one shared daemon process, so there is
- *   no process of its own — the thread being listed by the daemon is its life.
+ *   no process of its own — the thread being listed by the daemon is its life. An agy lead (2026-11-29 / docs/TEAM.md
+ *   §10.7) is bound like a Claude lead: the agy process that showed the conversation (pid + start time), and that
+ *   process's own state file still naming the conversation.
  */
 export type TeamLeader =
   | {
@@ -45,6 +47,16 @@ export type TeamLeader =
       /** ★ Its profile directory (hooks from another profile with the same base name are not this leader / r6 medium #2) */
       configDir?: string
       /** The leader's process and its start time: the instance the team belongs to */
+      pid: number
+      procStart: string
+    }
+  | {
+      tool: 'agy'
+      /** The agy row id (`ag-<conversation>` / `AGY_PREFIX`) */
+      sessionId: string
+      account: string
+      configDir?: undefined
+      /** The agy process that showed the conversation when the team was made, and its start time */
       pid: number
       procStart: string
     }
@@ -62,6 +74,14 @@ export type TeamLeader =
 /** Whether the lead is a Codex thread */
 export function codexLed(team: Pick<Team, 'leader'>): boolean {
   return team.leader.tool === 'codex'
+}
+
+/**
+ * ★ Whether the lead takes notices only when idle, as a turn of its own (a Codex thread or an agy: no inbox — queued and
+ *   delivered on its next idle moment / docs/TEAM.md §10.3, §10.7)
+ */
+export function idleLed(team: Pick<Team, 'leader'>): boolean {
+  return team.leader.tool === 'codex' || team.leader.tool === 'agy'
 }
 
 export interface TeamMember {
@@ -126,6 +146,11 @@ export interface TeamDeps {
   /** The start time of a live process now (`null` = gone). ⚠️ Fresh, never cached (same as the inbox's last check) */
   procStart(pid: number): string | null | undefined
   sameProcStart(a: string, b: string): boolean
+  /**
+   * ★ Whether the agy process still shows the conversation (its own state file names it / an agy lead's life with
+   *   its instance). Absent = never (fail closed).
+   */
+  agyShows?(pid: number, sessionId: string): boolean
   /**
    * ★ Whether a Codex row is listed by its daemon now (a Codex lead's life). Absent = never (fail closed). ⚠️ "Not
    *   listed" is not "gone" (a line reconnecting lists nothing): a Codex lead's team is ended only by its thread closing
@@ -241,7 +266,9 @@ export function instanceState(pid: number, procStart: string, deps: TeamDeps): '
 export function leaderLive(team: Team, deps: TeamDeps): boolean {
   const l = team.leader
   if (l.tool === 'codex') return deps.codexListed?.(l.sessionId) ?? false
-  return instanceState(l.pid, l.procStart, deps) === 'same'
+  if (instanceState(l.pid, l.procStart, deps) !== 'same') return false
+  // ★ An agy lead: its process still shows the team's conversation (a `/new` or `/resume` on the PC moves it on)
+  return l.tool !== 'agy' || (deps.agyShows?.(l.pid, l.sessionId) ?? false)
 }
 
 /**
@@ -265,6 +292,10 @@ export function teamLedBy(
   if (state === 'unknown') return { ok: false, reason: 'not-this-leader' }
   // ⚠️ The CLI names the leader process it runs under; another process using the same session id is not the leader
   if (pid !== undefined && pid !== team.leader.pid) return { ok: false, reason: 'not-this-leader' }
+  // ★ An agy lead names its agy process every time, and that process must still show the team's conversation
+  if (team.leader.tool === 'agy' && (pid === undefined || !(deps.agyShows?.(team.leader.pid, team.leader.sessionId) ?? false))) {
+    return { ok: false, reason: 'not-this-leader' }
+  }
   return { ok: true, team }
 }
 
@@ -340,6 +371,24 @@ export type DelegateRefusal =
   | 'clipped'
   /** a subagent card still in its quiet period */
   | 'quiet'
+  /** ★ the card runs nyan's own team command (`create` most of all): never answered by a leader (codex review ③ r2) */
+  | 'team-command'
+
+/**
+ * ★ Whether a command runs nyan's own team command (any launcher of it, `nyan team …`, or the team script): a leader
+ *   answering it could make or end teams in the user's name — an agy member's `create` goes out of its sandbox only
+ *   through that approval (docs/TEAM.md §10.7). Broad on purpose: a false match only leaves the card to the human.
+ */
+export function runsNyanTeam(command: string): boolean {
+  // ⚠️ The card text is JSON: an escaped tab, newline or quote around `team` must not hide it (agy review ③ r3)
+  const plain = command.replace(/\\[tnr]/g, ' ').replace(/[\\'"`]/g, '')
+  return (
+    /nyan\S*\s+team\b/.test(plain) ||
+    /team\.mjs\b/.test(plain) ||
+    // our launchers, whatever follows them
+    /(?:antigravity-cli\/nyan-remote|agy-team\/cli|\.codex\/nyan-remote)\/nyan\b/.test(plain)
+  )
+}
 
 export function mayLeaderAnswer(
   team: Team,

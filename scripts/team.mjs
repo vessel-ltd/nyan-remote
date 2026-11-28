@@ -2,7 +2,8 @@
 // ★★ `nyan team …` — a leader session directs member sessions (docs/TEAM.md / skill `/nyan-team`).
 //
 // Run by the leader's own shell tool (Claude Code, or Codex: 2026-11-27 / docs/TEAM.md §10 — Codex runs a copy of this file
-// from `<codex home>/.codex/nyan-remote/`, so it imports only what `scripts/install-skill.mjs` `COPY_FILES` copies). It talks to the agent over the team socket
+// from `<codex home>/.codex/nyan-remote/`, so it imports only what `scripts/install-skill.mjs` `COPY_FILES` copies; agy:
+// 2026-11-29 / §10.7 — a copy in `~/.gemini/antigravity-cli/nyan-remote/`). It talks to the agent over the team socket
 // (`~/.nyan-remote/team.sock` / `agent/src/teamSocket.ts`): only this OS user can open it, so no token is sent.
 // ⚠️ Who the caller is comes from Claude Code's environment (`CLAUDE_CODE_SESSION_ID`) and the nearest `claude`
 //    process above us (its pid binds the team to that process instance). The same user could fake both; the design
@@ -13,6 +14,9 @@ import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { privateDirProblem, privateDirReal } from '../agent/src/privateDir.ts'
+
+/** ★ The agy sandboxes' folder in the state directory (the agent's `teamSocket.ts` `AGY_TEAM_DIR`) */
+const AGY_TEAM_DIR = 'agy-team'
 import { request } from 'node:http'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -79,7 +83,8 @@ export function parentOf(pid, { readFile = readFileSync, run = execFileSync } = 
  * ★ Which session runs us: the nearest `claude` or `codex` process above us decides
  *   (a Codex started inside Claude also sees `CLAUDE_CODE_SESSION_ID` / measured 2026-11-18).
  * @returns `{ tool: 'claude', sessionId, pid }` (sessionId may be missing), `{ tool: 'codex', thread, home }` (from
- *          Codex's `CODEX_THREAD_ID` / `CODEX_HOME`; either may be missing), `{ tool: 'agy' }`,
+ *          Codex's `CODEX_THREAD_ID` / `CODEX_HOME`; either may be missing), `{ tool: 'agy', conversation, pid }` (from
+ *          `ANTIGRAVITY_CONVERSATION_ID`, which may be missing; `pid` is the agy process),
  *          `{ tool: 'terminal' }` (confirmed: walked to the top with neither above us), or undefined (could not tell)
  *          — r33 medium #2: only a confirmed terminal may use the human's commands
  */
@@ -94,8 +99,9 @@ export function callerOf(env = process.env, startPid = process.ppid, up = parent
     if (comm === 'codex' || comm.startsWith('codex-')) {
       return { tool: 'codex', ...(env.CODEX_THREAD_ID ? { thread: env.CODEX_THREAD_ID } : {}), ...(env.CODEX_HOME ? { home: env.CODEX_HOME } : {}) }
     }
-    // ★ agy (a member only): never a terminal, never the Claude above it (agy review)
-    if (comm === 'agy') return { tool: 'agy' }
+    // ★ agy: never a terminal, never the Claude above it (agy review). A lead since 2026-11-29 (docs/TEAM.md §10.7):
+    //   its conversation and its agy process (measured: the command's parent is the agy itself, outside its sandbox)
+    if (comm === 'agy') return { tool: 'agy', ...(env.ANTIGRAVITY_CONVERSATION_ID ? { conversation: env.ANTIGRAVITY_CONVERSATION_ID } : {}), pid }
     pid = p.ppid
   }
   return undefined
@@ -409,8 +415,24 @@ export function helpText() {
 export const MAX_FILE_BYTES = 64 * 1024
 
 /** ★ What a Codex lead does when its sandbox stops `nyan team` (docs/TEAM.md §10.2) */
-const SANDBOX_HINT = (cmd) =>
+/**
+ * ★ agy (2026-11-29 / docs/TEAM.md §10.7): every `nyan team …` runs inside its sandbox through the agy socket, except
+ *   `create`, which runs outside it (BypassSandbox) by the protected copy's path, approved by the user in agy
+ */
+const AGY_SANDBOX_HINT = (cmd) =>
   cmd === 'create'
+    ? t(
+        '  agy では、create だけは skill に書かれた ~/.gemini/antigravity-cli/nyan-remote/nyan team create … を、sandbox の外での実行（BypassSandbox）として頼んでください（利用者が agy で1回承認します）。',
+        '  In agy, run create alone by the path the skill gives (~/.gemini/antigravity-cli/nyan-remote/nyan team create …), asked to run outside the sandbox (BypassSandbox): the user approves it once in agy.',
+      )
+    : t(
+        '  agy では、create 以外は skill に書かれた ~/.nyan-remote/agy-team/cli/nyan team … を、sandbox の中で（いつもどおり）実行してください。nyan update が入れる許可で、sandbox の中から nyan に届きます（入れたあとは agy を開き直す）。',
+        '  In agy, run everything but create by the path the skill gives (~/.nyan-remote/agy-team/cli/nyan team …), inside the sandbox as usual: the permission nyan update writes lets it reach nyan from there (restart agy after it is written).',
+      )
+const SANDBOX_HINT = (cmd, tool = 'codex') =>
+  tool === 'agy'
+    ? AGY_SANDBOX_HINT(cmd)
+    : cmd === 'create'
     ? // ★ An approved create still runs inside the sandbox (its rule only asks / measured 2026-11-28): escalate it once
       t(
         '  Codex の sandbox の中で動きました。create は、skill に書かれた絶対パス（~/.codex/.codex/nyan-remote/nyan team create …）で、それだけを1つのコマンドとして、最初から sandbox の外での実行（sandbox_permissions: "require_escalated"）として頼んでください。nyan の許可のルールが create のたびに利用者に聞くので、承認は1回で済みます。',
@@ -471,28 +493,109 @@ export async function main(argv, { env = process.env, out = console.log, err = c
     return cmd ? 0 : 2
   }
   const dir = stateDirOf(env)
+  const caller = injected === undefined ? callerOf(env) : injected
+  // ★★ Inside agy's sandbox (docs/TEAM.md §10.7): no agy above us (the sandbox hides the host's processes), agy's
+  //    conversation in the environment ⇒ the agy socket (mounted read-only into the sandbox), and a proof first
+  const agySandbox = !!env.ANTIGRAVITY_CONVERSATION_ID && caller?.tool !== 'agy' && caller?.tool !== 'claude' && caller?.tool !== 'codex'
+  if (agySandbox) return agySandboxMain(cmd, rest, dir, env, out, err)
   // ⚠️ Connect at the directory's checked **real** path (never through a link that could be swapped / r2 high #2)
   const checked = privateDirReal(dir)
-  const caller = injected === undefined ? callerOf(env) : injected
   if (!checked.ok) {
     err(t(`✗ 状態ディレクトリを使えません（${checked.problem}）: ${dir}`, `✗ The state directory cannot be used (${checked.problem}): ${dir}`))
     // ★ Inside Codex's sandbox the folders look foreign (measured: "/ can be changed by someone else")
-    if (caller?.tool === 'codex') err(SANDBOX_HINT(cmd))
+    if (caller?.tool === 'codex' || caller?.tool === 'agy') err(SANDBOX_HINT(cmd, caller.tool))
     return 1
   }
   const sock = join(checked.real, SOCKET_NAME)
-  // ⚠️ The socket itself: a real socket owned by this user, never followed through a link (r29 medium #2 — the agent
-  //    refuses such a leftover; the CLI must not trust it either)
+  if (!genuineSocket(sock, err)) return 1
+  return run(cmd, rest, sock, caller, undefined, out, err)
+}
+
+/**
+ * ⚠️ The socket itself: a real socket owned by this user, never followed through a link (r29 medium #2 — the agent
+ *    refuses such a leftover; the CLI must not trust it either). Absent ⇒ fine here (the connect reports it).
+ */
+function genuineSocket(sock, err) {
   try {
     const st = lstatSync(sock)
     const uid = process.getuid?.()
     if (!st.isSocket() || (uid !== undefined && st.uid !== uid)) {
       err(t(`✗ チームのソケットが本物ではありません（リンクか他人のもの）: ${sock}`, `✗ The team socket is not genuine (a link, or someone else's): ${sock}`))
-      return 1
+      return false
     }
   } catch {
     // absent: the connect below reports "cannot reach the agent"
   }
+  return true
+}
+
+/**
+ * ★ An agy lead inside its sandbox: the agy socket (`<state>/agy-team/team.sock`), and its conversation proven by the
+ *   code the agent writes into that conversation's own folder (only its sandbox can read it). `create` never here.
+ */
+async function agySandboxMain(cmd, rest, dir, env, out, err) {
+  if (cmd === 'create') {
+    err(t('✗ create は sandbox の中では動きません', '✗ create does not run inside the sandbox'))
+    err(SANDBOX_HINT(cmd, 'agy'))
+    return 1
+  }
+  if (cmd === 'list' || cmd === 'disband' && rest.some((a) => !a.startsWith('--'))) {
+    err(t('✗ list と disband <team id> は、人が普通の端末から打つものです（セッションの中では status と disband）', '✗ list and disband <team id> are for a person at a plain terminal (inside a session use status and disband)'))
+    return 1
+  }
+  // ★ The copy that runs here sits in `<agy folder>/cli/scripts/`: its own place names the folder the permission
+  //   mounts (agy review ③ r3: a linked $HOME, or a state directory set only for the agent, gave another path)
+  const here = fileURLToPath(import.meta.url)
+  const tail = `/${AGY_TEAM_DIR}/cli/scripts/team.mjs`
+  const adir = here.endsWith(tail) ? here.slice(0, -tail.length + AGY_TEAM_DIR.length + 1) : join(dir, AGY_TEAM_DIR)
+  // ⚠️ The folder the permission mounts: a real folder of ours, closed to others (inside the sandbox its parents are
+  //    agy's scaffolding, so only this folder is checked)
+  try {
+    const st = lstatSync(adir)
+    const uid = process.getuid?.()
+    if (!st.isDirectory() || (uid !== undefined && st.uid !== uid) || (st.mode & 0o022) !== 0) throw new Error('not ours')
+  } catch {
+    err(t(`✗ agy から nyan に届く口が見えません（${adir}）`, `✗ nyan’s folder for agy is not visible here (${adir})`))
+    err(t('  nyan update で許可を入れて、agy を開き直してください', '  Run nyan update to write the permission, then restart agy'))
+    return 1
+  }
+  const sock = join(adir, SOCKET_NAME)
+  if (!genuineSocket(sock, err)) return 1
+  const conv = env.ANTIGRAVITY_CONVERSATION_ID
+  let proof
+  try {
+    // ★ Asked again when the code's file is gone (a parallel `nyan team` used the same code first: it is read once)
+    for (let attempt = 0; proof === undefined; attempt++) {
+      const res = await call(sock, 'POST', '/team/agy-proof', { agyConversation: conv })
+      if (res.status !== 200 || typeof res.json.file !== 'string') {
+        err(`✗ ${res.json.error ?? `HTTP ${res.status}`}`)
+        return 1
+      }
+      try {
+        // ⚠️ A small plain file of ours (never through a link)
+        const st = lstatSync(res.json.file)
+        if (!st.isFile() || st.size > 256) throw new Error('not a proof')
+        proof = readFileSync(res.json.file, 'utf8').trim()
+      } catch (e) {
+        if (e?.code !== 'ENOENT') throw e
+        if (attempt >= 2) {
+          err(t('✗ agent が書いた確認の合言葉がこの sandbox から読めません（nyan update のあと agy を開き直してください）', '✗ The code the agent wrote cannot be read from this sandbox (run nyan update, then restart agy)'))
+          return 1
+        }
+      }
+    }
+  } catch (e) {
+    const code = e?.code
+    if (code === 'ENOENT' || code === 'ECONNREFUSED') {
+      err(t('✗ agent のチームの口に繋がりません（agent が止まっているか、古い版です。nyan update / nyan status）', '✗ Cannot reach the agent’s team socket (the agent is stopped or too old: nyan update / nyan status)'))
+    } else err(`✗ ${e?.message ?? e}`)
+    return 1
+  }
+  return run(cmd, rest, sock, { tool: 'agy-sandbox' }, { agyConversation: conv, agyProof: proof }, out, err)
+}
+
+/** ★ One command, on a checked socket, as the caller (`who`: what names it to the agent; computed when undefined) */
+async function run(cmd, rest, sock, caller, given, out, err) {
   const { pos, opts } = parseArgs(rest)
   const json = opts.json === true
 
@@ -503,21 +606,29 @@ export async function main(argv, { env = process.env, out = console.log, err = c
     err(t('✗ list と disband <team id> は、人が普通の端末から打つものです（セッションの中では status と disband）', '✗ list and disband <team id> are for a person at a plain terminal (inside a session use status and disband)'))
     return 1
   }
-  if (!humanOnly) {
+  if (!humanOnly && given === undefined) {
     if (caller?.tool === 'codex' && !caller.thread) {
       err(t('✗ Codex のスレッドが分かりません（CODEX_THREAD_ID がありません。Codex の中から実行してください）', '✗ The Codex thread is unknown (no CODEX_THREAD_ID: run this inside Codex).'))
       return 1
     }
-    if (caller?.tool === 'agy') {
-      err(t('✗ agy はリーダーになれません（メンバーだけ）。Claude Code か Codex のセッションから使ってください。', '✗ agy cannot lead a team (it can only be a member). Use it from a Claude Code or Codex session.'))
+    if (caller?.tool === 'agy' && !caller.conversation) {
+      err(t('✗ agy の会話が分かりません（ANTIGRAVITY_CONVERSATION_ID がありません。agy の中から実行してください）', '✗ The agy conversation is unknown (no ANTIGRAVITY_CONVERSATION_ID: run this inside agy).'))
       return 1
     }
-    if (caller?.tool !== 'codex' && (caller?.tool !== 'claude' || !caller.sessionId)) {
-      err(t('✗ Claude Code か Codex のセッションの中から実行してください（人が端末から使えるのは list と disband <team id> だけ）', '✗ Run this inside a Claude Code or Codex session (from a plain terminal only list and disband <team id> work).'))
+    if (caller?.tool !== 'codex' && caller?.tool !== 'agy' && (caller?.tool !== 'claude' || !caller.sessionId)) {
+      err(t('✗ Claude Code・Codex・agy のセッションの中から実行してください（人が端末から使えるのは list と disband <team id> だけ）', '✗ Run this inside a Claude Code, Codex or agy session (from a plain terminal only list and disband <team id> work).'))
       return 1
     }
   }
-  const who = caller?.tool === 'codex' ? { codexThread: caller.thread, codexHome: caller.home } : caller ? { leader: caller.sessionId, pid: caller.pid } : {}
+  const who =
+    given ??
+    (caller?.tool === 'codex'
+      ? { codexThread: caller.thread, codexHome: caller.home }
+      : caller?.tool === 'agy'
+        ? { agyConversation: caller.conversation, pid: caller.pid }
+        : caller
+          ? { leader: caller.sessionId, pid: caller.pid }
+          : {})
 
   let res
   try {
@@ -657,7 +768,7 @@ export async function main(argv, { env = process.env, out = console.log, err = c
       err(t('✗ agent のチームの口に繋がりません（agent が止まっているか、古い版です。nyan update / nyan status）', '✗ Cannot reach the agent’s team socket (the agent is stopped or too old: nyan update / nyan status)'))
     } else if (code === 'EPERM' || code === 'EACCES') {
       err(t('✗ ソケットに繋ぐ権限がありません', '✗ Not permitted to open the socket'))
-      if (caller?.tool === 'codex') err(SANDBOX_HINT(cmd))
+      if (caller?.tool === 'codex' || caller?.tool === 'agy') err(SANDBOX_HINT(cmd, caller.tool))
     } else {
       err(`✗ ${e?.message ?? e}`)
     }

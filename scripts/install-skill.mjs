@@ -92,6 +92,40 @@ export function codexSkill(src, entry) {
 }
 
 /**
+ * ★ The agy copy of the skill (2026-11-29 / docs/TEAM.md §10.7): the shared text, with the command path and the one way
+ *   agy runs it (outside its sandbox, asked for every time) said right under the mark line
+ */
+export function agySkill(src, createEntry, entry) {
+  const text = src.toString('utf8')
+  const lines = text.split('\n')
+  const at = lines.findIndex((l) => l.startsWith(`${MARK} — `))
+  if (at < 0) return src
+  const note = [
+    '',
+    `> **On this machine, in agy, the command is \`${entry} team …\`**, run inside the sandbox as usual (never plain`,
+    '> `nyan team`): wherever this skill says `nyan team`, type that path instead.',
+    `> **\`create\` alone is \`${createEntry} team create …\`**, asked to run **outside the sandbox** (BypassSandbox):`,
+    '> the user approves it once in agy.',
+  ]
+  lines.splice(at + 1, 0, ...note)
+  return Buffer.from(lines.join('\n'))
+}
+
+/** ★ agy's data folder (`~/.gemini/antigravity-cli`) when agy is installed: a real folder (never through a link) */
+export function agyRootOf(home) {
+  const root = join(home, '.gemini', 'antigravity-cli')
+  try {
+    for (const p of [join(home, '.gemini'), root]) {
+      const st = lstatSync(p)
+      if (st.isSymbolicLink() || !st.isDirectory()) return { root, fit: false }
+    }
+    return { root, fit: true }
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * ★★ Where the copy and its launcher go, in each Codex home: `<codex home>/.codex/nyan-remote`. Codex keeps only a
  *   writable root's **direct** `.codex` read-only (codex-rs `default_read_only_subpaths_for_writable_root`, 0.172.0;
  *   codex review ② r3 #2): with `~/.codex` itself opened as the workspace (editing Codex's settings), a copy directly
@@ -107,28 +141,56 @@ export const LAUNCHER = 'nyan'
 export const COPY_FILES = ['scripts/team.mjs', 'scripts/lib/lang.mjs', 'agent/src/privateDir.ts', 'shared/i18n.ts']
 /** ⚠️ The launcher's second line: what makes the folder ours (never translated / CLAUDE.md §1.9) */
 export const LAUNCHER_MARK = '# nyan-remote:managed — Codex lead launcher'
+/** ⚠️ The same for the agy copy that runs outside agy's sandbox (`create` only / 2026-11-29 / docs/TEAM.md §10.7) */
+export const AGY_LAUNCHER_MARK = '# nyan-remote:managed — agy lead launcher'
+/** ⚠️ The same for the agy copy that runs inside agy's sandbox (every other command) */
+export const AGY_SANDBOX_LAUNCHER_MARK = '# nyan-remote:managed — agy sandbox launcher'
+/** ★ Where that copy goes: in the agy sandboxes' folder of the state directory (mounted read-only into the sandbox) */
+export const AGY_SANDBOX_DIR = 'agy-team/cli'
 /** The environment the team command keeps (everything else is dropped: `NODE_OPTIONS` and the like never reach node) */
 export const KEPT_ENV = ['HOME', 'CODEX_THREAD_ID', 'CODEX_HOME', 'NYAN_REMOTE_STATE_DIR', 'NYAN_LANG', 'LC_ALL', 'LC_MESSAGES', 'LANG']
+/** ★ agy's: its conversation id instead of Codex's (agy lets `env X=… <path>` through its permission too / measured) */
+export const AGY_KEPT_ENV = ['HOME', 'ANTIGRAVITY_CONVERSATION_ID', 'NYAN_REMOTE_STATE_DIR', 'NYAN_LANG', 'LC_ALL', 'LC_MESSAGES', 'LANG']
+/** ★ Where the agy copy goes: in agy's own data folder, which agy's sandbox hides and its file tools refuse to write */
+export const AGY_LAUNCHER_DIR = 'nyan-remote'
 
 const SAFE_PATH = /^[A-Za-z0-9._/+-]+$/
 
 /** ★ The launcher: `team` only, the pinned node, the copy, a cleaned environment (paths are safe characters) */
-export function launcherText(node, dir) {
-  const keep = KEPT_ENV.map((k) => `\${${k}+"${k}=$${k}"}`).join(' ')
+export function launcherText(node, dir, kind = 'codex', state) {
+  // ★ agy's copies name the state folder they were placed for (codex review ③ r5: an agent's own NYAN_REMOTE_STATE_DIR
+  //   is not in agy's shell, and the two copies then looked in two places)
+  const keep = (kind === 'codex' ? KEPT_ENV : AGY_KEPT_ENV)
+    .filter((k) => !(state && k === 'NYAN_REMOTE_STATE_DIR'))
+    .map((k) => `\${${k}+"${k}=$${k}"}`)
+    .concat(state ? [`NYAN_REMOTE_STATE_DIR='${state}'`] : [])
+    .join(' ')
+  const about =
+    kind === 'agy'
+      ? `# agy asks the user before it runs this file outside its sandbox (settings.json: permissions, ask): it runs
+# nyan-remote's team command ("create" only) from this folder, with this node and a cleaned environment.`
+      : kind === 'agy-sandbox'
+        ? `# agy runs this file inside its sandbox, where this folder is mounted read-only (settings.json: permissions): it
+# runs nyan-remote's team command, which reaches nyan through the socket next to this folder.`
+        : `# Codex's rule (rules/nyan-remote.rules) lets only this file out of its sandbox: it runs nyan-remote's team command
+# from this folder, with this node and a cleaned environment.`
   return `#!/bin/sh
-${LAUNCHER_MARK}. nyan update writes this folder; nyan uninstall removes it.
-# Codex's rule (rules/nyan-remote.rules) lets only this file out of its sandbox: it runs nyan-remote's team command
-# from this folder, with this node and a cleaned environment.
+${markOf(kind)}. nyan update writes this folder; nyan uninstall removes it.
+${about}
 [ "$1" = team ] || { echo 'nyan-remote: this command runs "team" only' >&2; exit 2; }
-shift
+${kind === 'agy' ? `[ "$2" = create ] || { echo 'nyan-remote: run every other team command inside the sandbox' >&2; exit 2; }\n` : ''}shift
 [ -x '${node}' ] || { echo 'nyan-remote: node is no longer at ${node}: run nyan update' >&2; exit 1; }
 exec /usr/bin/env -i PATH=/usr/bin:/bin ${keep} '${node}' '${dir}/scripts/team.mjs' "$@"
 `
 }
 
+function markOf(kind) {
+  return kind === 'agy' ? AGY_LAUNCHER_MARK : kind === 'agy-sandbox' ? AGY_SANDBOX_LAUNCHER_MARK : LAUNCHER_MARK
+}
+
 /** Ours = the launcher's first two lines */
-export function isOurLauncher(buf) {
-  return buf.toString('utf8').startsWith(`#!/bin/sh\n${LAUNCHER_MARK}.`)
+export function isOurLauncher(buf, kind = 'codex') {
+  return buf.toString('utf8').startsWith(`#!/bin/sh\n${markOf(kind)}.`)
 }
 
 /**
@@ -168,15 +230,15 @@ export function trustedNode(execPath, uid = process.getuid?.(), lstat = lstatSyn
 }
 
 /** The copy's files: `{ rel, bytes, mode }` (the launcher last) */
-export function copyContents(root, node, dir) {
+export function copyContents(root, node, dir, kind = 'codex', state) {
   const files = COPY_FILES.map((rel) => ({ rel, bytes: readFileSync(join(root, rel)), mode: 0o600 }))
   files.push({ rel: 'package.json', bytes: Buffer.from('{ "type": "module", "private": true }\n'), mode: 0o600 })
-  files.push({ rel: LAUNCHER, bytes: Buffer.from(launcherText(node, dir)), mode: 0o700 })
+  files.push({ rel: LAUNCHER, bytes: Buffer.from(launcherText(node, dir, kind, state)), mode: 0o700 })
   return files
 }
 
-/** What is in `<codex home>/.codex/nyan-remote` now: 'absent' | 'ours' | 'theirs' | 'link' */
-function launcherState(dir) {
+/** What is in `<codex home>/.codex/nyan-remote` (or the agy copy's folder) now: 'absent' | 'ours' | 'theirs' | 'link' */
+export function launcherState(dir, kind = 'codex') {
   let st
   try {
     st = lstatSync(dir)
@@ -187,7 +249,7 @@ function launcherState(dir) {
   try {
     const f = join(dir, LAUNCHER)
     if (!lstatSync(f).isFile()) return 'theirs'
-    return isOurLauncher(readFileSync(f)) ? 'ours' : 'theirs'
+    return isOurLauncher(readFileSync(f), kind) ? 'ours' : 'theirs'
   } catch {
     return 'theirs'
   }
@@ -268,32 +330,59 @@ export function sandboxTempRoots(env = process.env) {
  *   then swapped in. Only ours is replaced. @returns the launcher's path, or undefined (said why)
  */
 export function codexLauncher(codexHome, root, node) {
-  const dir = join(codexHome, LAUNCHER_DIR)
+  return placeCopy(join(codexHome, LAUNCHER_DIR), `${codexHome.split('/').pop()}/${LAUNCHER_DIR}`, root, node, 'codex', true)
+}
+
+/**
+ * ★ The agy copy (2026-11-29 / docs/TEAM.md §10.7): `<agy data folder>/nyan-remote` — measured on agy 1.5.19: its
+ *   sandbox shows only `bin` and `brain` of that folder, read-only (also with the home as the workspace), and its file
+ *   tools refuse to write there ("hardcoded system protection boundary rule"). The folder itself is agy's (never made).
+ */
+export function agyLauncher(agyRoot, root, node, state) {
+  return placeCopy(join(agyRoot, AGY_LAUNCHER_DIR), `antigravity-cli/${AGY_LAUNCHER_DIR}`, root, node, 'agy', false, state)
+}
+
+/**
+ * ★ The agy copy that runs **inside** agy's sandbox (every command but `create`): `<state>/agy-team/cli`, beside the agy
+ *   socket. The permission mounts `<state>/agy-team` read-only into every agy sandbox, so nothing there can change it.
+ */
+export function agySandboxLauncher(stateDirPath, root, node) {
+  return placeCopy(join(stateDirPath, AGY_SANDBOX_DIR), AGY_SANDBOX_DIR, root, node, 'agy-sandbox', true, stateDirPath)
+}
+
+/** Remove that copy (ours only) */
+export function removeAgySandboxLauncher(stateDirPath) {
+  return removeCopy(join(stateDirPath, AGY_SANDBOX_DIR), AGY_SANDBOX_DIR, 'agy-sandbox')
+}
+
+/** Place (or refresh) one copy and its launcher in `dir` (ours only). @returns the launcher's path, or undefined (said) */
+function placeCopy(dir, name, root, node, kind, makeParent, stateFolder) {
   const entry = join(dir, LAUNCHER)
-  const name = `${codexHome.split('/').pop()}/${LAUNCHER_DIR}`
+  const where = kind === 'codex' ? 'Codex' : 'agy'
   if (!SAFE_PATH.test(entry)) {
-    console.log(t(`⚠️ ${name} のパスに使えない文字があるので、Codex には置きません`, `⚠️ ${name} has characters the rule cannot carry, so nothing is placed in Codex`))
+    console.log(t(`⚠️ ${name} のパスに使えない文字があるので、${where} には置きません`, `⚠️ ${name} has characters the rule cannot carry, so nothing is placed in ${where}`))
     return undefined
   }
-  const bad = parentProblem(dirname(dir), true)
+  const bad = parentProblem(dirname(dir), makeParent)
   if (bad) {
     console.error(t(`✗ ${name} を置けません: ${bad}`, `✗ Cannot place ${name}: ${bad}`))
     return undefined
   }
-  const state = launcherState(dir)
+  const state = launcherState(dir, kind)
   if (state === 'theirs' || state === 'link') {
-    console.log(t(`⚠️ ${name} は nyan-remote のものではないので触りません（Codex には置きません）`, `⚠️ ${name} is not nyan-remote's, so it was left alone (nothing placed in Codex)`))
+    console.log(t(`⚠️ ${name} は nyan-remote のものではないので触りません（${where} には置きません）`, `⚠️ ${name} is not nyan-remote's, so it was left alone (nothing placed in ${where})`))
     return undefined
   }
   let files
   try {
-    files = copyContents(root, node, dir)
+    if (stateFolder !== undefined && !SAFE_PATH.test(stateFolder)) throw new Error(t('状態のフォルダのパスに使えない文字があります', 'the state folder’s path has characters a launcher cannot carry'))
+    files = copyContents(root, node, dir, kind, stateFolder)
   } catch (err) {
     console.error(t(`✗ チームのコマンドを写せません: ${err.message}`, `✗ Cannot copy the team command: ${err.message}`))
     return undefined
   }
   if (state === 'ours' && copyCurrent(dir, files)) {
-    console.log(t(`Codex 用の nyan team は最新です: ${name}`, `The Codex copy of nyan team is up to date: ${name}`))
+    console.log(t(`${where} 用の nyan team は最新です: ${name}`, `The ${where} copy of nyan team is up to date: ${name}`))
     return entry
   }
   const tmp = `${dir}.tmp.${process.pid}`
@@ -316,14 +405,22 @@ export function codexLauncher(codexHome, root, node) {
     console.error(t(`✗ ${name} を置けません: ${err.message}`, `✗ Cannot place ${name}: ${err.message}`))
     return undefined
   }
-  console.log(t(`Codex 用の nyan team を置きました: ${name}`, `Placed the Codex copy of nyan team: ${name}`))
+  console.log(t(`${where} 用の nyan team を置きました: ${name}`, `Placed the ${where} copy of nyan team: ${name}`))
   return entry
 }
 
 /** Remove the copy (ours only). @returns false on a failure (said) */
 export function removeCodexLauncher(codexHome) {
-  const dir = join(codexHome, LAUNCHER_DIR)
-  const name = `${codexHome.split('/').pop()}/${LAUNCHER_DIR}`
+  return removeCopy(join(codexHome, LAUNCHER_DIR), `${codexHome.split('/').pop()}/${LAUNCHER_DIR}`, 'codex')
+}
+
+/** Remove the agy copy (ours only). @returns false on a failure (said) */
+export function removeAgyLauncher(agyRoot) {
+  return removeCopy(join(agyRoot, AGY_LAUNCHER_DIR), `antigravity-cli/${AGY_LAUNCHER_DIR}`, 'agy')
+}
+
+function removeCopy(dir, name, kind) {
+  const where = kind === 'codex' ? 'Codex' : 'agy'
   // ⚠️ Never through a linked `.codex` (it could lead into someone's folder / r4 #2). Left as is and said — not a failure
   //    (r14 #2): with our rule gone, a copy behind it lets nothing out, and uninstall must go on
   const bad = parentProblem(dirname(dir), false)
@@ -332,7 +429,7 @@ export function removeCodexLauncher(codexHome) {
     console.log(t(`⚠️ ${name} はリンクの先（か他人も書けるフォルダ）なので触りません`, `⚠️ ${name} is behind a link (or in a folder others can change), so it was left alone`))
     return true
   }
-  const state = launcherState(dir)
+  const state = launcherState(dir, kind)
   if (state === 'absent') return true
   if (state !== 'ours') {
     console.log(t(`${name} は nyan-remote のものではないので残しました`, `${name} is not nyan-remote's, so it was kept`))
@@ -340,7 +437,7 @@ export function removeCodexLauncher(codexHome) {
   }
   try {
     rmSync(dir, { recursive: true })
-    console.log(t(`Codex 用の nyan team を外しました: ${name}`, `Removed the Codex copy of nyan team: ${name}`))
+    console.log(t(`${where} 用の nyan team を外しました: ${name}`, `Removed the ${where} copy of nyan team: ${name}`))
     return true
   } catch (err) {
     console.error(`✗ ${name}: ${err.message}`)
@@ -652,6 +749,62 @@ export function main(
     }
     places.push({ dir: join(home, 'skills', SKILL_NAME), name: `${home.split('/').pop()}/skills/${SKILL_NAME}`, src: removing ? src : codexSkill(src, entries.get(home)) })
   }
+  // ★ agy (2026-11-29 / docs/TEAM.md §10.7): the copy in agy's data folder, then the skill in `~/.gemini/config/skills`.
+  //   The permission that lets the copy out is written by `install-agy.mjs` (it owns agy's settings file), only while
+  //   our copy is there. ⚠️ No copy ⇒ no skill (it could not work), and an earlier one is taken out.
+  const agy = agyRootOf(homeReal)
+  const agySkillDir = join(homeReal, '.gemini', 'config', 'skills', SKILL_NAME)
+  const agySkillName = `.gemini/config/skills/${SKILL_NAME}`
+  const agyState = env.NYAN_REMOTE_STATE_DIR || join(homeReal, '.nyan-remote')
+  if (agy && !removing) {
+    const agyNode = trustedNode(nodePath)
+    let createEntry
+    let entry
+    if (!agy.fit) console.log(t('⚠️ ~/.gemini か ~/.gemini/antigravity-cli がリンクなので、agy をリーダーにする仕組みは置きません', '⚠️ ~/.gemini or ~/.gemini/antigravity-cli is a link, so the agy lead setup is not placed'))
+    else if (!agyNode || underSandboxTemp(agyNode, tmpRoots)) {
+      console.log(t(`⚠️ node（${nodePath}）が安全な場所にないので、agy には skill と許可を置きません`, `⚠️ node (${nodePath}) is not in a safe place, so the skill and the permission are not placed in agy`))
+    } else if (underSandboxTemp(agy.root, tmpRoots) || underSandboxTemp(agyState, tmpRoots) || !agyState.startsWith('/')) {
+      console.log(t('⚠️ agy のフォルダか状態のフォルダが一時フォルダの中なので、agy には置きません', '⚠️ The agy folder or the state folder is inside a temp folder, so nothing is placed in agy'))
+    } else {
+      createEntry = agyLauncher(agy.root, root, agyNode, agyState)
+      if (createEntry) {
+        try {
+          mkdirSync(agyState, { mode: 0o700 })
+        } catch {
+          // there already (its checks follow in placeCopy)
+        }
+      }
+      entry = createEntry ? agySandboxLauncher(agyState, root, agyNode) : undefined
+    }
+    // ⚠️ Both copies, or neither (the permission lines follow them: `install-agy.mjs`)
+    // ★ agy's global folder may not exist yet on a fresh agy (agy review): made here, one level, never through a link
+    const cfg = join(homeReal, '.gemini', 'config')
+    let cfgOk = false
+    if (createEntry && entry) {
+      try {
+        mkdirSync(cfg, { mode: 0o755 })
+      } catch {
+        // there already (checked below)
+      }
+      try {
+        const st = lstatSync(cfg)
+        cfgOk = st.isDirectory() && !st.isSymbolicLink()
+      } catch {
+        cfgOk = false
+      }
+      if (!cfgOk) console.log(t('⚠️ ~/.gemini/config がフォルダでない（リンクなど）ので、agy には skill を置きません', '⚠️ ~/.gemini/config is not a plain folder (a link, for example), so the skill is not placed in agy'))
+    }
+    if (createEntry && entry && cfgOk) places.push({ dir: agySkillDir, name: agySkillName, src: agySkill(src, createEntry, entry) })
+    else {
+      if (agy.fit) {
+        failed = true
+        // ⚠️ Through a linked ~/.gemini nothing is touched (a skill there is in someone's dotfiles)
+        places.push({ dir: agySkillDir, name: agySkillName, src: undefined, remove: true })
+        if (!removeAgyLauncher(agy.root)) revokeFailed = true
+      }
+      if (!removeAgySandboxLauncher(agyState)) revokeFailed = true
+    }
+  } else if (agy && removing && agy.fit) places.push({ dir: agySkillDir, name: agySkillName, src })
   // ⚠️⚠️ A home where no launcher could be placed now (node or the home not fit, a linked or foreign copy folder…) keeps
   //    no rule from an earlier run either (codex review ② r13 #1: a moved-and-linked `.codex/.codex` kept the old rule)
   if (!removing) for (const h of codexHomes) if (!entries.has(h) && !revoke.includes(h)) revoke.push(h)
@@ -714,6 +867,9 @@ export function main(
       if (removeCodexFeature(home) === 'failed') failed = true
     }
     if (codexHomes.length > 0) console.log(t('  開いている Codex は、開き直すと許可が外れます', '  Restart any open Codex to drop the rule'))
+    // ★ The agy copies (their permission lines were taken out by `install-agy.mjs --uninstall`, which runs first)
+    if (agy?.fit && !removeAgyLauncher(agy.root)) failed = true
+    if (!removeAgySandboxLauncher(agyState)) failed = true
   } else {
     for (const home of revoke) {
       if (!codexRule(home, true)) {

@@ -15,8 +15,13 @@ test('★★ the caller is the nearest claude/codex above us (a Codex started in
   // a confirmed plain terminal, and "cannot tell" (r33 medium #2)
   assert.deepEqual(callerOf(env, 10, tree({ 10: { ppid: 9, comm: 'bash' }, 9: { ppid: 1, comm: 'sshd' } })), { tool: 'terminal' })
   assert.equal(callerOf(env, 10, tree({ 10: { ppid: 9, comm: 'bash' } })), undefined)
-  // ★ agy (a member only): found before a Claude above it, and never a plain terminal (agy review 2026-11-22)
-  assert.deepEqual(callerOf(env, 10, tree({ 10: { ppid: 9, comm: 'bash' }, 9: { ppid: 8, comm: 'agy' }, 8: { ppid: 1, comm: 'claude' } })), { tool: 'agy' })
+  // ★ agy: found before a Claude above it, and never a plain terminal (agy review 2026-11-22); a lead since 2026-11-29:
+  //   its conversation (when agy gave one) and its agy process
+  assert.deepEqual(callerOf(env, 10, tree({ 10: { ppid: 9, comm: 'bash' }, 9: { ppid: 8, comm: 'agy' }, 8: { ppid: 1, comm: 'claude' } })), { tool: 'agy', pid: 9 })
+  assert.deepEqual(
+    callerOf({ ...env, ANTIGRAVITY_CONVERSATION_ID: '4f0fce22-4ad0-4cc8-bf85-01366cf0933c' }, 10, tree({ 10: { ppid: 9, comm: 'agy' }, 9: { ppid: 1, comm: 'bash' } })),
+    { tool: 'agy', conversation: '4f0fce22-4ad0-4cc8-bf85-01366cf0933c', pid: 10 },
+  )
   // node ← bash ← codex ← bash ← claude: Codex wins (it inherited CLAUDE_CODE_SESSION_ID)
   assert.deepEqual(
     callerOf(env, 10, tree({ 10: { ppid: 9, comm: 'bash' }, 9: { ppid: 8, comm: 'codex' }, 8: { ppid: 7, comm: 'bash' }, 7: { ppid: 1, comm: 'claude' } })),
@@ -331,4 +336,27 @@ test('★ the CLI never cuts its own output short: no process.exit (a long table
     .join('\n')
   assert.doesNotMatch(code, /process\.exit\(/)
   assert.match(code, /process\.exitCode = code/)
+})
+
+test('★ inside agy’s sandbox (its conversation in the environment, no agy above): create and the human’s commands are refused there; a missing agy folder says to update (2026-11-29)', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join: j } = await import('node:path')
+  const root = mkdtempSync(j(tmpdir(), 'nr-agy-cli-'))
+  const env = { HOME: root, NYAN_REMOTE_STATE_DIR: j(root, 'state'), ANTIGRAVITY_CONVERSATION_ID: '4f0fce22-4ad0-4cc8-bf85-01366cf0933c', NYAN_LANG: 'en' }
+  const said = []
+  const io = { env, out: (x) => said.push(x), err: (x) => said.push(x), caller: { tool: 'terminal' } }
+  try {
+    assert.equal(await main(['create', '--pick', 'ab12cd', '1'], io), 1)
+    assert.match(said.join('\n'), /BypassSandbox/)
+    said.length = 0
+    assert.equal(await main(['list'], io), 1)
+    assert.equal(await main(['disband', 'abcd1234'], io), 1)
+    assert.match(said.join('\n'), /plain terminal|普通の端末/)
+    said.length = 0
+    assert.equal(await main(['status'], io), 1)
+    assert.match(said.join('\n'), /nyan update/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

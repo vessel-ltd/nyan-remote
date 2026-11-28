@@ -10,14 +10,21 @@
 //    but two agents racing over the same leftover at the same instant are not arbitrated.
 // ⚠️ Codex's sandbox refuses Unix sockets as it refuses TCP (measured 2026-11-18): a Codex lead's `nyan team` runs
 //    outside it through the rule nyan update writes (docs/TEAM.md §10.2).
+// ★★ agy's sandbox is the other way round (2026-11-29 / docs/TEAM.md §10.7): a second socket, in its own folder
+//    (`<state>/agy-team/`), is mounted read-only into every agy sandbox by the permission nyan update writes, and an agy
+//    lead's `nyan team` runs **inside** its sandbox through it. ⚠️ Every agy sandbox can reach it ⇒ it serves only an agy
+//    lead's own routes (never `create`, `list` or `disband <id>`), and each caller proves its conversation first
+//    (`teamAgyProof`: a code only that conversation's sandbox can read).
 
-import { lstat, chmod, unlink } from 'node:fs/promises'
+import { lstat, chmod, mkdir, unlink } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { connect } from 'node:net'
 import { join } from 'node:path'
 import { t } from '../../shared/i18n.ts'
 import { HttpError, json, Router, type Ctx } from './router.ts'
 import {
+  AGY_SOCKET_LOGIN,
+  teamAgyProof,
   teamApprove,
   teamCandidates,
   teamCreate,
@@ -41,6 +48,30 @@ export function teamSocketPath(dir = stateDir()): string {
   return join(dir, TEAM_SOCKET_NAME)
 }
 
+/** ★ The agy sandboxes' folder (its socket, and the copy of the team command they run) */
+export const AGY_TEAM_DIR = 'agy-team'
+export function agyTeamDir(dir = stateDir()): string {
+  return join(dir, AGY_TEAM_DIR)
+}
+
+/**
+ * ★ The agy sandboxes' routes: an agy lead's own (never `create` — it goes out of the sandbox through agy's own
+ *   approval —, never the human's `list`), and the proof of a conversation every call starts with
+ */
+export function buildAgyTeamRouter(): Router {
+  const r = new Router()
+  r.post('/team/agy-proof', teamAgyProof)
+  r.get('/team/candidates', teamCandidates)
+  r.get('/team/status', teamStatus)
+  r.post('/team/send', teamSend)
+  r.get('/team/read', teamRead)
+  r.get('/team/pending', teamPending)
+  r.post('/team/approve', teamApprove)
+  r.post('/team/remove', teamRemove)
+  r.post('/team/disband', teamDisband)
+  return r
+}
+
 export function buildTeamRouter(): Router {
   const r = new Router()
   r.get('/team/candidates', teamCandidates)
@@ -62,8 +93,10 @@ export async function dirProblem(dir: string, uid = process.getuid?.()): Promise
 }
 
 const IDENTITY = { login: 'team-socket', deviceId: 'team-socket', via: 'local-hook' } as const
+/** ★ A request through the agy sandboxes' socket (the routes tell it by this login: `viaAgySocket`) */
+const AGY_IDENTITY = { login: AGY_SOCKET_LOGIN, deviceId: AGY_SOCKET_LOGIN, via: 'local-hook' } as const
 
-async function handle(router: Router, req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function handle(router: Router, req: IncomingMessage, res: ServerResponse, identity: Ctx['identity'] = IDENTITY): Promise<void> {
   try {
     const url = new URL(req.url ?? '/', 'http://team')
     const m = router.match(req.method ?? 'GET', url.pathname)
@@ -71,7 +104,7 @@ async function handle(router: Router, req: IncomingMessage, res: ServerResponse)
       json(res, 404, { error: 'not found' })
       return
     }
-    const ctx: Ctx = { req, res, url, params: m.params, identity: IDENTITY }
+    const ctx: Ctx = { req, res, url, params: m.params, identity }
     const result = await m.handler(ctx)
     if (!res.headersSent) json(res, 200, result ?? { ok: true })
   } catch (err) {
@@ -113,10 +146,20 @@ function answers(path: string): Promise<boolean> {
  * Open the team socket. Never throws: a problem is logged and the teams stay unavailable.
  * @returns the server (to close on shutdown), or undefined
  */
-export async function startTeamSocket(dir = stateDir()): Promise<Server | undefined> {
+export async function startTeamSocket(dir = stateDir(), kind: 'main' | 'agy' = 'main'): Promise<Server | undefined> {
   const warn = (why: string): undefined => {
-    console.warn(t(`[team] チームのソケットを開けません（${why}）。/nyan-team は使えません`, `[team] Cannot open the team socket (${why}). /nyan-team is unavailable.`))
+    if (kind === 'agy') {
+      console.warn(t(`[team] agy 用のチームのソケットを開けません（${why}）。agy はリーダーになれません`, `[team] Cannot open the agy team socket (${why}). agy cannot lead a team.`))
+    } else console.warn(t(`[team] チームのソケットを開けません（${why}）。/nyan-team は使えません`, `[team] Cannot open the team socket (${why}). /nyan-team is unavailable.`))
     return undefined
+  }
+  // ★ The agy folder is ours to make (private), inside the checked state directory
+  if (kind === 'agy') {
+    try {
+      await mkdir(dir, { mode: 0o700 })
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return warn(err instanceof Error ? err.message : String(err))
+    }
   }
   // ⚠️ Bound at the directory's **real** path (r2 high #2): a link on the given path could be swapped after the check
   const checked = privateDirReal(dir)
@@ -135,8 +178,8 @@ export async function startTeamSocket(dir = stateDir()): Promise<Server | undefi
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return warn(err instanceof Error ? err.message : String(err))
   }
-  const router = buildTeamRouter()
-  const server = createServer((req, res) => void handle(router, req, res))
+  const router = kind === 'agy' ? buildAgyTeamRouter() : buildTeamRouter()
+  const server = createServer((req, res) => void handle(router, req, res, kind === 'agy' ? AGY_IDENTITY : IDENTITY))
   try {
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject)
@@ -149,6 +192,10 @@ export async function startTeamSocket(dir = stateDir()): Promise<Server | undefi
   } catch (err) {
     server.close()
     return warn(err instanceof Error ? err.message : String(err))
+  }
+  if (kind === 'agy') {
+    console.log(t('[team] agy 用のチームのソケットを開きました', '[team] agy team socket open'))
+    return server
   }
   // ★ Delegations end on time even if nobody calls (`sweepTeamApprovals`)
   setInterval(() => void sweepTeamsNow().catch(() => undefined), 30_000).unref()

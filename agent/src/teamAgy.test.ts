@@ -83,7 +83,7 @@ test('★★ a member\'s "done" goes to the leader; the phone rings (and is retr
   // ★ told the leader with its last words: handled (1), no ring
   assert.equal(await agyMemberDone({ sessionId: AGY }, done, push, deps()), 1)
   assert.equal(pushes, 0)
-  assert.match(told[0]!, /m1[（ (]agy[）)][\s\S]*Sun Nov 22/)
+  assert.match(told[0]!, /m1[（ (]agy[^）)]*[）)][\s\S]*Sun Nov 22/)
   // ★ the leader not reached: the phone's own count comes back (0 ⇒ the notifier tries again)
   assert.equal(await agyMemberDone({ sessionId: AGY }, done, push, deps({ tell: async () => false })), 0)
   assert.equal(pushes, 1)
@@ -146,7 +146,7 @@ test('★★ an agy card raised again with a new key (a state rewrite) is announ
   agyCardsChanged(deps)
   await new Promise((res) => setTimeout(res, 30))
   assert.equal(told.length, 1)
-  assert.match(told[0]!, /m1 \(agy\)|m1（agy）/)
+  assert.match(told[0]!, /m1 \(agy[^)]*\)|m1（agy[^）]*）/)
   // ★ a notice that did not get through is tried again on the next change (agy review)
   const failing = { tell: async () => false, unique: async () => true }
   void waitForDecision({ ...card('agy:third#1'), origin: 'agy:other-call', subagent: {} }, () => {}, { toolInput: { command: 'date' }, requestedAt: Date.now(), agyPid: ME })
@@ -460,7 +460,7 @@ test('★★ safety net: a sent turn that ended unreported is told to the leader
   rig.clock += 1
   await agyTeamSafetyNet(deps)
   assert.equal(rig.told.length, 1)
-  assert.match(rig.told[0]!, /m1[（ (]agy[）)][\s\S]*all 3 done/)
+  assert.match(rig.told[0]!, /m1[（ (]agy[^）)]*[）)][\s\S]*all 3 done/)
   assert.doesNotMatch(rig.told[0]!, /\bold\b/)
   await looks()
   assert.equal(rig.told.length, 1, 'settled: never again')

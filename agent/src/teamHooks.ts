@@ -19,8 +19,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { firstSeenAt, isQuiet, onRequestOver, originOf, pendingWithMeta, setFirstSeenPin } from './permission.ts'
 import { codexLists, codexRowsNow, codexSend } from './codex/run.ts'
 import { MAX_SEND_BYTES } from '../../shared/types.ts'
-import { AGY_QUESTION_TOOL, agyChildQuestions, agyChildrenSettled, agyDir, agyBlockedWaits, agyLocksOfAsync, agyQuestionWaitAt, agyVisitedSince, conversationOf, defaultAgyDeps, readAgyPidFile, transcriptPathOf, type AgyFile } from './agy/sessions.ts'
-import { defaultAgyKeysDeps, findAgyTarget } from './agy/keys.ts'
+import { AGY_QUESTION_TOOL, agyChildQuestions, agyChildrenSettled, agyDir, agyBlockedWaits, agyLimited, agyLocksOfAsync, agyQuestionWaitAt, agyVisitedSince, conversationOf, defaultAgyDeps, readAgyPidFile, transcriptPathOf, type AgyFile } from './agy/sessions.ts'
+import { defaultAgyKeysDeps, findAgyTarget, sendToAgy, type AgySendFailure } from './agy/keys.ts'
 import { lastTurnStart, readTailRecords, TAIL_BYTES, turnEnd } from './agy/pending.ts'
 import {
   disbandTeam,
@@ -38,6 +38,8 @@ import {
   retirePreexisting,
   sweepTeams,
   codexLed,
+  idleLed,
+  runsNyanTeam,
   teamById,
   teamLeadBySession,
   type Team,
@@ -61,7 +63,7 @@ export const TEAM_FRAME_CLOSE = {
 export const NOTICE_TEXT_MAX = 6000
 
 export function teamDeps(): TeamDeps {
-  return { procStart: aliveProcStartFreshSync, sameProcStart, codexListed: (id) => codexLeadDeps.listed(id) }
+  return { procStart: aliveProcStartFreshSync, sameProcStart, codexListed: (id) => codexLeadDeps.listed(id), agyShows: (pid, id) => agyLeadDeps.shows(pid, id) }
 }
 
 /** ★ The member-instance check every "may the leader answer" decision uses (`mayLeaderAnswer`'s `live`) */
@@ -290,8 +292,8 @@ export async function tellLeader(
   guard?: () => boolean,
   opts: { recheck?: boolean; final?: boolean; onStale?: () => void; waitForStopped?: boolean } = {},
 ): Promise<boolean> {
-  if (codexLed(team)) return tellCodexLeader(team, text, guard, opts.recheck === true, opts.final === true || opts.waitForStopped === true, opts.onStale, opts.final === true)
-  if (team.leader.tool === 'codex') return false
+  if (idleLed(team)) return tellCodexLeader(team, text, guard, opts.recheck === true, opts.final === true || opts.waitForStopped === true, opts.onStale, opts.final === true)
+  if (team.leader.tool === 'codex' || team.leader.tool === 'agy') return false
   try {
     // ⚠️ Only to the leader process the team was made with, still on the team's session (a resume of the same id, or
     //    `/clear` on the same process, is not it / r3 medium #2, r14 medium #3) — checked again right before the write
@@ -311,7 +313,10 @@ export async function tellLeader(
   }
 }
 
-// ─── A Codex lead's notices (2026-11-27 / docs/TEAM.md §10.3) ─────────────────────────────────────────────────────
+// ─── A Codex or agy lead's notices (2026-11-27 / docs/TEAM.md §10.3, §10.7) ──────────────────────────────────────
+//
+// ★ An agy lead (2026-11-29) has no inbox either: its notices take the same queue, and go out as text typed into its
+//   prompt (`sendToAgy`, only on an empty input box: the user's draft is never joined or cleared) when it is idle.
 //
 // ★★ A Codex lead has no inbox: a notice is a new turn on its thread (`turn/start`), and only while it is idle (user
 //    decision 2026-11-27: never `turn/steer` into its running turn). ⇒ Notices wait in a queue per team, and every
@@ -330,6 +335,12 @@ interface QueuedNotice {
 }
 
 const codexLeadQueues = new Map<Team, QueuedNotice[]>()
+/**
+ * ★ When text was last typed into each agy lead (agy review ③ r3: agy writes its status a few hundred ms after a
+ *   prompt, so a second notice right after the first could be typed into the turn the first one started)
+ */
+const agyLeadTypedAt = new WeakMap<Team, number>()
+export const AGY_LEAD_SETTLE_MS = 3000
 const codexLeadFlushing = new Set<Team>()
 /** ★ A flush asked for while one was in flight: run again when it settles (codex review ② r1 #12) */
 const codexLeadAgain = new Set<Team>()
@@ -365,6 +376,103 @@ export function setCodexLeadDepsForTest(d: CodexLeadDeps | undefined): void {
   codexLeadDeps = d ?? realCodexLeadDeps
 }
 
+/** ★ An agy lead: its process still showing the conversation, whether it is stopped, and the sender (tests inject them) */
+export interface AgyLeadDeps {
+  /** The agy process's own state file names the conversation (`agyStateNow`) */
+  shows(pid: number, sessionId: string): boolean
+  /** Its last turn stopped on an error (it takes nothing new until the user types) */
+  stopped?(pid: number, sessionId: string): boolean
+  /**
+   * ★ Whether that agy still holds the conversation's lock: false = it moved on (`/new` moves the lock at once, its
+   *   state file only at the next prompt / agy review); undefined = cannot tell now
+   */
+  holds?(pid: number, sessionId: string): Promise<boolean | undefined>
+  send(leader: { pid: number; sessionId: string }, text: string, guard: () => boolean): Promise<{ ok: boolean; reason?: string; detail?: string } | undefined>
+}
+/**
+ * ★ What an agy send that was not made means for the queue: held until its next idle moment ('busy': the lead works,
+ *   asks, or its box holds text — never logged each time), or written in part ('partial': not sent again, like a Codex
+ *   send with no answer — the rest of the text may sit in its box).
+ */
+export function agyLeadSendOutcome(reason: AgySendFailure | undefined): { reason?: string; detail?: string } {
+  if (reason === 'partial') return { reason: 'partial', detail: 'closed-unknown' }
+  // ⚠️ Not 'box-unchecked' (an agy whose relay reads no screen never takes one: said in the log, not hidden as busy)
+  const later: ReadonlySet<string> = new Set(['busy', 'waiting', 'asking', 'subagent', 'unsure', 'answering', 'child-view', 'draft', 'not-empty', 'too-soon'])
+  return { reason: reason !== undefined && later.has(reason) ? 'busy' : (reason ?? 'unreachable') }
+}
+const realAgyLeadDeps: AgyLeadDeps = {
+  shows: (pid, sessionId) => agyStateNow({ tool: 'agy', pid, sessionId }) !== undefined,
+  // ★ An error, or a plan limit (agy goes back to idle then: `agyLimited` reads the transcript / agy review)
+  stopped: (pid, sessionId) => {
+    const f = agyStateNow({ tool: 'agy', pid, sessionId })
+    return f !== undefined && (f.state.agentState === 'error' || agyLimited(f.state))
+  },
+  holds: async (pid, sessionId) => {
+    const conv = conversationOf(sessionId)
+    if (conv === undefined) return false
+    const locks = await agyLocksOfAsync(pid, defaultAgyDeps().home).catch(() => undefined)
+    return locks === undefined ? undefined : locks.includes(conv)
+  },
+  send: async (leader, text, guard) => {
+    const conv = conversationOf(leader.sessionId)
+    if (conv === undefined) return { ok: false, reason: 'not-open' }
+    // ⚠️ Typed only into the lead's own agy, only on an empty input box (user decision 2026-11-28 / docs/TEAM.md §9)
+    const res = await sendToAgy(conv, text, defaultAgyKeysDeps(), (target) => target.pid === leader.pid && guard(), { emptyBoxOnly: true })
+    return res.ok ? { ok: true } : { ok: false, ...agyLeadSendOutcome(res.reason) }
+  },
+}
+let agyLeadDeps: AgyLeadDeps = realAgyLeadDeps
+export function setAgyLeadDepsForTest(d: AgyLeadDeps | undefined): void {
+  agyLeadDeps = d ?? realAgyLeadDeps
+}
+
+/** ★ Whether the lead is stopped on an error or a plan limit now (it takes no notice until the user starts a turn) */
+function leadStopped(team: Team): boolean {
+  const l = team.leader
+  if (l.tool === 'agy') return agyLeadDeps.stopped?.(l.pid, l.sessionId) ?? false
+  return codexLeadDeps.stopped?.(l.sessionId) ?? false
+}
+
+/** ★ The send that delivers a lead's queued notices (a Codex turn, or text typed into an agy) */
+function leadSend(team: Team, text: string, guard: () => boolean): ReturnType<CodexLeadDeps['send']> {
+  const l = team.leader
+  if (l.tool === 'agy') return agyLeadDeps.send({ pid: l.pid, sessionId: l.sessionId }, text, guard)
+  return codexLeadDeps.send(l.sessionId, text, guard)
+}
+
+/**
+ * ★ On every agy look (every few seconds): an agy lead that moved to another conversation or exited ends its team now
+ *   (not only on the 30 s sweep / agy review: reports in between were queued for nobody), then what waits for each agy
+ *   lead is tried again (a lead that became idle takes it now)
+ */
+export async function flushAgyLeads(): Promise<void> {
+  for (const team of allTeamsNow()) {
+    if (team.leader.tool !== 'agy') continue
+    if ((await agyLeadOver(team)) && teamById(team.id) === team) endTeam(team, 'the leader agy moved to another conversation or exited')
+  }
+  await dropGoneAgyLeadQueues()
+  for (const team of [...codexLeadQueues.keys()]) if (team.leader.tool === 'agy') void flushCodexLead(team)
+}
+
+/**
+ * ★ What waits for an agy lead whose agy exited or moved to another conversation goes (agy · codex review: it was
+ *   retried forever, and a later `/resume` back to that conversation would have typed the dead team's notices in)
+ */
+async function dropGoneAgyLeadQueues(): Promise<void> {
+  for (const team of [...codexLeadQueues.keys()]) if ((await agyLeadOver(team)) && team.leader.tool === 'agy') codexLeadQueues.delete(team)
+}
+
+/**
+ * ★ Whether a team's agy lead is over for certain: its process gone (or another one now), or that agy no longer holding
+ *   the conversation's lock (it moved on: `/new`, `/resume`). Cannot tell ⇒ false (nothing is ended on a guess).
+ */
+async function agyLeadOver(team: Team): Promise<boolean> {
+  const l = team.leader
+  if (l.tool !== 'agy') return false
+  if (instanceState(l.pid, l.procStart, teamDeps()) === 'gone') return true
+  return (await agyLeadDeps.holds?.(l.pid, l.sessionId)) === false
+}
+
 async function tellCodexLeader(
   team: Team,
   text: string,
@@ -384,7 +492,11 @@ async function tellCodexLeader(
   // ⚠️ A lead stopped on an error or a plan limit takes no turn until someone starts one (codex review ② r9 #2): a
   //    report with a phone fallback is not "told" then — its caller rings the phone instead. A notice with no fallback
   //    waits (r11 #1). What already waits goes out after the lead's next turn.
-  if (!waitForStopped && codexLeadDeps.stopped?.(team.leader.sessionId)) return false
+  if (!waitForStopped && leadStopped(team)) return false
+  // ★ An agy lead that just moved to another conversation (its lock gone, its state file not yet): not told — the
+  //   caller rings the phone (agy review: the report was queued, then dropped with the team)
+  if (!final && team.leader.tool === 'agy' && (await agyLeadDeps.holds?.(team.leader.pid, team.leader.sessionId)) === false) return false
+  if (!here() || !(guard?.() ?? true)) return false
   const q = codexLeadQueues.get(team) ?? []
   q.push({ text, ...(recheck && guard ? { still: guard, ...(onStale ? { onStale } : {}) } : {}), ...(final ? { final: true } : {}) })
   codexLeadQueues.set(team, q)
@@ -421,10 +533,15 @@ export async function flushCodexLead(team: Team): Promise<void> {
     codexLeadQueues.set(team, fresh)
     for (const n of stale) n.onStale?.()
     // ★ As many as fit in one turn (the rest wait for the next idle moment)
+    // ★ An agy lead that stopped (an error, a plan limit) takes nothing: typed in, the notice would start a turn that
+    //   fails and be gone (agy review). It waits for the user's next turn there.
+    if (team.leader.tool === 'agy' && leadStopped(team)) return
+    if (team.leader.tool === 'agy' && Date.now() - (agyLeadTypedAt.get(team) ?? 0) < AGY_LEAD_SETTLE_MS) return
     const batch: QueuedNotice[] = []
     let bytes = 0
     for (const n of fresh) {
-      const b = Buffer.byteLength(n.text, 'utf8') + 2
+      // ⚠️ Counted as typed (a tab becomes four spaces in agy / codex · agy review: a batch over the limit never left)
+      const b = Buffer.byteLength(team.leader.tool === 'agy' ? n.text.replaceAll('\t', '    ') : n.text, 'utf8') + 2
       if (batch.length > 0 && bytes + b > MAX_SEND_BYTES - 512) break
       batch.push(n)
       bytes += b
@@ -433,24 +550,39 @@ export async function flushCodexLead(team: Team): Promise<void> {
     const body = batch.map((n) => n.text).join('\n\n')
     const text = Buffer.byteLength(body, 'utf8') > MAX_SEND_BYTES ? body.slice(0, Math.floor(MAX_SEND_BYTES / 4)) : body
     // ⚠️ Right before the bytes go out: still this team and its lead (and each stale-prone notice still current)
-    const res = await codexLeadDeps.send(
-      team.leader.sessionId,
+    // ★ An agy lead's process is checked once here (a `ps` on a Mac is slow): the guard, asked between the keys, reads
+    //   only its state file then (agy review)
+    const instanceOk = team.leader.tool !== 'agy' || instanceState(team.leader.pid, team.leader.procStart, teamDeps()) === 'same'
+    const leadNow = (): boolean =>
+      team.leader.tool === 'agy'
+        ? instanceOk && agyLeadDeps.shows(team.leader.pid, team.leader.sessionId) && !leadStopped(team)
+        : leaderLive(team, teamDeps())
+    // ⚠️ An agy lead: a notice gone stale while it is being typed does not stop the paste half-way (codex review ③ r3:
+    //    the whole batch was then lost as "may have been typed"); the lead finds the approval answered when it looks
+    const res = await leadSend(
+      team,
       text,
-      () => (gone || teamById(team.id) === team) && leaderLive(team, teamDeps()) && batch.every((n) => n.still?.() ?? true),
+      // ⚠️ A team ended while its reports are typed: those reports were kept for the lead (`final`) and may finish
+      //    (codex review ③ r4: they were left unsent in the box, the phone quiet)
+      () =>
+        (gone || teamById(team.id) === team || (team.leader.tool === 'agy' && batch.every((n) => n.final))) &&
+        leadNow() &&
+        (team.leader.tool === 'agy' || batch.every((n) => n.still?.() ?? true)),
     )
     // ⚠️ Written and no answer (`timeout-unknown`): the daemon may have started the turn. Sending it again could tell the
     //    lead twice; it is counted as delivered (codex review ② r1 #5 — the lead can always `nyan team read`)
     //    The same when the line went away after writing (`closed-unknown` / codex review ② r2 #5).
     const detail = res !== undefined && !res.ok ? (res as { detail?: string }).detail : undefined
     const unknown = detail === 'timeout-unknown' || detail === 'closed-unknown'
-    if (unknown) console.log(`[team] the Codex lead may not have been told team=${team.id} (no answer after writing; not sent again)`)
+    if (unknown) console.log(`[team] the ${team.leader.tool} lead may not have been told team=${team.id} (written in part or without an answer; not sent again)`)
+    if (team.leader.tool === 'agy' && (res?.ok || unknown)) agyLeadTypedAt.set(team, Date.now())
     if (res?.ok || unknown) {
       const left = (codexLeadQueues.get(team) ?? []).filter((n) => !batch.includes(n))
       if (left.length > 0) codexLeadQueues.set(team, left)
       else codexLeadQueues.delete(team)
-      console.log(`[team] told the Codex lead team=${team.id} (${batch.length} notice${batch.length === 1 ? '' : 's'})`)
+      console.log(`[team] told the ${team.leader.tool} lead team=${team.id} (${batch.length} notice${batch.length === 1 ? '' : 's'})`)
     } else if (res?.reason !== 'busy') {
-      console.log(`[team] could not tell the Codex lead team=${team.id}: ${res?.reason ?? 'not-listed'} (kept for later)`)
+      console.log(`[team] could not tell the ${team.leader.tool} lead team=${team.id}: ${res?.reason ?? 'not-listed'} (kept for later)`)
     }
   } finally {
     codexLeadFlushing.delete(team)
@@ -520,6 +652,9 @@ export function sameProfile(rec: { account: string; configDir?: string }, accoun
  * May the team's leader answer this card (judged by `delegationView`, the member's instance checked)? A Claude card must
  * also come from the member's own profile directory (its transcript there / codex review r6, high #1).
  */
+/** Tools that only read or write files: their cards run no command (codex review ③ r4: a `Write` of team.mjs) */
+const FILE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'ApplyPatch'])
+
 export function leaderMay(team: Team, info: PermissionRequest): ReturnType<typeof mayLeaderAnswer> {
   if (!ownsCard(team, info)) return { ok: false, reason: 'not-member' }
   releaseGrantWait(team, info.sessionId)
@@ -528,6 +663,8 @@ export function leaderMay(team: Team, info: PermissionRequest): ReturnType<typeo
   const r = mayLeaderAnswer(team, delegationView(info), Date.now(), liveMember)
   // ⚠️⚠️ The leader answers only what it can see whole (r9 high #3: a `Write` showed its file name, not its contents)
   if (r.ok && cardText(info).clipped) return { ok: false, reason: 'clipped' }
+  // ⚠️⚠️ nyan's own team command is the user's to approve (an agy member's `create` leaves its sandbox only so)
+  if (r.ok && !FILE_TOOLS.has(info.toolName) && runsNyanTeam(cardText(info).text)) return { ok: false, reason: 'team-command' }
   return r
 }
 
@@ -893,7 +1030,7 @@ export async function agyMemberDone(
       (await deps.tell(
         team,
         [
-          t(`[nyan-team] ${member.name}（agy）のターンが終わりました`, `[nyan-team] ${member.name} (agy) finished its turn`),
+          withTeamId(t(`[nyan-team] ${member.name}（agy）のターンが終わりました`, `[nyan-team] ${member.name} (agy) finished its turn`), member, team),
           ...(read?.text ? [asMemberData(member, read.text)] : []),
           ...(read === undefined ? [t('（結果を読めませんでした。nyan team read で見てください）', '(its result could not be read; see nyan team read)')] : []),
         ].join('\n'),
@@ -1359,7 +1496,7 @@ export async function agyTeamSafetyNet(deps: AgyNetDeps = agyNetDeps): Promise<v
           const stillSo = (): boolean => owedBy.get(m) === owed && membershipOf(m.sessionId)?.member === m && sameEnd(ended, read())
           // (changed meanwhile: the next look times the new end from the start — `quietEnded`)
           if (!stillSo()) return
-          const told = await deps.tell(team, netNotice(m, ended), stillSo)
+          const told = await deps.tell(team, withTeamId(netNotice(m, ended), m, team), stillSo)
           if (told) {
             // ⚠️ A turn that is not the instruction's is not marked (its own "done" still reaches the leader / codex
             //    review); the instruction's own turn is, whatever was said (agy review: told twice)
@@ -1512,10 +1649,10 @@ async function pcWaitNotice(team: Team, m: TeamMember, deps: AgyNetDeps): Promis
     if (!still()) return
     const told = await deps.tell(
       team,
-      t(
+      withTeamId(t(
         `[nyan-team] ${m.name}（agy）は、PC でしか答えられない質問か承認で止まっています（サブエージェントのものなど。ここからもスマホからも選べません）。ユーザーに PC で答えてもらう必要があります。nyan team read ${m.name} で様子を見られます`,
         `[nyan-team] ${m.name} (agy) is stopped at a question or approval only the PC can answer (a subagent's, for example; neither you nor the phone can pick it). The user needs to answer it on the PC. See nyan team read ${m.name}.`,
-      ),
+      ), m, team),
       still,
     )
     if (told) {
@@ -1547,6 +1684,21 @@ function subagentCaution(m: TeamMember): string {
     `（サブエージェントがすべて正しく終わったかは確かめられませんでした。まだ動いているか、失敗したかもしれません。${read}）`,
     `(Not all of its subagents could be confirmed to have finished well — some may still be working, or may have failed. ${read}.)`,
   )
+}
+
+/**
+ * ★ An agy member's notice names its team too (codex review ③ r3: a report queued for a Codex or agy lead can arrive
+ *   after the team was made again, where `m1` is someone else)
+ */
+function withTeamId(text: string, m: TeamMember, team: Team): string {
+  // ⚠️ The heading line only (agy review ③ r4: the member's own words below it are never rewritten)
+  const at = text.indexOf('\n')
+  const head = at < 0 ? text : text.slice(0, at)
+  const named = head
+    .replace(`${m.name}（agy）`, `${m.name}（agy・チーム ${team.id}）`)
+    .replace(`${m.name} (agy)`, `${m.name} (agy, team ${team.id})`)
+    .replace(`${m.name}'s (agy)`, `${m.name}'s (agy, team ${team.id})`)
+  return at < 0 ? named : named + text.slice(at)
 }
 
 /** What the leader reads from the net */
@@ -1915,6 +2067,9 @@ export function leaderSessionNow(team: Team): boolean {
   // ★ A Codex lead is its thread (the row id is the session): listed now (cheap, in memory) — every final guard that
   //   asks this gets the Codex lead's liveness too (codex review ② r1 #8: a delayed agy key after the lead vanished)
   if (codexLed(team)) return leaderLive(team, teamDeps())
+  // ★ An agy lead: its recorded agy still shows the conversation, by its state file alone (asked between keys: no `ps`
+  //   here / agy review — the process itself is checked by `teamLedBy` before)
+  if (team.leader.tool === 'agy') return agyLeadDeps.shows(team.leader.pid, team.leader.sessionId)
   if (!team.leader.configDir || team.leader.pid === undefined) return false
   try {
     const o = JSON.parse(readFileSync(join(team.leader.configDir, 'sessions', `${team.leader.pid}.json`), 'utf8')) as { sessionId?: unknown }
@@ -1953,8 +2108,15 @@ export async function sweepTeamsNow(now = Date.now()): Promise<void> {
   // ★ A leader or Claude member whose process now carries **another** session (`/clear`, a switch, with the hook
   //   missed): that session is over for the team (r11 medium #1). Only a confirmed different id acts.
   for (const team of allTeamsNow()) {
+    // ★ An agy lead whose agy moved on to another conversation (`/new`, `/resume`) or exited: its team ends
+    if (team.leader.tool === 'agy') {
+      if ((await agyIdentity({ name: 'lead', tool: 'agy', sessionId: team.leader.sessionId, account: team.leader.account, pid: team.leader.pid, procStart: team.leader.procStart })) === 'replaced' && teamById(team.id) === team) {
+        endTeam(team, 'the leader agy moved to another conversation or exited')
+        continue
+      }
+    }
     // ★ A Codex lead: nothing to reconcile by process (what waits for it is delivered below)
-    if (team.leader.tool !== 'codex') {
+    else if (team.leader.tool !== 'codex') {
     const lead = await sessionOfProcess(team.leader.pid, team.leader.procStart)
     if (lead !== undefined && lead !== team.leader.sessionId) {
       endTeam(team, 'the leader process moved to another session')
@@ -1968,7 +2130,9 @@ export async function sweepTeamsNow(now = Date.now()): Promise<void> {
       if (cur !== undefined && cur !== m.sessionId && membershipOf(m.sessionId)?.member === m) sessionEnded(m.sessionId)
     }
   }
-  // ★ What still waits for a Codex lead (a missed status change; a gone team's last word)
+  // ★ What still waits for a Codex or agy lead (a missed status change; a gone team's last word); an agy lead that
+  //   exited or moved on gets nothing more
+  await dropGoneAgyLeadQueues()
   for (const team of [...codexLeadQueues.keys()]) void flushCodexLead(team)
   // ★ Members that were waiting at the grant: once seen not waiting, their later cards may be the leader's
   for (const tm of allTeamsNow()) for (const id of [...(tm.approvals?.waitingAtGrant ?? [])]) releaseGrantWait(tm, id)

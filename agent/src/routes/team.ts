@@ -5,6 +5,11 @@
 // under) and checks them against the team's instance (`teamLedBy`) on every call.
 // ★ A Codex lead (2026-11-27 / docs/TEAM.md §10) sends `codexThread` (its `CODEX_THREAD_ID`) and `codexHome` instead:
 //   the agent makes the row id from them and the thread must be one its daemon lists.
+// ★ An agy lead (2026-11-29 / docs/TEAM.md §10.7) calls from **inside its sandbox**, through the agy socket
+//   (`teamSocket.ts`): it sends `agyConversation` (its `ANTIGRAVITY_CONVERSATION_ID`) and `agyProof`, a code the agent
+//   wrote just before into that conversation's own folder (`teamAgyProof`) — only that conversation's sandbox (or
+//   something already outside every sandbox) can read it. Its `create` alone runs outside the sandbox, approved by the
+//   user in agy, on this socket with `agyConversation` and `pid` (the agy process the CLI runs under).
 
 import { createHash, randomBytes } from 'node:crypto'
 import { t } from '../../../shared/i18n.ts'
@@ -29,6 +34,7 @@ import {
   teamById,
   leaderLive,
   teamLedBy,
+  teamLeadBySession,
   teamView,
   type CreateFailure,
   type Team,
@@ -40,12 +46,12 @@ import { AGY_DELIVERY_WAIT_MS, settledWithin } from './permission.ts'
 import { answerPermission, type AnswerBody } from './permission.ts'
 import { codexMessage } from './message.ts'
 import { codexLabelShared, codexLists, codexLog, codexRowsNow, codexSend, codexStatusKnown } from '../codex/run.ts'
-import { AGY_PREFIX, conversationOf, transcriptPathOf } from '../agy/sessions.ts'
+import { AGY_PREFIX, agyDir, agyHome, conversationOf, isAgyProcess, readAgyPidFile, transcriptPathOf } from '../agy/sessions.ts'
 import { AGY_SEND_REFUSAL, defaultAgyKeysDeps, findAgyTarget, looksLikeAgyShortcut, sendToAgy } from '../agy/keys.ts'
 import { agyEntries } from '../agy/log.ts'
 import { lastTurnStart } from '../agy/pending.ts'
 import type { TeamTool } from '../team.ts'
-import { accessSync, constants, readFileSync, statSync } from 'node:fs'
+import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { readdir, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
@@ -64,10 +70,188 @@ interface LeaderBody {
   /** ★ A Codex lead: its thread id (`CODEX_THREAD_ID`) and its home (`CODEX_HOME`, absent = `~/.codex`) */
   codexThread?: unknown
   codexHome?: unknown
+  /** ★ An agy lead: its conversation id (`ANTIGRAVITY_CONVERSATION_ID`); `pid` is then its agy process */
+  agyConversation?: unknown
+  /** ★ An agy lead inside its sandbox: the code `teamAgyProof` wrote for its conversation */
+  agyProof?: unknown
 }
 
 /** Who calls: a Claude session (and the process the CLI runs under) or a Codex row */
-type Caller = { tool: 'claude'; sessionId: string; pid: number } | { tool: 'codex'; sessionId: string; pid?: undefined }
+type Caller =
+  | { tool: 'claude' | 'agy'; sessionId: string; pid: number; proven?: undefined }
+  | { tool: 'codex'; sessionId: string; pid?: undefined; proven?: undefined }
+  /** ★ An agy lead calling from its sandbox: its conversation proven, and the one agy that held it when the code was made */
+  | { tool: 'agy'; sessionId: string; pid: number; proven: true }
+
+/** ⚠️ Matched to tell the agy sandboxes' socket (`teamSocket.ts` sets it on every request there) */
+export const AGY_SOCKET_LOGIN = 'agy-team-socket'
+
+/** ★ Whether the request came through the agy sandboxes' socket */
+function viaAgySocket(ctx: Ctx): boolean {
+  return ctx.identity.login === AGY_SOCKET_LOGIN
+}
+
+// ─── An agy sandbox proves its conversation (2026-11-29 / docs/TEAM.md §10.7) ──────────────────────────────────────
+//
+// ★ Measured (agy 1.5.19): inside a sandbox, of agy's `brain/` only that conversation's own folder is visible. ⇒ The
+//   agent writes a random code into `brain/<conversation>/` and the CLI reads it back: only that conversation's sandbox
+//   (or a process outside every sandbox — the same user, accepted / §6) can. ⚠️ Every agy sandbox can reach the agy
+//   socket, so no route there trusts a conversation id without this.
+
+/** How long a code may be used (one `nyan team` run, a few requests) */
+export const AGY_PROOF_TTL_MS = 60_000
+const PROOF_PREFIX = '.nyan-team-proof-'
+/** Per conversation (codex review ③ r2: a global cap let one sandbox evict another lead's live code) */
+const MAX_PROOFS_PER_CONV = 8
+/** How long a code stays valid once used (the rest of that one CLI run) */
+const USED_PROOF_MS = 15_000
+/** Used codes kept per conversation at most (the oldest goes: only that conversation's own sandbox can use its codes) */
+const MAX_USED_PER_CONV = 32
+/** ★ Each code is bound to the one agy that held the conversation when it was written (its pid and start time) */
+const proofs = new Map<string, { conv: string; file: string; until: number; pid: number; procStart: string; used?: true }>()
+
+function dropProof(code: string): void {
+  const p = proofs.get(code)
+  if (!p) return
+  proofs.delete(code)
+  try {
+    unlinkSync(p.file)
+  } catch {
+    // gone already
+  }
+}
+
+/** The conversation's own folder (`brain/<conversation>`): a real folder of ours, never through a link; else undefined */
+function brainDirOf(conv: string, home = homedir()): string | undefined {
+  const uid = process.getuid?.()
+  const root = agyHome(home)
+  const parts = [join(home, '.gemini'), root, join(root, 'brain'), join(root, 'brain', conv)]
+  try {
+    for (const p of parts) {
+      const st = lstatSync(p)
+      if (st.isSymbolicLink() || !st.isDirectory() || (uid !== undefined && st.uid !== uid)) return undefined
+    }
+  } catch {
+    return undefined
+  }
+  return parts[3]
+}
+
+/** ★ `POST /team/agy-proof` (the agy socket only): write a code into the conversation's own folder, say where */
+export async function teamAgyProof(ctx: Ctx): Promise<unknown> {
+  if (!viaAgySocket(ctx)) throw new HttpError(404, 'not found')
+  const body = await readJsonBody<LeaderBody>(ctx.req)
+  const conv = str(body.agyConversation)
+  if (conv === undefined || !THREAD_ID.test(conv)) throw new HttpError(400, t('agy の会話が分かりません', 'The agy conversation is unknown.'))
+  const dir = brainDirOf(conv)
+  if (!dir) throw new HttpError(409, t('この agy の会話のフォルダを確かめられません', 'Cannot verify this agy conversation’s folder.'))
+  const now = Date.now()
+  for (const [code, p] of proofs) if (p.until <= now) dropProof(code)
+  // ⚠️ Any agy sandbox may ask, for any conversation id it knows (codex review ③ r3): a code with time left is handed
+  //    out again rather than replaced, so asking can never take a live code away from its conversation
+  // ⚠️⚠️ Exactly one agy holds the conversation now (codex review ③ r4: a second agy opening it could read the same
+  //    folder and act as the lead): the code is bound to that agy, and the lead check uses it
+  const at = await proofTarget(conv)
+  const procStart = at === undefined || typeof at === 'string' ? undefined : aliveProcStartFreshSync(at.pid)
+  if (at === 'shared') {
+    throw new HttpError(409, t('この会話を開いている agy が1つに決まりません（同じ会話を2つの agy で開いていませんか）', 'Cannot tell the one agy that has this conversation open (is it open in two agys?).'))
+  }
+  if (at === undefined || typeof at === 'string' || typeof procStart !== 'string') {
+    throw new HttpError(
+      409,
+      t(
+        'この agy のセッションを確かめられません（nyan update のあとに開いた agy で、その会話を1つの agy だけが開いているときにリーダーになれます。開いたばかりなら何か1つ送ってから）',
+        'Cannot verify this agy session (an agy opened after nyan update, with the conversation open in that one agy only, can lead; if it was just opened, send it anything once first).',
+      ),
+    )
+  }
+  const live = [...proofs.values()].filter((p) => p.conv === conv && p.pid === at.pid && sameProcStart(p.procStart, procStart))
+  // ★ Handed out again only while unused and still on disk (a used code's file is gone: see `provenConversation`)
+  const fresh = live.find((p) => !p.used && p.until - now >= AGY_PROOF_TTL_MS / 2 && existsSync(p.file))
+  if (fresh) return { file: fresh.file }
+  // (codes already used were read once and are gone from disk: only the ones still waiting count / codex review ③ r5)
+  for (const [c, p] of [...proofs].filter(([, x]) => x.conv === conv && x.used).slice(0, -MAX_USED_PER_CONV)) if (p) dropProof(c)
+  if (live.filter((p) => !p.used).length >= MAX_PROOFS_PER_CONV) throw new HttpError(429, t('少し待ってからもう一度', 'Try again in a moment.'))
+  // ★ Leftovers of an earlier run of the agent in this folder (codes nobody can use any more)
+  try {
+    for (const name of readdirSync(dir)) {
+      if (!name.startsWith(PROOF_PREFIX)) continue
+      const f = join(dir, name)
+      if ([...proofs.values()].some((p) => p.file === f)) continue
+      if (lstatSync(f).mtimeMs < now - AGY_PROOF_TTL_MS) unlinkSync(f)
+    }
+  } catch {
+    // best effort
+  }
+  const code = randomBytes(24).toString('base64url')
+  const file = join(dir, `${PROOF_PREFIX}${randomBytes(6).toString('hex')}`)
+  try {
+    writeFileSync(file, code, { flag: 'wx', mode: 0o600 })
+  } catch {
+    throw new HttpError(409, t('この agy の会話のフォルダに書けません', 'Cannot write into this agy conversation’s folder.'))
+  }
+  proofs.set(code, { conv, file, until: now + AGY_PROOF_TTL_MS, pid: at.pid, procStart })
+  setTimeout(() => dropProof(code), AGY_PROOF_TTL_MS).unref()
+  return { file }
+}
+
+/** The conversation a code proves now, and the agy it was bound to (a fresh code for that very conversation) */
+function provenConversation(o: LeaderBody): { conv: string; pid: number } | undefined {
+  const code = str(o.agyProof)
+  const conv = str(o.agyConversation)
+  const p = code === undefined ? undefined : proofs.get(code)
+  if (!p || conv === undefined || p.conv !== conv || p.until <= Date.now()) return undefined
+  // ⚠️ Still that one agy's: no other live agy shows the conversation now (codex review ③ r5: a second agy opened on it
+  //    between the code's issue and its use could have read it)
+  if (!soleAgyOn(conv, p.pid)) {
+    dropProof(code!)
+    return undefined
+  }
+  // ⚠️ Read once: its file goes at first use (agy review ③ r4: a second agy opening the conversation could read it
+  //    from the folder for the rest of the minute). The code stays valid for the rest of this one `nyan team` run.
+  if (!p.used) {
+    p.used = true
+    // ★ A used code lives a little longer only (one `nyan team` run), so a loop of them stays small (agy review ③ r5)
+    p.until = Math.min(p.until, Date.now() + USED_PROOF_MS)
+    try {
+      unlinkSync(p.file)
+    } catch {
+      // gone already
+    }
+  }
+  return { conv, pid: p.pid }
+}
+
+/** ★ No live agy but `pid` has its own state file naming the conversation (read synchronously, from the agy folder) */
+function realSoleAgyOn(conv: string, pid: number): boolean {
+  try {
+    for (const name of readdirSync(agyDir())) {
+      const m = /^pid-(\d+)\.json$/.exec(name)
+      if (!m || Number(m[1]) === pid) continue
+      const other = Number(m[1])
+      // (an agy process: a pid reused by something else after an agy exited is not one / agy review ③ r5)
+      if (readAgyPidFile(agyDir(), other)?.state.conversationId === conv && aliveProcStartFreshSync(other) !== null && isAgyProcess(other)) return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+let soleAgyOn = realSoleAgyOn
+export function setSoleAgyForTest(f: ((conv: string, pid: number) => boolean) | undefined): void {
+  soleAgyOn = f ?? realSoleAgyOn
+}
+
+/** The one agy holding a conversation (tests replace it: there is no agy in a test) */
+let proofTarget = (conv: string): Promise<{ pid: number } | string | undefined> => findAgyTarget(conv, defaultAgyKeysDeps())
+export function setAgyProofTargetForTest(f: ((conv: string) => Promise<{ pid: number } | string | undefined>) | undefined): void {
+  proofTarget = f ?? ((conv) => findAgyTarget(conv, defaultAgyKeysDeps()))
+}
+
+/** (tests) forget every code */
+export function resetAgyProofsForTest(): void {
+  for (const code of [...proofs.keys()]) dropProof(code)
+}
 
 const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -111,7 +295,13 @@ function str(v: unknown): string | undefined {
   return typeof v === 'string' && v.length > 0 ? v : undefined
 }
 
-function leaderOf(o: LeaderBody): Caller {
+function leaderOf(o: LeaderBody, ctx: Ctx): Caller {
+  // ★ Through the agy sandboxes' socket: only an agy conversation proven just now (no other identity is taken there)
+  if (viaAgySocket(ctx)) {
+    const proven = provenConversation(o)
+    if (proven === undefined) throw new HttpError(403, t('この agy の会話を確かめられません（nyan team をもう一度実行してください）', 'Cannot verify this agy conversation (run nyan team again).'))
+    return { tool: 'agy', sessionId: AGY_PREFIX + proven.conv, pid: proven.pid, proven: true }
+  }
   const thread = str(o.codexThread)
   if (thread !== undefined) {
     // ⚠️ Only the shape Codex gives (it becomes part of a row id we look up, never a path or a prefix)
@@ -121,19 +311,25 @@ function leaderOf(o: LeaderBody): Caller {
     // ★ The same row id the daemon's line gives that thread (`codexHomes`: the resolved home path)
     return { tool: 'codex', sessionId: codexSessionPrefix(resolve(home ?? join(homedir(), '.codex'))) + thread }
   }
-  const sessionId = str(o.leader)
   const pid = typeof o.pid === 'number' ? o.pid : Number(o.pid)
+  const conv = str(o.agyConversation)
+  if (conv !== undefined) {
+    // ⚠️ Only the shape agy gives (it becomes a row id we look up)
+    if (!THREAD_ID.test(conv) || !Number.isInteger(pid) || pid <= 0) throw new HttpError(400, t('agy の会話が分かりません', 'The agy conversation is unknown.'))
+    return { tool: 'agy', sessionId: AGY_PREFIX + conv, pid }
+  }
+  const sessionId = str(o.leader)
   if (!sessionId || !Number.isInteger(pid) || pid <= 0) {
     throw new HttpError(400, t('リーダーのセッションが分かりません（Claude Code の中から実行してください）', 'The leader session is unknown (run this inside Claude Code).'))
   }
-  // ⚠️ A Codex row id is never accepted as a Claude leader (a Codex lead names its thread instead)
-  if (isCodexSessionId(sessionId)) throw new HttpError(400, t('リーダーのセッションが分かりません', 'The leader session is unknown.'))
+  // ⚠️ A Codex or agy row id is never accepted as a Claude leader (they name their thread or conversation instead)
+  if (isCodexSessionId(sessionId) || sessionId.startsWith(AGY_PREFIX)) throw new HttpError(400, t('リーダーのセッションが分かりません', 'The leader session is unknown.'))
   return { tool: 'claude', sessionId, pid }
 }
 
 function fromQuery(ctx: Ctx): LeaderBody {
   const p = (k: string): string | undefined => ctx.url.searchParams.get(k) ?? undefined
-  return { leader: p('leader'), pid: p('pid'), codexThread: p('codexThread'), codexHome: p('codexHome') }
+  return { leader: p('leader'), pid: p('pid'), codexThread: p('codexThread'), codexHome: p('codexHome'), agyConversation: p('agyConversation'), agyProof: p('agyProof') }
 }
 
 /** ★ A Codex lead's thread is listed by its daemon now (the only proof of its life) */
@@ -142,8 +338,11 @@ function codexLeadListed(sessionId: string): boolean {
 }
 
 /** The team this caller leads, or a 404/409 that says what to do */
-function ledTeam(o: LeaderBody): Team {
-  const { sessionId, pid } = leaderOf(o)
+function ledTeam(o: LeaderBody, ctx: Ctx): Team {
+  const caller = leaderOf(o, ctx)
+  const { sessionId } = caller
+  // ★ A proven agy conversation acts as the agy its code was bound to: the team's own agy only (`teamLedBy`)
+  const pid = caller.pid
   const r = teamLedBy(sessionId, pid, teamDeps())
   if (r.ok) return r.team
   if (r.reason === 'leader-gone' && r.ended) endTeam(r.ended, 'leader process gone')
@@ -251,7 +450,7 @@ async function liveRows(): Promise<SessionSummary[]> {
 }
 
 export async function teamCandidates(ctx: Ctx): Promise<{ candidates: Candidate[]; pick?: { id: string; refs: string[] } }> {
-  const { sessionId: self } = leaderOf(fromQuery(ctx))
+  const { sessionId: self } = leaderOf(fromQuery(ctx), ctx)
   const [rows, u] = await Promise.all([liveRows(), teamUsage()])
   const dirs = await discoverConfigDirs(config().configDirs)
   /** (each row's full session id, kept beside it: the numbered table remembers it / never sent) */
@@ -470,8 +669,10 @@ export async function teamCreate(ctx: Ctx): Promise<unknown> {
   ctx.req.once('aborted', onGone)
   const goneError = (): HttpError => new HttpError(409, t('コマンドが止められたので、チームは作りません', 'The command was stopped, so no team is made.'))
   const body = await readJsonBody<CreateBody>(ctx.req)
-  const lead = leaderOf(body)
+  const lead = leaderOf(body, ctx)
   const { sessionId } = lead
+  // ⚠️ Never from inside an agy sandbox: a team is made outside it, through agy's own approval (docs/TEAM.md §10.7)
+  if (lead.proven) throw new HttpError(403, t('create は sandbox の外で実行してください（BypassSandbox）', 'Run create outside the sandbox (BypassSandbox).'))
   const refs = Array.isArray(body.members) ? body.members.filter((x): x is string => typeof x === 'string' && x.length > 0) : []
   const approvals = body.approvals === undefined || body.approvals === null ? undefined : String(body.approvals)
   let picked: TableRow[] | undefined
@@ -483,7 +684,26 @@ export async function teamCreate(ctx: Ctx): Promise<unknown> {
   // ★ The leader instance: its live index entry must name the process the CLI runs under
   const dirs = await discoverConfigDirs(config().configDirs)
   let claudeLead: { pid: number; procStart: string; configDir: string } | undefined
-  if (lead.tool === 'codex') {
+  let agyLead: { pid: number; procStart: string } | undefined
+  if (lead.tool === 'agy') {
+    // ★ An agy lead: the agy the CLI runs under is the one showing the conversation (the one notices are typed into)
+    const conv = conversationOf(lead.sessionId)
+    const at = conv === undefined ? undefined : await findAgyTarget(conv, defaultAgyKeysDeps())
+    const procStart = aliveProcStartFreshSync(lead.pid)
+    // ⚠️ Its relay must read the screen and paste long text: notices are typed into it only on an empty box, in one
+    //    paste (agy review: an old relay took every notice silently as "busy" forever)
+    const relayOk = at !== undefined && typeof at !== 'string' && at.pane.screen === true && at.pane.paste === true
+    if (at === undefined || typeof at === 'string' || !relayOk || at.pid !== lead.pid || typeof procStart !== 'string' || !agyStateNow({ tool: 'agy', pid: lead.pid, sessionId: lead.sessionId })) {
+      throw new HttpError(
+        409,
+        t(
+          'この agy のセッションを確かめられません（nyan update のあとに開いた agy で、その会話を1つの agy だけが開いているときにリーダーになれます。開いたばかりなら何か1つ送ってから）',
+          'Cannot verify this agy session (an agy opened after nyan update, with the conversation open in that one agy only, can lead; if it was just opened, send it anything once first).',
+        ),
+      )
+    }
+    agyLead = { pid: lead.pid, procStart }
+  } else if (lead.tool === 'codex') {
     // ★ A Codex lead: a thread its daemon lists (one the phone shows), started in the Codex app or CLI
     if (!codexLeadListed(sessionId)) {
       throw new HttpError(
@@ -562,10 +782,12 @@ export async function teamCreate(ctx: Ctx): Promise<unknown> {
   }
   const cardless = waitingNow.filter((id) => !id.startsWith('codex-') && !id.startsWith(AGY_PREFIX) && !pendingWithMeta().some((p) => p.info.sessionId === id))
   // ⚠️ The leader itself, again, synchronously (r21 low #1: its session could end during the baseline reads)
-  const leaderNow = claudeLead ? aliveProcStartFreshSync(claudeLead.pid) : undefined
+  const leaderNow = claudeLead ? aliveProcStartFreshSync(claudeLead.pid) : agyLead ? aliveProcStartFreshSync(agyLead.pid) : undefined
   const leaderStill = claudeLead
     ? typeof leaderNow === 'string' && sameProcStart(leaderNow, claudeLead.procStart) && indexNamesSession(claudeLead.configDir, claudeLead.pid, sessionId)
-    : codexLeadListed(sessionId)
+    : agyLead
+      ? typeof leaderNow === 'string' && sameProcStart(leaderNow, agyLead.procStart) && !!agyStateNow({ tool: 'agy', pid: agyLead.pid, sessionId })
+      : codexLeadListed(sessionId)
   if (!leaderStill) {
     throw new HttpError(409, t('リーダーのセッションが変わりました。もう一度 /nyan-team から始めてください', 'The leader session changed. Start again from /nyan-team.'))
   }
@@ -577,7 +799,11 @@ export async function teamCreate(ctx: Ctx): Promise<unknown> {
     throw new HttpError(409, t('その表は古くなりました。nyan team candidates でもう一度表を出して、利用者に選び直してもらってください', 'That table is no longer current. Show it again with nyan team candidates and ask the user to pick again.'))
   }
   const r = createTeam(
-    claudeLead ? { sessionId, account: leaderRow?.account ?? '', ...claudeLead } : { tool: 'codex', sessionId, account: leaderRow?.account ?? '' },
+    claudeLead
+      ? { sessionId, account: leaderRow?.account ?? '', ...claudeLead }
+      : agyLead
+        ? { tool: 'agy', sessionId, account: leaderRow?.account ?? '', ...agyLead }
+        : { tool: 'codex', sessionId, account: leaderRow?.account ?? '' },
     members,
     approvals,
     Date.now(),
@@ -586,7 +812,7 @@ export async function teamCreate(ctx: Ctx): Promise<unknown> {
     cardless,
   )
   if (!r.ok) throw new HttpError(409, CREATE_TEXT[r.reason]())
-  if (lead.tool === 'codex') unreported = r.team
+  if (lead.tool === 'codex' || lead.tool === 'agy') unreported = r.team
   // (a table is picked from once)
   if (pickId !== undefined && shownTables.get(sessionId)?.id === pickId) shownTables.delete(sessionId)
   console.log(
@@ -660,7 +886,7 @@ function leaderLimits(u: { usage: ToolUsage[] }, tool: TeamTool, account: string
 }
 
 export async function teamStatus(ctx: Ctx): Promise<unknown> {
-  return statusOf(ledTeam(fromQuery(ctx)))
+  return statusOf(ledTeam(fromQuery(ctx), ctx))
 }
 
 /** ★ Every team on this machine (the human's view: `nyan team status` outside a session) */
@@ -681,7 +907,7 @@ interface SendBody extends LeaderBody {
  */
 export async function teamSend(ctx: Ctx): Promise<unknown> {
   const body = await readJsonBody<SendBody>(ctx.req)
-  const team = ledTeam(body)
+  const team = ledTeam(body, ctx)
   const member = memberOf(team, body.member)
   const text = typeof body.text === 'string' ? body.text : ''
   if (!text.trim()) throw new HttpError(400, t('本文が空です', 'The text is empty.'))
@@ -775,7 +1001,7 @@ export async function teamSend(ctx: Ctx): Promise<unknown> {
 }
 
 export async function teamRead(ctx: Ctx): Promise<unknown> {
-  const team = ledTeam(fromQuery(ctx))
+  const team = ledTeam(fromQuery(ctx), ctx)
   const member = memberOf(team, ctx.url.searchParams.get('member'))
   const n = Math.min(40, Math.max(1, Number(ctx.url.searchParams.get('last') ?? 10) || 10))
   let entries: LogEntry[]
@@ -888,7 +1114,7 @@ function said(e: LogEntry): e is Extract<LogEntry, { kind: 'user' | 'assistant' 
 
 /** ★ The members' waiting approvals, and whether the leader may answer each (and why not) */
 export async function teamPending(ctx: Ctx): Promise<unknown> {
-  const team = ledTeam(fromQuery(ctx))
+  const team = ledTeam(fromQuery(ctx), ctx)
   // ★ Cards the PC already answered go first (the hook connection can stay open after a PC answer / r19 medium #1)
   await sweepResolved().catch(() => undefined)
   const out = []
@@ -975,6 +1201,7 @@ const REFUSAL_TEXT: Record<string, () => string> = {
   'before-grant': () => t('任される前から待っていた承認です（人が答えます）', 'This approval was waiting before the grant (the human answers).'),
   plan: () => t('計画の承認は人が答えます', 'Plan approvals are answered by the human.'),
   'broken-question': () => t('この質問は読み取れないので人が答えます', 'This question cannot be read; the human answers.'),
+  'team-command': () => t('nyan team のコマンドなので人が答えます', 'It runs nyan team; the human answers.'),
   'member-gone': () => t('このメンバーはチームを作ったときのセッションではありません（人が答えます）', 'This member is no longer the session the team was made with (the human answers).'),
   quiet: () => t('まだ表示されていない承認です（少し待ってから）', 'Not shown yet (wait a moment).'),
   clipped: () => t('コマンドが長すぎて全体を見せられないので、人が答えます', 'The command is too long to show whole; the human answers.'),
@@ -984,7 +1211,7 @@ const REFUSAL_TEXT: Record<string, () => string> = {
 
 export async function teamApprove(ctx: Ctx): Promise<unknown> {
   const body = await readJsonBody<ApproveBody>(ctx.req)
-  const team = ledTeam(body)
+  const team = ledTeam(body, ctx)
   // ⚠️⚠️ Labels only (codex review, medium #6): a Codex question's note can become the whole answer (`isOther`) =
   //    free text from the leader. The phone may write notes; the leader may not.
   if (body.notes !== undefined) throw new HttpError(400, t('リーダーは選択肢の番号だけで答えます（書き足しはできません）', 'The leader answers with option numbers only (no notes).'))
@@ -1042,7 +1269,7 @@ interface MemberBody extends LeaderBody {
 
 export async function teamRemove(ctx: Ctx): Promise<unknown> {
   const body = await readJsonBody<MemberBody>(ctx.req)
-  const team = ledTeam(body)
+  const team = ledTeam(body, ctx)
   const member = memberOf(team, body.member)
   const left = removeMember(member.sessionId)
   if (left?.disbanded) endTeam(team, 'last member removed')
@@ -1062,7 +1289,9 @@ interface DisbandBody extends LeaderBody {
 export async function teamDisband(ctx: Ctx): Promise<unknown> {
   const body = await readJsonBody<DisbandBody>(ctx.req)
   const id = str(body.team)
-  const team = id ? teamById(id) : ledTeam(body)
+  // ⚠️ `disband <team id>` is the human's (a plain terminal): never from an agy sandbox
+  if (id && viaAgySocket(ctx)) throw new HttpError(403, t('disband <team id> は人が普通の端末から使うものです', 'disband <team id> is for a person at a plain terminal.'))
+  const team = id ? teamById(id) : ledTeam(body, ctx)
   if (!team) throw new HttpError(404, t('そのチームはありません', 'No such team.'))
   endTeam(team, id ? 'disbanded by id' : 'disbanded by the leader')
   if (id) void tellLeader(team, t('[nyan-team] チームは人の操作で解散されました', '[nyan-team] The team was disbanded by the human.'), undefined, { final: true })

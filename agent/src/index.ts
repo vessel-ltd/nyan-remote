@@ -31,8 +31,8 @@ import { seedHookState } from './claude/hookState.ts'
 import { startSessionWatch } from './claude/sessionWatch.ts'
 import { uploads } from './uploads.ts'
 import { CODEX_FOLLOW_TICK_MS, codexFollowTick, codexLabelShared, codexLastWords, codexRowsNow, startCodex } from './codex/run.ts'
-import { agyCardsChanged, agyMemberDone, agyTeamSafetyNet, agyTeamPcWaits, agyPhoneFallback, codexCardsChanged, codexMemberState, codexRowStatus, codexSnapshot, sessionEnded } from './teamHooks.ts'
-import { startTeamSocket } from './teamSocket.ts'
+import { agyCardsChanged, agyMemberDone, agyTeamSafetyNet, agyTeamPcWaits, agyPhoneFallback, codexCardsChanged, codexMemberState, codexRowStatus, codexSnapshot, flushAgyLeads, sessionEnded } from './teamHooks.ts'
+import { agyTeamDir, startTeamSocket } from './teamSocket.ts'
 import { codexPayload } from './codex/notify.ts'
 import { sendToAll } from './push.ts'
 import { withPendingPerms } from './permission.ts'
@@ -238,6 +238,8 @@ async function main(): Promise<void> {
     void cards.then(() => agyTeamSafetyNet())
     // ★ And the leaders' "waits for the PC" notices (docs/TEAM.md §9.3), apart from the net
     void cards.then(() => agyTeamPcWaits())
+    // ★ And what waits for an agy lead (docs/TEAM.md §10.7): typed in once it is idle with an empty input box
+    void cards.then(() => flushAgyLeads()).catch(() => undefined)
     void endAgyAutoApproveGone().catch(() => undefined)
   }
   // ★ An agy grant whose agy no longer shows the conversation (it exited, moved on, or this agent restarted and forgot
@@ -410,7 +412,8 @@ async function main(): Promise<void> {
   // ★ Files from the phone: expired uploads and week-old files go on a timer, not only when someone uploads (uploads.ts)
   uploads.startSweeping()
   // ★ Teams (`/nyan-team`): their routes live only on a Unix socket in the state directory (`teamSocket.ts`). Never fatal
-  void startTeamSocket()
+  // ★ The main socket first (its state folder is checked); then the agy sandboxes' one inside it (docs/TEAM.md §10.7)
+  void startTeamSocket().then((main) => (main ? startTeamSocket(agyTeamDir(), 'agy') : undefined))
   server.listen(cfg.port, cfg.host, () => {
     console.log(`[agent] nyan-remote ${AGENT_VERSION} on ${machineName()}`)
     const badName = machineNameProblem(config().machineName)

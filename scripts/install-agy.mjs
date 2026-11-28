@@ -16,6 +16,15 @@
 // ⚠️ agy not installed (no `~/.gemini/antigravity-cli`) ⇒ nothing is done (not an error: most machines have no agy).
 // ⚠️ A settings file that is not a JSON object is never touched. Writes go backup → temp file → verify → rename.
 // ⚠️ "Ours" = a quoted path ending in `/hooks/agy-statusline.sh`, alone or with the mark and one quoted argument.
+// ★★ An agy lead (2026-11-29 / docs/TEAM.md §10.7): while both our copies of the team command are in place
+//   (`install-skill.mjs`, run before this), `permissions` gets the lines that let it work (`wantedAgyPermissions`):
+//   `allow` `read_file(<state>/agy-team)` (the agy socket and the copy that runs inside the sandbox, mounted read-only
+//   there), `read_file(<node's folder>)` (when node is not a system one), and `ask` `command(<copy> team create)`
+//   (create runs outside the sandbox, asked to the user every time). ⚠️⚠️ No `allow` of any command: agy matches an
+//   allow line through `env VAR=… <path>` too (its docs: env is transparent), and a loader variable (LD_PRELOAD) would
+//   run code from the workspace outside the sandbox (codex · agy review). agy reads permissions only when it starts
+//   (measured 1.5.19) ⇒ open agys are told to restart. ⚠️ Ours = the lines recorded in `<state>/agy-permissions.json`
+//   when nyan added them: a line the user had already is never recorded, so never taken out.
 
 import { chmodSync, closeSync, copyFileSync, existsSync, openSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -24,6 +33,7 @@ import { fileURLToPath } from 'node:url'
 import { t } from '../shared/i18n.ts'
 import { initCliLang } from './lib/lang.mjs'
 import { SHIM_MARK, binDirFor, buildWrapper, resolveRealClaude } from './install-relay.mjs'
+import { AGY_LAUNCHER_DIR, AGY_SANDBOX_DIR, LAUNCHER, agyRootOf, launcherState } from './install-skill.mjs'
 
 export const RELAY = join(fileURLToPath(new URL('..', import.meta.url)), 'hooks', 'agy-statusline.sh')
 const MARK = '--nyan-remote-relay'
@@ -91,12 +101,140 @@ export function applyAgySettings(input, { remove = false, relay = RELAY } = {}) 
   return { data, did: 'relayed' }
 }
 
+const KINDS = ['allow', 'ask']
+
+/**
+ * ★ The lines an agy lead needs now, or undefined: both copies ours (`install-skill.mjs` placed them), agy's folder
+ *   real (never through a link: its protection is agy's own folder / codex · agy review), node's folder known.
+ */
+export function wantedAgyPermissions(home, state) {
+  let homeReal
+  try {
+    homeReal = realpathSync(home)
+  } catch {
+    return undefined
+  }
+  const agy = agyRootOf(homeReal)
+  if (!agy?.fit) return undefined
+  const createDir = join(agy.root, AGY_LAUNCHER_DIR)
+  const sandboxDir = join(state, AGY_SANDBOX_DIR)
+  if (launcherState(createDir, 'agy') !== 'ours' || launcherState(sandboxDir, 'agy-sandbox') !== 'ours') return undefined
+  // ★ The node the sandbox copy pins (its launcher says it): its folder must be visible inside the sandbox
+  let node
+  try {
+    node = /^\[ -x '([^']+)' \]/m.exec(readFileSync(join(sandboxDir, LAUNCHER), 'utf8'))?.[1]
+  } catch {
+    return undefined
+  }
+  if (!node) return undefined
+  const allow = [`read_file(${dirname(sandboxDir)})`]
+  // ★ node itself, never its folder (codex review ③ r2: a folder could hold more, even the state directory). A
+  //   single-file grant mounts that file alone (measured 1.5.19); system folders are visible anyway
+  if (!node.startsWith('/usr/')) allow.push(`read_file(${node})`)
+  return { allow, ask: [`command(${join(createDir, LAUNCHER)} team create)`] }
+}
+
+/** ★ Where nyan records the lines it added (the user's own lines are never in it) */
+export const PERMISSION_RECORD = 'agy-permissions.json'
+
+/** The record: `{ allow, ask }` (absent ⇒ empty), or undefined when it cannot be read as one */
+export function readPermissionRecord(state) {
+  let raw
+  try {
+    raw = readFileSync(join(state, PERMISSION_RECORD), 'utf8')
+  } catch (err) {
+    return err?.code === 'ENOENT' ? { allow: [], ask: [] } : undefined
+  }
+  try {
+    const o = JSON.parse(raw)
+    if (KINDS.every((k) => Array.isArray(o?.[k]) && o[k].every((x) => typeof x === 'string'))) return { allow: o.allow, ask: o.ask }
+  } catch {
+    // broken
+  }
+  return undefined
+}
+
+function writePermissionRecord(state, rec) {
+  const file = join(state, PERMISSION_RECORD)
+  if (rec.allow.length === 0 && rec.ask.length === 0) {
+    rmSync(file, { force: true })
+    return
+  }
+  const tmp = `${file}.tmp-${process.pid}`
+  writeExclusive(tmp, `${JSON.stringify({ allow: rec.allow, ask: rec.ask }, null, 2)}\n`, 0o600)
+  renameSync(tmp, file)
+}
+
+/**
+ * ★ Put the wanted lines in (`want`), and take out the lines nyan added before (`record`) that are not wanted now.
+ *   A wanted line the user already had stays theirs (not recorded). Returns `{ data, did, record }`: did is 'added' |
+ *   'removed' | 'unchanged' | 'skipped' (a `permissions` we do not understand: left alone, the record kept).
+ */
+export function applyAgyPermissions(input, want, record) {
+  const data = { ...input }
+  const p = data.permissions
+  const kept0 = { allow: [...record.allow], ask: [...record.ask] }
+  if (p !== undefined && (p === null || typeof p !== 'object' || Array.isArray(p))) return { data, did: 'skipped', record: kept0 }
+  for (const k of KINDS) if (p?.[k] !== undefined && !Array.isArray(p[k])) return { data, did: 'skipped', record: kept0 }
+  const next = { ...(p ?? {}) }
+  const rec = { allow: [], ask: [] }
+  let added = false
+  let removed = false
+  for (const k of KINDS) {
+    const list = Array.isArray(next[k]) ? next[k] : []
+    const wanted = want?.[k] ?? []
+    // ⚠️ One copy per recorded line (codex review ③ r2: the user's own identical line added later stays)
+    const drop = record[k].filter((x) => !wanted.includes(x))
+    const kept = []
+    for (const x of [...list].reverse()) {
+      const at = drop.indexOf(x)
+      if (at >= 0) drop.splice(at, 1)
+      else kept.unshift(x)
+    }
+    if (kept.length !== list.length) removed = true
+    for (const w of wanted) {
+      if (kept.includes(w)) {
+        // ours only while it was ours and is still there (taken out by hand and added back by the user ⇒ theirs)
+        if (record[k].includes(w) && list.includes(w)) rec[k].push(w)
+        continue
+      }
+      kept.push(w)
+      rec[k].push(w)
+      added = true
+    }
+    if (kept.length > 0) next[k] = kept
+    else if (list.length > 0) delete next[k]
+  }
+  if (!added && !removed) return { data, did: 'unchanged', record: rec }
+  if (Object.keys(next).length === 0) delete data.permissions
+  else data.permissions = next
+  // ★ `removed` also when lines went out alongside new ones (a moved node: codex review ③ r3)
+  return { data, did: added ? 'added' : 'removed', record: rec, removed }
+}
+
 export function agyHome(home = homedir()) {
   return join(home, '.gemini', 'antigravity-cli')
 }
 
 function stateDir(home = homedir()) {
-  return process.env.NYAN_REMOTE_STATE_DIR ?? join(home, '.nyan-remote')
+  if (process.env.NYAN_REMOTE_STATE_DIR) return process.env.NYAN_REMOTE_STATE_DIR
+  // ★ From the real home, as `install-skill.mjs` names the copies (a linked $HOME gave two spellings / agy review)
+  let real = home
+  try {
+    real = realpathSync(home)
+  } catch {
+    // not there
+  }
+  return join(real, '.nyan-remote')
+}
+
+/** ★ Lines nyan added that must come out now but cannot be (the file is missing, a dangling link, unreadable) */
+function recordedStuck(home, remove) {
+  const state = stateDir(home)
+  const rec = readPermissionRecord(state)
+  if (!rec) return true
+  if (rec.allow.length + rec.ask.length === 0) return false
+  return remove || wantedAgyPermissions(home, state) === undefined
 }
 
 /** ★ The directory the relay writes into: ours, private, never a link. Returns a problem or undefined */
@@ -126,6 +264,20 @@ function settingsStep({ remove, dry, home }) {
   const root = agyHome(home)
   if (!existsSync(root)) {
     console.log(t('・agy（Antigravity CLI）は入っていないので、何もしません', '- agy (Antigravity CLI) is not installed here; nothing to do'))
+    // ⚠️ The record stays (agy's folder may only be moved aside for now / codex review ③ r3)
+    const rec = readPermissionRecord(stateDir(home))
+    if (rec && rec.allow.length + rec.ask.length > 0) {
+      console.log(t(`  （nyan が入れた agy の許可の記録は残します: ${join(stateDir(home), PERMISSION_RECORD)}）`, `  (the record of the agy permission nyan added is kept: ${join(stateDir(home), PERMISSION_RECORD)})`))
+      // ⚠️ A link to something missing (unmounted dotfiles): the lines may still be there ⇒ a failure (agy review ③ r3)
+      const dangling = [join(home, '.gemini'), root].some((p) => {
+        try {
+          return lstatSync(p).isSymbolicLink()
+        } catch {
+          return false
+        }
+      })
+      if (dangling) return 1
+    }
     return 0
   }
   const path = join(root, 'settings.json')
@@ -140,7 +292,8 @@ function settingsStep({ remove, dry, home }) {
   }
   if (link && !existsSync(path)) {
     console.error(t(`⚠️ ${path} はリンク先が見つからないので触りません`, `⚠️ ${path} is a link to something missing; leaving it alone`))
-    return 0
+    // ⚠️ Lines nyan added that should come out now stay behind: said as a failure (agy review)
+    return recordedStuck(home, remove) ? 1 : 0
   }
   if (existsSync(path)) {
     let raw
@@ -152,23 +305,44 @@ function settingsStep({ remove, dry, home }) {
       // ⚠️ agy is optional: its broken settings never stop nyan's install or update (codex review).
       // ⚠️⚠️ Removing stops when the file still names our relay (`nyan uninstall` must not delete what it runs);
       //    unreadable ⇒ cannot tell ⇒ stops too
-      const ours = remove && (raw === undefined || raw.includes('agy-statusline.sh'))
+      // ⚠️ Also when it may still hold permission lines nyan added (agy review)
+      const recorded = readPermissionRecord(stateDir(home))
+      const ours = remove && (raw === undefined || raw.includes('agy-statusline.sh') || !recorded || recorded.allow.length + recorded.ask.length > 0)
       console.error(t(`${ours ? '✗' : '⚠️'} ${path} を読めません（触りません）: ${err.message}`, `${ours ? '✗' : '⚠️'} cannot read ${path} (leaving it untouched): ${err.message}`))
-      if (ours) {
-        console.error(t('   nyan の中継が残っているかもしれません。直してから、もう一度実行してください', '   The nyan relay may still be in it. Fix the file, then run this again'))
+      if (ours || recordedStuck(home, remove)) {
+        console.error(t('   nyan の中継か許可が残っているかもしれません。直してから、もう一度実行してください', '   The nyan relay or permission may still be in it. Fix the file, then run this again'))
         return 1
       }
       return 0
     }
   } else if (remove) {
+    // ⚠️ Truly absent only (a folder that cannot be searched now is not "no file" / codex review ③ r6)
+    try {
+      lstatSync(path)
+    } catch (err) {
+      if (err?.code !== 'ENOENT') {
+        console.error(t(`✗ ${path} を確かめられません: ${err.message}`, `✗ cannot check ${path}: ${err.message}`))
+        return 1
+      }
+    }
     console.log(t('・agy の設定ファイルが無いので、外すものはありません', '- agy has no settings file; nothing to remove'))
+    // ★ Nothing of ours can be there: the record goes too (a stale one would later take the user's own line / agy review)
+    if (!dry) rmSync(join(stateDir(home), PERMISSION_RECORD), { force: true })
     return 0
   }
   if (!remove && !dry) {
     const problem = ensureStateDir(join(stateDir(home), 'agy'))
     if (problem) console.warn(t(`⚠️ agy の状態を置くディレクトリを用意できません: ${problem}`, `⚠️ cannot prepare the directory for agy's state: ${problem}`))
   }
-  const { data: next, did } = applyAgySettings(data, { remove })
+  const { data: lined, did } = applyAgySettings(data, { remove })
+  // ★ The agy lead's permission lines (only while our copies are there; uninstall takes them out)
+  const state = stateDir(home)
+  const record = readPermissionRecord(state)
+  if (!record) {
+    console.error(t(`✗ ${join(state, PERMISSION_RECORD)} を読めないので、agy の許可には触りません`, `✗ Cannot read ${join(state, PERMISSION_RECORD)}, so the agy permission is left alone`))
+  }
+  const perm = record ? applyAgyPermissions(lined, remove ? undefined : wantedAgyPermissions(home, state), record) : { data: lined, did: 'unchanged', record: undefined }
+  const next = perm.data
   const said = {
     added: t('statusLine に nyan の中継を置きます（agy の表示は今までどおり）', 'placing the nyan relay as the status line (agy shows the same as before)'),
     relayed: t('あなたの statusLine の前に nyan の中継を挟みます（表示は今までどおり）', 'the nyan relay goes in front of your status line (it shows the same as before)'),
@@ -178,11 +352,57 @@ function settingsStep({ remove, dry, home }) {
     skipped: t('statusLine が command 形式でない・止めてあるので触りません（agy のセッションは一覧に出ません）', 'the status line is not a command one or is turned off, so it is left alone (agy sessions will not be listed)'),
   }[did]
   console.log(`・${path}  ${said}`)
-  if (did !== 'added' && did !== 'relayed' && did !== 'removed') return 0
+  if (perm.did !== 'unchanged') {
+    console.log(
+      {
+        added: t('・agy をリーダーにする許可（nyan team）を入れます', '- adding the permission that lets agy lead a team (nyan team)'),
+        removed: t('・agy をリーダーにする許可（nyan team）を外します', '- removing the permission that lets agy lead a team (nyan team)'),
+        skipped: t('⚠️ permissions の形が分からないので、agy をリーダーにする許可は入れません', '⚠️ permissions has a shape nyan does not know, so the agy lead permission is not added'),
+      }[perm.did],
+    )
+  }
+  const permChanged = perm.did === 'added' || perm.did === 'removed'
+  // ⚠️ Lines nyan added that it could not take out now are a failure (uninstall and update must know / agy review)
+  const stuck = perm.did === 'skipped' && (perm.record.allow.length > 0 || perm.record.ask.length > 0)
+  if (stuck) console.error(t('✗ nyan が入れた agy の許可を外せませんでした（permissions の形が分からない）', '✗ Could not take out the agy permission nyan added (permissions has a shape nyan does not know)'))
+  if (did !== 'added' && did !== 'relayed' && did !== 'removed' && !permChanged) {
+    // ★ The record follows what is really there (a line the user took out by hand is no longer ours / agy review)
+    if (!dry && perm.record && record && JSON.stringify(perm.record) !== JSON.stringify(record)) {
+      try {
+        writePermissionRecord(state, perm.record)
+      } catch {
+        return 1
+      }
+    }
+    return stuck || !record ? 1 : 0
+  }
   if (dry) return 0
+  // ★ A line about to be added is recorded first (codex review ③ r2: stopped between the two writes, the next run took
+  //   it for the user's and never took it out); the final record follows the file
+  if (perm.did === 'added' && perm.record && record) {
+    try {
+      writePermissionRecord(state, { allow: [...new Set([...record.allow, ...perm.record.allow])], ask: [...new Set([...record.ask, ...perm.record.ask])] })
+    } catch (err) {
+      console.error(t(`✗ ${join(state, PERMISSION_RECORD)} を書けませんでした: ${err.message}`, `✗ could not write ${join(state, PERMISSION_RECORD)}: ${err.message}`))
+      return 1
+    }
+  }
   try {
     write(path, next)
   } catch (err) {
+    // ⚠️ The staged record named lines that were not written: back to what is really there (codex review ③ r3)
+    if (perm.did === 'added' && record) {
+      try {
+        writePermissionRecord(state, record)
+      } catch (e) {
+        console.error(t(`✗ ${join(state, PERMISSION_RECORD)} を戻せませんでした: ${e.message}`, `✗ could not restore ${join(state, PERMISSION_RECORD)}: ${e.message}`))
+        return 1
+      }
+    }
+    if (perm.did === 'removed' || perm.removed) {
+      console.error(t(`✗ ${path} を書けませんでした（nyan が入れた agy の許可が残っています）: ${err.message}`, `✗ could not write ${path} (the agy permission nyan added is still in it): ${err.message}`))
+      return 1
+    }
     // ⚠️ A read-only dotfiles target and the like: installing or updating goes on (agy is optional). ⚠️⚠️ Removing
     //    stops: our relay is still named there, and `nyan uninstall` must not delete the file it runs (codex review)
     console.error(
@@ -197,7 +417,18 @@ function settingsStep({ remove, dry, home }) {
       ? t('✔ 外しました', '✔ Removed')
       : t('✔ 置きました。★ 次に起こす agy から一覧に出ます（いま開いている agy は再起動で）', '✔ Done. ★ agy sessions started from now on appear in the list (restart the ones open now)'),
   )
-  return 0
+  // ★ The record after the file (a line is recorded only once it is really there)
+  if (perm.record && (permChanged || perm.did === 'unchanged')) {
+    try {
+      writePermissionRecord(state, perm.record)
+    } catch (err) {
+      console.error(t(`✗ ${join(state, PERMISSION_RECORD)} を書けませんでした: ${err.message}`, `✗ could not write ${join(state, PERMISSION_RECORD)}: ${err.message}`))
+      return 1
+    }
+  }
+  // ★ agy reads its permissions only when it starts (measured 1.5.19)
+  if (permChanged) console.log(t('  開いている agy は、開き直すと新しい許可を読み込みます', '  Restart any open agy to load the new permission'))
+  return stuck || !record ? 1 : 0
 }
 
 /** ★ The relay itself (`scripts/relay.py`) the agy shim starts agy through */

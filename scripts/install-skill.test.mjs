@@ -462,3 +462,94 @@ test('★★ Codex config: the line an earlier version added is taken back; noth
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+test('★★ agy (2026-11-29): a copy for create in agy’s data folder, one for the sandbox beside the agy socket, the skill naming both, and the recorded permission lines', async () => {
+  const { trustedNode, agySkill, AGY_LAUNCHER_MARK, AGY_SANDBOX_LAUNCHER_MARK } = await import('./install-skill.mjs')
+  const { applyAgyPermissions, wantedAgyPermissions, readPermissionRecord } = await import('./install-agy.mjs')
+  const { realpathSync, statSync, symlinkSync: link } = await import('node:fs')
+  const { spawnSync } = await import('node:child_process')
+  const { dirname: dn } = await import('node:path')
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'nr-skill-agy-')))
+  const node = trustedNode(process.execPath)
+  try {
+    if (!node) return // this machine's node is not trustworthy enough to pin
+    const agyRoot = join(home, '.gemini', 'antigravity-cli')
+    const state = join(home, '.nyan-remote')
+    mkdirSync(agyRoot, { recursive: true, mode: 0o755 })
+    mkdirSync(join(home, '.gemini', 'config'), { mode: 0o755 })
+    mkdirSync(state, { mode: 0o700 })
+    assert.equal(quiet(() => main([], home, ROOT, {}, { node, tmpRoots: [] })), 0)
+    const createEntry = join(agyRoot, 'nyan-remote', 'nyan')
+    const entry = join(state, 'agy-team', 'cli', 'nyan')
+    assert.equal(statSync(dn(createEntry)).mode & 0o777, 0o700)
+    assert.equal(statSync(join(state, 'agy-team')).mode & 0o777, 0o700)
+    const outside = readFileSync(createEntry, 'utf8')
+    const inside = readFileSync(entry, 'utf8')
+    assert.ok(outside.startsWith(`#!/bin/sh\n${AGY_LAUNCHER_MARK}.`) && inside.startsWith(`#!/bin/sh\n${AGY_SANDBOX_LAUNCHER_MARK}.`))
+    for (const l of [outside, inside]) {
+      assert.match(l, /ANTIGRAVITY_CONVERSATION_ID/)
+      assert.doesNotMatch(l, /CODEX_THREAD_ID/, 'agy’s copies keep agy’s id, not Codex’s')
+      // ★ both name the state folder they were placed for (codex review ③ r5)
+      assert.ok(l.includes(`NYAN_REMOTE_STATE_DIR='${state}'`))
+    }
+    assert.equal(spawnSync('/bin/sh', [entry, 'update'], { encoding: 'utf8' }).status, 2, 'team only')
+    const skill = readFileSync(join(home, '.gemini', 'config', 'skills', 'nyan-team', 'SKILL.md'), 'utf8')
+    assert.equal(skill, agySkill(SRC, createEntry, entry).toString('utf8'))
+    assert.ok(skill.includes(`\`${entry} team …\``) && skill.includes(`\`${createEntry} team create …\``) && skill.includes('BypassSandbox'))
+    // ★ the lines: the agy folder and node's folder readable inside the sandbox; create asked; ⚠️ no command allowed
+    const want = wantedAgyPermissions(home, state)
+    assert.ok(want)
+    assert.ok(want.allow.includes(`read_file(${join(state, 'agy-team')})`))
+    assert.ok(want.allow.every((x) => x.startsWith('read_file(')), 'no command is let out without asking (LD_PRELOAD / codex · agy review)')
+    assert.deepEqual(want.ask, [`command(${createEntry} team create)`])
+    if (!node.startsWith("/usr/")) assert.ok(want.allow.includes(`read_file(${node})`), "node itself, never its folder (codex review ③ r2)")
+    assert.ok(!want.allow.includes(`read_file(${dn(node)})`))
+    // ★ recorded: a line the user had already stays theirs; only recorded lines come out
+    const mine = `read_file(${join(state, 'agy-team')})`
+    const first = applyAgyPermissions({ permissions: { allow: ['command(git)', mine], deny: ['command(sudo)'] } }, want, { allow: [], ask: [] })
+    assert.equal(first.did, 'added')
+    assert.ok(!first.record.allow.includes(mine), 'the user’s own identical line is not recorded as nyan’s')
+    assert.equal(applyAgyPermissions(first.data, want, first.record).did, 'unchanged')
+    const out = applyAgyPermissions(first.data, undefined, first.record)
+    assert.equal(out.did, 'removed')
+    assert.deepEqual(out.data.permissions, { allow: ['command(git)', mine], deny: ['command(sudo)'] })
+    assert.deepEqual(out.record, { allow: [], ask: [] })
+    // ⚠️ a user's own ask line naming the copy is never taken out (codex review)
+    const userAsk = `command(${createEntry} team)`
+    const kept = applyAgyPermissions({ permissions: { ask: [userAsk] } }, want, { allow: [], ask: [] })
+    assert.ok(kept.data.permissions.ask.includes(userAsk))
+    assert.ok(applyAgyPermissions(kept.data, undefined, kept.record).data.permissions.ask.includes(userAsk))
+    // ⚠️ a `permissions` nyan does not understand is left alone, the record kept (uninstall must know)
+    const odd = applyAgyPermissions({ permissions: { allow: 'command(git)' } }, undefined, { allow: [mine], ask: [] })
+    assert.equal(odd.did, 'skipped')
+    assert.deepEqual(odd.record.allow, [mine])
+    assert.deepEqual(readPermissionRecord(state), { allow: [], ask: [] }, 'no record file yet ⇒ empty')
+    // removed by uninstall: both copies and the skill go
+    assert.equal(quiet(() => main(['--remove'], home, ROOT, {})), 0)
+    assert.equal(existsSync(dn(createEntry)), false)
+    assert.equal(existsSync(dn(entry)), false)
+    assert.equal(existsSync(join(home, '.gemini', 'config', 'skills', 'nyan-team', 'SKILL.md')), false)
+    assert.equal(wantedAgyPermissions(home, state), undefined, 'no copies ⇒ no lines wanted')
+    // ⚠️ a linked ~/.gemini: nothing placed, nothing wanted, and nothing behind the link is touched
+    rmSync(join(home, '.gemini'), { recursive: true })
+    const real = join(home, 'dotfiles-gemini')
+    mkdirSync(join(real, 'antigravity-cli'), { recursive: true })
+    mkdirSync(join(real, 'config', 'skills', 'nyan-team'), { recursive: true })
+    writeFileSync(join(real, 'config', 'skills', 'nyan-team', 'SKILL.md'), SRC)
+    link(real, join(home, '.gemini'))
+    assert.equal(quiet(() => main([], home, ROOT, {}, { node, tmpRoots: [] })), 0)
+    assert.equal(existsSync(join(real, 'antigravity-cli', 'nyan-remote')), false)
+    assert.equal(existsSync(join(real, 'config', 'skills', 'nyan-team', 'SKILL.md')), true, 'a skill behind the link is left alone (agy review)')
+    assert.equal(wantedAgyPermissions(home, state), undefined)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('★ agy permission lines: one copy per recorded line comes out (the user’s identical line added later stays / codex review ③ r2)', async () => {
+  const { applyAgyPermissions } = await import('./install-agy.mjs')
+  const line = 'read_file(/home/u/.nyan-remote/agy-team)'
+  const r = applyAgyPermissions({ permissions: { allow: [line, 'command(git)', line] } }, undefined, { allow: [line], ask: [] })
+  assert.equal(r.did, 'removed')
+  assert.deepEqual(r.data.permissions.allow, [line, 'command(git)'])
+})

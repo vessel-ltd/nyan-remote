@@ -41,12 +41,14 @@ export const UNIT = 'nyan-remote'
  */
 export const STATE_FILES = [
   'config.json', 'hook-token', 'device-key.json', 'vapid.json', 'devices.json', 'subscriptions.json',
-  'account.json', 'account.lock', 'license.json', 'auto-approve.json',
+  'account.json', 'account.lock', 'license.json', 'auto-approve.json', 'agy-permissions.json',
   'hooks.jsonl', 'sent.jsonl', 'traffic.jsonl', 'inflight.off',
 ]
 export const STATE_DIRS = ['bin', 'panes', 'inflight', 'usage', 'agy']
 /** ★ The team socket's name (`TEAM_SOCKET_NAME` in `agent/src/teamSocket.ts`) */
 export const TEAM_SOCKET = 'team.sock'
+/** ★ The agy sandboxes' folder (`AGY_TEAM_DIR` in `agent/src/teamSocket.ts`) */
+export const AGY_TEAM_DIR = 'agy-team'
 /**
  * ★ The names written inside those directories (codex round 4: any regular file used to pass).
  *   panes/    `<pid>.json` (relay.py), its temp `<pid>.json.<pid>.tmp`, `<pid>.rejected`
@@ -228,7 +230,7 @@ export function stateDirProblem({ stateDir, home, lstat = lstatSync, exists = ex
   if (foreign.length) return t(`nyan-remote のものでないファイルがあるので残します: ${foreign.join(', ')}`, `it holds files that are not nyan-remote's, so it is kept: ${foreign.join(', ')}`)
   // ★ Every directory must be writable, or the delete stops half-way (codex round 3) and a partial delete may take the marker
   //   files with it, so the retry could no longer tell the directory is ours ⇒ refuse before deleting anything
-  for (const d of [dirname(stateDir), stateDir, ...STATE_DIRS.map((n) => join(stateDir, n)).filter((p) => exists(p))]) {
+  for (const d of [dirname(stateDir), stateDir, ...[...STATE_DIRS, AGY_TEAM_DIR].map((n) => join(stateDir, n)).filter((p) => exists(p))]) {
     if (!writable(d)) return t(`${d} に書けないので残します（中身は全部 nyan-remote のものです。権限を直してから: rm -rf ${shq(stateDir)}）`, `${d} is not writable, so it is kept (everything in it is nyan-remote's; fix the permissions, then: rm -rf ${shq(stateDir)})`)
   }
   return undefined
@@ -263,6 +265,24 @@ export function foreignEntries(stateDir, { lstat = lstatSync, list = readdirSync
     // ★ The team socket (`agent/src/teamSocket.ts`) left by an agent that did not exit cleanly: ours when it is a socket
     //   (codex review, low #1: it kept the whole state directory from being purged)
     if (n === TEAM_SOCKET && st.isSocket()) continue
+    // ★ The agy sandboxes' folder (`agent/src/teamSocket.ts` / docs/TEAM.md §10.7): ours when it holds only its socket
+    //   (its copy of the team command was taken out by `install-skill.mjs --remove` already)
+    if (n === AGY_TEAM_DIR && st.isDirectory()) {
+      const children = ls(p)
+      if (!children) out.push(`${n}/`)
+      else {
+        for (const c of children) {
+          let cs
+          try {
+            cs = lstat(join(p, c))
+          } catch {
+            continue
+          }
+          if (c !== TEAM_SOCKET || !cs.isSocket()) out.push(`${n}/${c}`)
+        }
+      }
+      continue
+    }
     if (!isStateEntry(n)) {
       out.push(n)
       continue
@@ -521,9 +541,10 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const steps = [
     { label: t('Claude Code のフックを外す', 'Remove the Claude Code hooks'), script: 'install-permission-hook.mjs', args: ['--remove'] },
     { label: t('notify.sh を外す', 'Remove notify.sh'), script: 'install-notify.mjs', args: ['--remove'] },
-    { label: t('/nyan-team の skill を外す', 'Remove the /nyan-team skill'), script: 'install-skill.mjs', args: ['--remove'] },
-    // ★ agy's status line goes back to the user's own (or none) before the tree that holds the relay goes
+    // ★ agy's status line goes back to the user's own (or none) before the tree that holds the relay goes, and the agy
+    //   lead's permission lines go before the copies they name (agy review)
     { label: t('agy の設定を戻す', 'Restore the agy settings'), script: 'install-agy.mjs', args: ['--uninstall'] },
+    { label: t('/nyan-team の skill を外す', 'Remove the /nyan-team skill'), script: 'install-skill.mjs', args: ['--remove'] },
     { label: t('claude の入口（PATH）と nyan コマンドを外す', 'Remove the claude entry point (PATH) and the nyan command'), script: 'install-relay.mjs', args: ['--uninstall'] },
   ]
   for (const s of steps) {
