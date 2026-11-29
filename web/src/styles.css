@@ -1041,6 +1041,10 @@ button.plain.wide {
   padding: 4px 8px;
   text-align: left;
   vertical-align: top;
+  /* ★ Words stay whole in a cell (2026-11-29: the team table broke a character at a time on a phone). The table sits in
+     its own sideways-scrolling box (`.md-tablewrap`), so the page itself never scrolls sideways.
+     ⚠️ Not `word-break: keep-all`: Japanese prose would not wrap at all (a sentence several screens wide / codex review) */
+  overflow-wrap: normal;
 }
 
 .md-table th {
