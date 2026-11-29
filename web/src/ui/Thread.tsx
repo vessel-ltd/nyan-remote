@@ -36,6 +36,7 @@ import {
   type ConfirmKind,
 } from './commands.ts'
 import { Confirm } from './Confirm.tsx'
+import { teamCreateText, teamMenu, type TeamMenuItem } from './team.ts'
 import { autoApproveBanner, autoApproveError, autoApproveOnText, autoApproveView } from './autoApprove.ts'
 import { stopSentNote, stopView } from './stop.ts'
 import { anchoredScrollY, firstVisibleIndex, isMine, keepLoading, pickPrevMine, showMineJump } from './scrollback.ts'
@@ -176,6 +177,8 @@ export function Thread({
    * ⚠️ `running` prevents double taps (the last line of defence is the agent's 1.5 seconds).
    */
   const [confirm, setConfirm] = useState<CommandTarget>()
+  /** ★ A team control waiting for its confirmation, with the session it was pressed on */
+  const [teamConfirm, setTeamConfirm] = useState<{ item: TeamMenuItem; sessionId: string; teamId: string | undefined }>()
   /** ★ The running mark. ⚠️ **Carries a `token` (per run)** (so an old run does not clear a newer mark)*/
   const [running, setRunning] = useState<CommandTarget & { token: number }>()
   /** ⚠️ Serial number per run (`useRef`, so it does not reset on render)*/
@@ -926,6 +929,32 @@ export function Thread({
     }
   }
 
+  /**
+   * ★ A team control (2026-11-29 / docs/TEAM.md §11): "make a team" sends the lead its ordinary request; the others go
+   *   to the agent. ⚠️ The destination is the session at the moment of pressing (`target`).
+   */
+  const runTeam = async (item: TeamMenuItem, target: string, teamId: string | undefined): Promise<void> => {
+    setTeamConfirm(undefined)
+    setNote(undefined)
+    try {
+      if (item.kind === 'create') {
+        await sendMessage(teamCreateText(session))
+        return
+      }
+      if (teamId === undefined) return
+      const res = await transport.teamAction(target, item.kind, teamId)
+      setNote({
+        bad: false,
+        text:
+          item.kind === 'disband' ? t('チームを解散しました', 'The team was disbanded') : t('チームから外しました', 'Taken out of the team'),
+      })
+      // ★ The lead could not be told (it hears of it the next time it tries; the change itself is done)
+      if (res.told === false) setNote({ bad: true, text: t('変更しましたが、リーダーには知らせられませんでした', 'Done, but the lead could not be told') })
+    } catch (err) {
+      setNote({ bad: true, text: err instanceof Error ? err.message : String(err) })
+    }
+  }
+
   const runCommand = async (target: CommandTarget): Promise<void> => {
     // ⚠️ The destination is **the value at the moment of pressing** (`target`). Do not re-read the current `sessionId`
     //    (re-reading it would swap destinations if `key` is ever removed)
@@ -1005,6 +1034,15 @@ export function Thread({
           },
         ]
       : []),
+    // ★ Team controls (docs/TEAM.md §11). ⚠️ Gated by the agent's own `team-controls` mark (`ui/team.ts`)
+    ...teamMenu(session, agentFeatures, canSend).map((item) => ({
+      label: item.label,
+      onClick: () => {
+        // ⚠️ The destination is the one at the moment of pressing (`here`)
+        if (item.confirm) setTeamConfirm({ item, sessionId: here.sessionId, teamId: session?.team?.id })
+        else void runTeam(item, here.sessionId, session?.team?.id)
+      },
+    })),
     // ★ Table slash commands. ⚠️ **Not run the instant they are pressed** (confirmation in between)
     // ★ `clear` is used right after "Stop", so it sits **directly below it** (2026-08-25 request)
     ...(['clear', 'compact', 'exit'] as KeyedConfirmKind[]).flatMap((id) => {
@@ -1384,6 +1422,16 @@ export function Thread({
           onCancel={() => setConfirm(undefined)}
           // ⚠️ Auto-approve's "3 hours" is sent without a name (the agent's default = the same 3 hours even on old agents)
           onOk={() => void runCommand(confirm)}
+        />
+      ) : null}
+      {teamConfirm?.item.confirm ? (
+        <Confirm
+          title={teamConfirm.item.confirm.title}
+          body={teamConfirm.item.confirm.body}
+          ok={teamConfirm.item.confirm.ok}
+          {...(teamConfirm.item.confirm.danger ? { danger: true } : {})}
+          onCancel={() => setTeamConfirm(undefined)}
+          onOk={() => void runTeam(teamConfirm.item, teamConfirm.sessionId, teamConfirm.teamId)}
         />
       ) : null}
     </>

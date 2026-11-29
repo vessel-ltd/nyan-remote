@@ -1,4 +1,5 @@
 import type { SessionSummary } from '../../../shared/types.ts'
+import { teamChip } from './team.ts'
 import { ctxText, formatTokens, modelText } from './tokens.ts'
 import { sessionHash } from '../route.ts'
 import { statusView } from './status.ts'
@@ -65,6 +66,8 @@ export function SessionList({
                       This feature keeps running if unnoticed, so visibility is the point).
                       ⚠️ Decided only by whether the agent attached the mark (not cleared by the device clock) */}
                   {s.autoApprove ? <span class="chip auto">⚡ {t('自動承認', 'Auto-approve')}</span> : null}
+          {/* ★ Its place in a nyan-team (2026-11-29 / docs/TEAM.md §11) */}
+          {s.team ? <span class="chip team">{teamChip(s.team)}</span> : null}
                   {/* ★ Machines are no longer grouped, so the row shows which PC */}
                   {showMachine ? <span class="chip machine">{s.machine}</span> : null}
                   {/* ★ Which CLI (2026-11-14). Only Codex gets a chip: a row without one is Claude Code, as before */}

@@ -85,6 +85,9 @@ export interface LogQuery {
   limit?: number
 }
 
+/** ★ What the phone can do to a team (the agent's `POST /sessions/:id/team/<action>`) */
+export type TeamAction = 'disband' | 'leave'
+
 export interface Transport {
   readonly endpoint: AgentEndpoint
   health(): Promise<AgentHealth>
@@ -146,6 +149,11 @@ export interface Transport {
    *    stopping `/compact` leaves `/compact` there, and the next keystrokes get concatenated with it.
    */
   clearInput(sessionId: string): Promise<InterruptResult>
+  /**
+   * ★ The phone's team controls (2026-11-29 / docs/TEAM.md §11 / `team-controls`). Each names the **session** the user
+   *   acted on (the agent finds its team): the lead's team ends, or the member leaves.
+   */
+  teamAction(sessionId: string, action: TeamAction, team: string): Promise<{ ok: boolean; told?: boolean }>
   /** Start an SSE subscription and return an unsubscribe function */
   subscribe(on: (event: AgentEvent) => void): () => void
   /** ★ Whether the state-signal line is alive now (⚠️ `false` if unknown / `Wire.eventsLive`) */

@@ -16,7 +16,7 @@ import { isKnownRawStatus } from './claude/sessions.ts'
 import { isCodexSessionId, shortSessionId } from './codex/ids.ts'
 import { broadcast } from './events.ts'
 import { createHash, randomBytes } from 'node:crypto'
-import { firstSeenAt, isQuiet, onRequestOver, originOf, pendingWithMeta, setFirstSeenPin } from './permission.ts'
+import { firstSeenAt, isQuiet, listPending, onRequestOver, originOf, pendingWithMeta, setFirstSeenPin } from './permission.ts'
 import { codexLists, codexRowsNow, codexSend } from './codex/run.ts'
 import { MAX_SEND_BYTES } from '../../shared/types.ts'
 import { AGY_QUESTION_TOOL, agyChildQuestions, agyChildrenSettled, agyDir, agyBlockedWaits, agyLimited, agyLocksOfAsync, agyQuestionWaitAt, agyVisitedSince, conversationOf, defaultAgyDeps, readAgyPidFile, transcriptPathOf, type AgyFile } from './agy/sessions.ts'
@@ -37,6 +37,7 @@ import {
   clearWaitingAtGrant,
   retirePreexisting,
   sweepTeams,
+  approvalsActive,
   codexLed,
   idleLed,
   runsNyanTeam,
@@ -605,6 +606,10 @@ function dropCodexLeadQueuesOf(leadSessionId: string): void {
  *   quiet for it). A notice that must still be current (an approval, `still`) is dropped by its own check at the flush.
  *   The lead's thread closing drops everything (`dropCodexLeadQueuesOf`).
  */
+export function keepLeadReports(team: Team): void {
+  keepCodexLeadReports(team)
+}
+
 function keepCodexLeadReports(team: Team): void {
   for (const n of codexLeadQueues.get(team) ?? []) n.final = true
 }
@@ -652,6 +657,24 @@ export function sameProfile(rec: { account: string; configDir?: string }, accoun
  * May the team's leader answer this card (judged by `delegationView`, the member's instance checked)? A Claude card must
  * also come from the member's own profile directory (its transcript there / codex review r6, high #1).
  */
+/**
+ * ★ A member's card while its team's approvals are delegated (2026-11-29 / docs/TEAM.md §11): `leader` = the lead may
+ *   answer it and is there to (the phone marks it); `human` = only a person answers it (the lead is gone or stopped, or
+ *   the card is one the lead may not answer). Undefined = not such a card. ⚠️ A mark only: every member approval rings
+ *   (user decision 2026-11-29: a silent push was tried and dropped, like the held ring of 2026-11-19 / §4.6).
+ */
+export function teamAnswerOf(info: PermissionRequest, now = Date.now()): 'leader' | 'human' | undefined {
+  const found = membershipOf(info.sessionId)
+  if (!found || !approvalsActive(found.team, now)) return undefined
+  if (!leaderLive(found.team, teamDeps()) || !leaderSessionNow(found.team)) return 'human'
+  // ⚠️ A lead stopped on an error or a limit takes no notice: it will not answer (codex review)
+  if (leadStopped(found.team)) return 'human'
+  // ⚠️ The same identity check `team approve` makes for a Claude member (codex review: after `/clear` its card was
+  //    marked the lead's, while the lead could not answer it)
+  if ((found.member.tool === 'claude' || found.member.tool === 'agy') && !soleProcessSync(found.member)) return 'human'
+  return leaderMay(found.team, info).ok ? 'leader' : 'human'
+}
+
 /** Tools that only read or write files: their cards run no command (codex review ③ r4: a `Write` of team.mjs) */
 const FILE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'ApplyPatch'])
 
@@ -747,13 +770,13 @@ function howToAnswer(member: TeamMember, info: Pick<PermissionRequest, 'key' | '
  * ⚠️⚠️ The phone always rings at once (user decision 2026-11-19, docs/TEAM.md §4.6): holding the ring for the leader was
  *    removed — it was the source of most review findings (rounds 1–35) and the user hears the card either way.
  */
-export function announceToLeader(info: PermissionRequest): void {
+export function announceToLeader(info: PermissionRequest): Promise<boolean> {
   const found = membershipOf(info.sessionId)
-  if (!found) return
-  if (!leaderLive(found.team, teamDeps()) || !leaderSessionNow(found.team)) return
-  if (!leaderMay(found.team, info).ok) return
-  void (async () => {
-    if (!(await memberUnique(found.member))) return
+  if (!found) return Promise.resolve(false)
+  if (!leaderLive(found.team, teamDeps()) || !leaderSessionNow(found.team)) return Promise.resolve(false)
+  if (!leaderMay(found.team, info).ok) return Promise.resolve(false)
+  return (async () => {
+    if (!(await memberUnique(found.member))) return false
     const lines = [
       t(
         `[nyan-team] ${found.member.name} が承認を待っています（${oneLineData(info.toolName)}）${fromSubagent(info)}`,
@@ -764,8 +787,8 @@ export function announceToLeader(info: PermissionRequest): void {
       howToAnswer(found.member, info),
     ]
     // ⚠️ Checked again right before the bytes go out: still a member, the card still waits, still the leader's (r6 medium #3)
-    await tellLeader(found.team, lines.join('\n'), () => cardStillLeaders(found.team, info), { recheck: true })
-  })()
+    return tellLeader(found.team, lines.join('\n'), () => cardStillLeaders(found.team, info), { recheck: true })
+  })().catch(() => false)
 }
 
 /** The card still waits, its member is still in this team, and the leader may still answer it (right before a notice) */

@@ -8,6 +8,7 @@
 //   and when the phone taps, it returns the decision as that response.
 //   It is managed by **whether the connection is alive**, not by a timer (read the explanation in permission.ts).
 
+import { teamAnswerOf } from '../teamHooks.ts'
 import { basename } from 'node:path'
 import {
   LEGACY_SUBAGENT_LABEL,
@@ -109,7 +110,15 @@ export async function permissions(): Promise<{
   //      **during the 6 seconds after a surfaced approval went back to the quiet state**, it closed live notifications.
   //      Only allow erring in the "failing to remove" direction.
   return {
-    ...withBudgetCount(listPending()),
+    // ★ A member's card under a delegation says who answers it (2026-11-29 / docs/TEAM.md §11)
+    // ⚠️ Synchronous checks only (codex review: a probe of agy's locks per card held the whole list for seconds on a
+    //    Mac): the mark is a hint, every member approval still rings
+    ...withBudgetCount(
+      listPending().map((p) => {
+        const who = teamAnswerOf(p)
+        return who ? { ...p, teamAnswer: who } : p
+      }),
+    ),
     quiet: quietCount(),
     pendingTags: pendingPermTags(),
     at: new Date().toISOString(),
@@ -613,7 +622,7 @@ function announce(info: PermissionRequest, meta?: { transcriptPath?: string; age
     // A request from the main agent — or a subagent request already shown once (its re-entry is not hidden again).
     // Announce immediately, as before. ★ A team member's: its leader is told too (`teamHooks.ts`)
     void notifyPermission(info, meta?.transcriptPath)
-    announceToLeader(info)
+    void announceToLeader(info)
     broadcast({ type: 'permissions-changed', machine: info.machine, at: info.at })
     return () => {}
   }
@@ -660,7 +669,7 @@ function announce(info: PermissionRequest, meta?: { transcriptPath?: string; age
       }
       void notifyPermission(info, meta?.transcriptPath)
       // ★ A team member's subagent: once surfaced, its leader is told too
-      announceToLeader(info)
+      void announceToLeader(info)
       broadcast({ type: 'permissions-changed', machine: info.machine, at: new Date().toISOString() })
     })()
   }, QUIET_MS)
@@ -751,6 +760,7 @@ export async function notifyPermission(
         label: PERMISSION_LABEL,
       })
     : undefined
+  // ★ A member's card the lead will answer is shown without sound (user decision 2026-11-29 / docs/TEAM.md §11)
   const payload = permissionPayload(info, fields)
   try {
     const res = await sendToAll(withPendingPerms(payload))

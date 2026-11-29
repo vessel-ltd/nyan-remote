@@ -31,7 +31,7 @@ import type {
 import { sendTimeoutMs, UPLOAD_CHUNK_TIMEOUT_MS, type UploadFinishResult, type UploadStartResult } from '../../../shared/types.ts'
 import type { AgentEndpoint } from '../endpoints.ts'
 import { httpWire } from './http.ts'
-import type { LogQuery, Transport } from './index.ts'
+import type { LogQuery, TeamAction, Transport } from './index.ts'
 import { wireErrorText, wireOk, type Wire } from './wire.ts'
 
 export class AgentTransport implements Transport {
@@ -241,6 +241,13 @@ export class AgentTransport implements Transport {
   /** ★ Clear the PC's input box (Ctrl-U). ⚠️ **No body** (the bytes sent are in the agent's table) */
   clearInput(sessionId: string): Promise<InterruptResult> {
     return this.post<InterruptResult>(`/sessions/${encodeURIComponent(sessionId)}/clear`)
+  }
+
+  /** ★ A team control. ⚠️ Only a name from a fixed set picks the route (never a path from elsewhere); no body */
+  teamAction(sessionId: string, action: TeamAction, team: string): Promise<{ ok: boolean; told?: boolean }> {
+    const route: Record<TeamAction, string> = { disband: 'disband', leave: 'leave' }
+    // ★ The team the screen showed (the agent refuses when another team is there now)
+    return this.post<{ ok: boolean; told?: boolean }>(`/sessions/${encodeURIComponent(sessionId)}/team/${route[action]}`, { team })
   }
 
   // ⚠️ A POST without a body still sends `{}` (`readJsonBody` requires content-type)

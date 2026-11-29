@@ -40,6 +40,8 @@ export const AGENT_FEATURES: AgentFeature[] = [
   'long-send',
   // ★ Files from the phone (`POST /uploads` … / 2026-11-17)
   'uploads',
+  // ★ The phone's team controls (`POST /sessions/:id/team/…` / 2026-11-29 / docs/TEAM.md §11)
+  'team-controls',
 ]
 
 export async function health(): Promise<AgentHealth> {

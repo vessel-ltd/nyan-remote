@@ -12,6 +12,7 @@ import { LOG_PAGE_BUDGET_BYTES, readLogSince, readLogSlice } from '../claude/log
 import { collectSessions, findTranscript } from '../claude/sessions.ts'
 import { HttpError, type Ctx } from '../router.ts'
 import { autoApproveFor } from '../autoApprove.ts'
+import { membershipOf, teamLeadBySession } from '../team.ts'
 import { ensureFollowWatch } from '../claude/follow.ts'
 import { attach } from '../events.ts'
 import { t } from '../../../shared/i18n.ts'
@@ -96,6 +97,19 @@ export function markSend(list: SessionSummary[], scan: PaneScan): SessionSummary
  * ⚠️ Cost: history rows may get the marker too, so `historyRev` changes once (= history is refetched once).
  *    **Visibility matters more**, so this is accepted.
  */
+/**
+ * ★ Each row's place in a team on this machine (2026-11-29 / docs/TEAM.md §11): the lead or a member (`m1`, …).
+ *   Display and the phone's team menu only.
+ */
+export function markTeam(list: SessionSummary[]): SessionSummary[] {
+  return list.map((s) => {
+    const led = teamLeadBySession(s.sessionId)
+    if (led) return { ...s, team: { id: led.id, role: 'lead' as const } }
+    const mem = membershipOf(s.sessionId)
+    return mem ? { ...s, team: { id: mem.team.id, role: 'member' as const, name: mem.member.name } } : s
+  })
+}
+
 export function markAutoApprove(list: SessionSummary[], now = Date.now()): SessionSummary[] {
   return list.map((s) => {
     const found = autoApproveFor(s.sessionId, now)
@@ -187,7 +201,7 @@ export async function sessions(ctx?: Ctx): Promise<SessionsPage> {
   //      (`codex/cards.ts`), and "passing but not shown" is the worst state of that feature.
   //   ★ Closed Codex threads come as history rows (`live: false`, 2026-11-16 / `codex/closedThreads.ts`).
   // ★ agy conversations (docs/AGY.md) join after `markSend` too: no send route is claimed for them yet
-  const marked = markAutoApprove([...markSend(sessions, await scanPanes(dirs)), ...(await codexRows()), ...(await agyRows(machine))], now)
+  const marked = markTeam(markAutoApprove([...markSend(sessions, await scanPanes(dirs)), ...(await codexRows()), ...(await agyRows(machine))], now))
   // ⚠️⚠️ **Filtering comes after the cleanup** (`sweepInflight` / `sweepPanes` above decide on **all items**).
   //    Moving it earlier breaks two things:
   //      1) during periods with 0 active sessions (all idle) **the cleanup never runs**

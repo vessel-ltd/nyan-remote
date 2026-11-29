@@ -132,6 +132,11 @@ export interface SessionSummary {
    * ⚠️ Not attached to sessions that are not alive (no approvals arrive anyway).
    */
   autoApprove?: { until: string }
+  /**
+   * ★ The session's place in a nyan-team on this machine (2026-11-29 / docs/TEAM.md §11): its team's id, and whether it
+   *   leads (`lead`) or is a member (`member`, with its name `m1`, …). Absent = in no team.
+   */
+  team?: { id: string; role: 'lead' | 'member'; name?: string }
 }
 
 /**
@@ -344,6 +349,11 @@ export type AgentFeature =
    *   `MAX_UPLOAD_BYTES`, handed to a session with its next instruction (`attachments`). ⚠️ No mark ⇒ no 📎 button
    */
   | 'uploads'
+  /**
+   * ★ The phone's team controls (2026-11-29 / docs/TEAM.md §11): `POST /sessions/:id/team/disband`, `/team/leave`,
+   *   and the team marks on rows and cards. ⚠️ No mark ⇒ no team menu items
+   */
+  | 'team-controls'
 
 /**
  * ★ The most a send may take **as JSON** on the way (a request body is read up to 256 KB, a tunnel frame holds 256 KB):
@@ -830,6 +840,11 @@ export interface PermissionRequest {
    *   this does not. Absent = the key without its generation is the identity (Claude).
    */
   origin?: string
+  /**
+   * ★ A team member's card while its members' approvals are delegated (2026-11-29 / docs/TEAM.md §11): `leader` = the
+   *   lead may answer it (its push goes out without sound); `human` = only a person answers it. Absent = not in such a team.
+   */
+  teamAnswer?: 'leader' | 'human'
 }
 
 /** ★ A question with options (built from `AskUserQuestion` input. Used for both display and validation) */

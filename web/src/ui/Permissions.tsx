@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'preact/hooks'
+import { teamAnswerChip } from './team.ts'
 import type { VNode } from 'preact'
 import type { PermissionRequest } from '../../../shared/types.ts'
 import { closePermissionNotification, closeSessionNotification } from '../notifications.ts'
@@ -284,6 +285,8 @@ export function Permissions({
                   {/* ★ Make it clear when the request comes from a subagent (launched by Task).
                       If it cannot be told apart from the main one, "what is this approval for" is unreadable (2026-08-14) */}
                   {p.agentType || p.subagent ? <span class="chip mode">{agentTypeLabel(p)}</span> : null}
+        {/* ★ Who answers a team member's card under a delegation (2026-11-29 / docs/TEAM.md §11) */}
+        {teamAnswerChip(p) ? <span class={`chip ${teamAnswerChip(p)!.mine ? 'teammine' : 'teamlead'}`}>{teamAnswerChip(p)!.text}</span> : null}
                   <span class="chip">{hhmm(p.at)}</span>
                 </span>
                 {suggestionTexts(p).length > 0 ? (

@@ -158,6 +158,8 @@ test('★★★ feature flags correspond to the endpoints actually registered', 
     'long-send': '/sessions/x/message',
     // ★ Files from the phone (2026-11-17)
     uploads: '/uploads',
+    // ★ The phone's team controls (2026-11-29 / the other two are pinned by teamPhone.test.ts)
+    'team-controls': '/sessions/x/team/disband',
   }
   const METHOD: Record<string, string> = { 'log-follow': 'GET', usage: 'GET', 'usage-history': 'GET' }
   for (const feature of AGENT_FEATURES) {

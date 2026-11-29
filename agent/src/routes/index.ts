@@ -1,4 +1,5 @@
 import { attach } from '../events.ts'
+import { phoneTeamDisband, phoneTeamLeave } from './teamPhone.ts'
 import { Router } from '../router.ts'
 import { serveStatic } from '../static.ts'
 import { health } from './health.ts'
@@ -47,6 +48,10 @@ export function buildRouter(): Router {
   //   ⚠️⚠️ **POST only** (with GET, merely getting someone to follow a link could enable auto-approve)
   //   ★ agy too since 2026-11-20 (its cards are answered with keys / `agy/cards.ts` rule 5b; "on" needs a relayed agy)
   router.post('/sessions/:id/auto-approve', sessionAutoApprove)
+  // ★ The phone's team controls (2026-11-29 / docs/TEAM.md §11): the lead's team ends; a member leaves (as on the PC).
+  //   ⚠️ POST only (a link must not end a team); the session names the team, checked against the one the screen showed
+  router.post('/sessions/:id/team/disband', phoneTeamDisband)
+  router.post('/sessions/:id/team/leave', phoneTeamLeave)
   router.post('/hook', hook)
   // ★ Files from the phone (2026-11-17 / `uploads.ts`): start → chunks in order → finish (checked) → attached by id
   //   with the next instruction. ⚠️ POST only; bound to the device that started it
