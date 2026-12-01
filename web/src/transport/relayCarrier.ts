@@ -111,6 +111,11 @@ export type { DownKind }
 
 /** ★ Relay close codes that mean "this phone's free slot is elsewhere" (`CLOSE.freeUsed` / `CLOSE.freeMoved` in `relay/src/room.ts`) */
 const FREE_SLOT_CLOSE_CODES: readonly number[] = [4008, 4011]
+/**
+ * ★ The relay's device-limit close (`CLOSE.tooMany` in `relay/src/room.ts`; its reason carries the limit, "台数の上限です（5台まで）").
+ *   Shown as the reason itself plus how to free a slot (2026-12-01 / user request; it showed as a plain "offline").
+ */
+const DEVICE_LIMIT_CLOSE = 4002
 
 function text(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -351,6 +356,14 @@ export async function connectRelayCarrier(o: {
     const why = ev.reason ? `: ${pickBilingual(ev.reason)}` : ''
     // ★ "This phone's free slot is another machine" is a state with its own screen (the connections page offers to move it)
     const kind: DownKind | undefined = typeof ev.code === 'number' && FREE_SLOT_CLOSE_CODES.includes(ev.code) ? 'free-slot' : undefined
+    if (ev.code === DEVICE_LIMIT_CLOSE && ev.reason) {
+      const said = pickBilingual(ev.reason)
+      carrier.down(
+        t(`${said}。ほかのスマホやブラウザのタブでこのアプリを閉じると空きます`, `${said}. Close the app on another phone or browser tab to free a slot`),
+        kind,
+      )
+      return
+    }
     carrier.down(
       ev.reason
         ? t(`relay の線が切れました（${ev.code ?? ''}${why}）`, `The relay connection dropped (${ev.code ?? ''}${why})`)

@@ -235,7 +235,19 @@ export class Rendezvous extends DurableObject<Env> {
     const url = new URL(request.url)
     const side = url.pathname.endsWith('/agent') ? 'agent' : 'device'
     const admit = side === 'agent' ? this.#room.admitAgent() : this.#room.admitDevice()
-    if (!admit.ok) return new Response(admit.text, { status: admit.status })
+    if (!admit.ok) {
+      // ★ A refusal the phone should read (the device limit): accept, then close with the code and reason (2026-12-01).
+      //   ⚠️ Accepted with the hibernation API (a plain `accept()` would keep the DO awake while the close handshake waits /
+      //      codex), under its own tag `refused`: never in `getWebSockets('device')` (not counted or routed), carries no tag
+      //      (`onClose` ignores it), and anything it sends before seeing the close is ignored (`webSocketMessage`).
+      if (side === 'device' && admit.close !== undefined) {
+        const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket]
+        this.ctx.acceptWebSocket(server, [REFUSED_TAG])
+        server.close(admit.close, admit.text)
+        return new Response(null, { status: 101, webSocket: client })
+      }
+      return new Response(admit.text, { status: admit.status })
+    }
 
     const bind = relayBinding(request.url)
     const pair = new WebSocketPair()
@@ -258,6 +270,8 @@ export class Rendezvous extends DurableObject<Env> {
   }
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    // ★ A wire refused at the device limit may still send its first message before it reads the close
+    if (this.ctx.getTags(ws).includes(REFUSED_TAG)) return
     await this.#room.onMessage(this.#wrap(ws), message)
   }
 
@@ -278,6 +292,9 @@ export class Rendezvous extends DurableObject<Env> {
     this.#room.onClose(this.#wrap(ws))
   }
 }
+
+/** ★ The hibernation tag of a phone accepted only to be told why it is refused (the device limit / `fetch`) */
+const REFUSED_TAG = 'refused'
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {

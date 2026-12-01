@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ToolUsage } from '../../../shared/types.ts'
-import { groupUsage, planLabel, windowName } from './usage.ts'
+import { groupUsage, planLabel, readUsageCache, usageCacheKey, usageCacheText, windowName } from './usage.ts'
 
 const NOW = Date.parse('2026-11-17T02:00:00Z')
 const week = (pct: number, resetsAt = '2026-11-22T02:00:00.000Z') => ({ minutes: 10080, usedPercent: pct, resetsAt })
@@ -47,4 +47,28 @@ test('who is logged in comes with the freshest reading; plan names as /status sh
   // Not seen in /status: shown as sent
   assert.equal(planLabel('codex', 'plus'), 'plus')
   assert.equal(planLabel('claude', 'something-else'), 'something-else')
+})
+
+test('★ the usage cache: per agent, broken shapes dropped, removed machines forgotten, other entries kept', () => {
+  const good = { tool: 'codex', account: '.codex', windows: [{ minutes: 300, usedPercent: 12, resetsAt: '2026-12-01T10:00:00Z' }], at: '2026-12-01T06:00:00Z' }
+  const a = { machine: 'pc-a', usage: [good as never] }
+  const b = { machine: 'pc-b', usage: [] }
+  // ★ Setting one keeps the others already stored (another tab), and drops machines no longer listed
+  const stored = JSON.stringify({ kb: b, gone: b })
+  assert.deepEqual(readUsageCache(usageCacheText(stored, 'ka', a, ['ka', 'kb'])), { ka: a, kb: b })
+  assert.deepEqual(readUsageCache(usageCacheText(JSON.stringify({ ka: a, kb: b }), 'ka', undefined, ['ka', 'kb'])), { kb: b })
+  // ★ Re-pairing the endpoint to another agent is another key
+  const e = { id: 'e1', url: 'https://pc-a.example.ts.net' }
+  assert.notEqual(usageCacheKey({ ...e, relay: { agentPublicKey: 'k1' } }), usageCacheKey({ ...e, relay: { agentPublicKey: 'k2' } }))
+  assert.notEqual(usageCacheKey(e), usageCacheKey({ ...e, url: 'https://pc-b.example.ts.net' }))
+  assert.deepEqual(readUsageCache(null), {})
+  assert.deepEqual(readUsageCache('{'), {})
+  assert.deepEqual(readUsageCache('[]'), {})
+  // ⚠️ One broken reading drops that machine (it would be rendered as-is)
+  const broken = (u: object) => readUsageCache(JSON.stringify({ ka: { machine: 'pc-a', usage: [{ ...good, ...u }] } }))
+  assert.deepEqual(broken({ windows: [{ minutes: 'x' }] }), {})
+  assert.deepEqual(broken({ tool: 'other' }), {})
+  assert.deepEqual(broken({ email: 5 }), {})
+  assert.deepEqual(broken({ at: 'yesterday' }), {}, '⚠️ an unparseable time would beat fresh readings (NaN)')
+  assert.deepEqual(broken({ windows: [{ minutes: 300, usedPercent: 1, resetsAt: 'soon' }] }), {})
 })

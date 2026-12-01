@@ -50,6 +50,7 @@ import {
   MAX_PENDING_DEVICES,
   DEVICE_ADMIT_DEADLINE_MS,
   REASON,
+  deviceLimitReason,
 } from './room.ts'
 import { claimMachine, revokeCredential, type Ledger } from './ledger.ts'
 import { claimRoom, type PhoneLedger } from './phoneLedger.ts'
@@ -511,6 +512,10 @@ test('★★ device limit (⚠️ lives on the relay side, applied to **wires th
   const third = f.room.admitDevice()
   assert.equal(third.ok, false, '⚠️⚠️ a third phone got into a free room')
   assert.equal(!third.ok && third.status, 429)
+  // ★ The phone is told why, with the number (accepted and closed by the worker / 2026-12-01)
+  assert.equal(!third.ok && third.close, CLOSE.tooMany)
+  assert.equal(!third.ok && third.text, deviceLimitReason(FREE_ROOM_DEVICES))
+  assert.match(deviceLimitReason(5), /台数の上限です（5台まで）$/)
 })
 
 test('★★ even if someone who merely knows the key connects silently, a real phone gets in (2026-09-24 / the slot hole)', async () => {
@@ -597,7 +602,8 @@ test('★★ the limit is checked at promotion from the waiting room too (7 + 4 
   const admitted = waiting.filter((d) => d.socket.closed === undefined)
   assert.equal(admitted.length, 1, `⚠️⚠️ accepted ${MAX_DEVICES - 1 + admitted.length}, over the limit`)
   for (const d of waiting.filter((d) => d.socket.closed)) {
-    assert.equal(d.socket.closed?.code, CLOSE.notAdmitted)
+    // ★ Closed as the device limit (the phone shows why / 2026-12-01; it was `notAdmitted`)
+    assert.equal(d.socket.closed?.code, CLOSE.tooMany)
     assert.equal(d.socket.sent.length, 0, '⚠️ delivered to a wire closed at the limit')
   }
 })
@@ -675,6 +681,9 @@ test('★★ close reasons put English and Japanese side by side and fit the Web
     assert.ok(enc.encode(full).length <= 123, `${name}: ${enc.encode(full).length} bytes`)
     if (name !== 'malformed') assert.match(reason, /^[ -~]+ \/ .*[ぁ-んァ-ヶ一-龠]/, `${name} is "English / Japanese"`)
   }
+  const limit = deviceLimitReason(100)
+  assert.ok(enc.encode(limit).length <= 123, `deviceLimit: ${enc.encode(limit).length} bytes`)
+  assert.match(limit, /^[ -~]+ \/ .*[ぁ-んァ-ヶ一-龠]/)
 })
 
 // ─── ★★ License tickets (2026-09-24 / billing / docs/BILLING.md) ────────────────────────

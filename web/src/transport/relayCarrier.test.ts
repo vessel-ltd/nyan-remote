@@ -574,8 +574,15 @@ test('★★ takeover puts f=1 on the line, and a 4008 / 4011 close is "the free
   const h = fakeLine()
   const other = connectRelayCarrier({ base: 'ws://relay.test', agentPublicKey: toBase64Url(agentPublicRaw()), identity, timeoutMs: 60, pingMs: 10, openLine: h.open })
   h.lines[0]!.emit('open')
-  h.lines[0]!.emit('close', { code: 4002, reason: 'Device limit for this agent reached / この agent に繋げる台数の上限です' } as { code: number })
-  await assert.rejects(other, (e) => !isFreeSlot(e) && !isUnreachable(e))
+  h.lines[0]!.emit('close', { code: 4002, reason: 'Device limit reached (5) / 台数の上限です（5台まで）' } as { code: number })
+  // ★ The device limit says so, with the number and how to free a slot (2026-12-01; it showed as a plain "offline")
+  await assert.rejects(
+    other,
+    (e: Error) =>
+      !isFreeSlot(e) &&
+      !isUnreachable(e) &&
+      /^(台数の上限です（5台まで）。ほかの|Device limit reached \(5\)\. Close the app)/.test(e.message),
+  )
 })
 
 test('★★ "the slot moved" on an open line reaches pending requests as FreeSlotError (not a red error / codex)', { timeout: 5000 }, async (t) => {

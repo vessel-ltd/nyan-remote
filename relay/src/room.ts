@@ -130,7 +130,6 @@ export const REASON = {
   noAgent: 'Agent not connected / agent が繋がっていません',
   // ⚠️ Right at the limit (118 bytes). Do not lengthen the English
   notAdmitted: 'Not accepted by the agent / agent が認めませんでした（登録されていない端末かもしれません）',
-  tooMany: 'Device limit for this agent reached / この agent に繋げる台数の上限です',
   // ★ The free tier without sign-in (2026-09-27). ⚠️ Each includes the fix
   updateApp: 'Update the app to connect without sign-in / アプリを更新してください',
   freeUsed: 'Free: one machine per phone. Plus for more / 無料はマシン1台まで。2台目からは Plus',
@@ -318,7 +317,20 @@ export type ClaimResult = 'ok' | 'machine-limit' | 'revoked'
 export type PhoneClaimResult = 'ok' | 'machine-limit' | 'unavailable'
 
 /** Whether to accept (⚠️ a refusal reason becomes **the HTTP status code as-is**) */
-export type Admit = { ok: true } | { ok: false; status: number; text: string }
+/**
+ * ★ `close` = a refusal the phone should read (2026-12-01 / user request): the worker accepts the WebSocket and closes it with
+ *   this code and `text`. ⚠️ A refusal before the upgrade is invisible to the browser (the phone showed the device limit as a
+ *   plain "offline").
+ */
+export type Admit = { ok: true } | { ok: false; status: number; text: string; close?: number }
+
+/**
+ * ★ The device-limit reason with the room's limit in it (2026-12-01 / user request: "台数の上限です（5台まで）").
+ *   ⚠️ English / Japanese like `REASON` (the phone shows its language's side) and within 123 bytes (`room.test.ts`).
+ */
+export function deviceLimitReason(limit: number): string {
+  return `Device limit reached (${limit}) / 台数の上限です（${limit}台まで）`
+}
 
 /**
  * One rendezvous room (= one agent public key).
@@ -454,7 +466,7 @@ export class Room {
       for (const d of admitted.filter((d) => d.tag.free !== true)) this.#evict(d, REASON.planChanged, CLOSE.planChanged)
       admitted = admitted.filter((d) => d.tag.free === true)
     }
-    for (const d of admitted.slice(limit)) this.#evict(d, REASON.tooMany, CLOSE.tooMany)
+    for (const d of admitted.slice(limit)) this.#evict(d, deviceLimitReason(limit), CLOSE.tooMany)
   }
 
   /**
@@ -541,7 +553,7 @@ export class Room {
     }
     const limit = this.#deviceLimit()
     if (admitted >= limit) {
-      return { ok: false, status: 429, text: REASON.tooMany }
+      return { ok: false, status: 429, text: deviceLimitReason(limit), close: CLOSE.tooMany }
     }
     if (pending.length >= MAX_PENDING_DEVICES) {
       // ★ Evict the oldest to make room (⚠️ refusing would let a few squatters hold the slots forever)
@@ -1064,7 +1076,7 @@ export class Room {
       // ⚠️⚠️ **Check the limit at the moment of promotion too** (codex round 18, medium #2): checking only on accept,
       //    with 7 accepted, the 4 in the waiting room got replies at once and it became **11** (reproduced).
       if (this.#admittedCount() >= this.#deviceLimit()) {
-        this.#evict(target, REASON.tooMany)
+        this.#evict(target, deviceLimitReason(this.#deviceLimit()), CLOSE.tooMany)
         return
       }
       // ★ A room without a ticket admits only phones holding it as their free slot (the ticket may have gone between the

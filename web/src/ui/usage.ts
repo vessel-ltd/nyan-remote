@@ -91,3 +91,72 @@ export function windowText(w: UsageWindow, nowMs: number = Date.now()): string {
   const pct = Math.round(w.usedPercent)
   return t(`${windowName(w.minutes)} ${pct}%（${resetText(w.resetsAt, nowMs)} リセット）`, `${windowName(w.minutes)} ${pct}% (resets ${resetText(w.resetsAt, nowMs)})`)
 }
+
+// ── ★ The last readings, shown at once when the settings screen opens again (2026-12-01 / user request) ─────────
+//
+// ⚠️ A display convenience on this phone only (no server-side state / CLAUDE.md §2): unreadable or broken = start empty.
+// ⚠️ The key stays `tmux-agent.` (browser-side keys / CLAUDE.md §0).
+
+export const USAGE_CACHE_KEY = 'tmux-agent.usage-cache.v1'
+
+export interface MachineUsage {
+  machine: string
+  usage: ToolUsage[]
+}
+
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
+const isStr = (x: unknown): x is string => typeof x === 'string'
+const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
+/** ⚠️ A time that does not parse would make `groupUsage`'s "freshest wins" compare NaN (codex) */
+const isTime = (x: unknown): x is string => isStr(x) && Number.isFinite(Date.parse(x))
+
+function isWindow(x: unknown): x is UsageWindow {
+  return isObj(x) && isNum(x['minutes']) && isNum(x['usedPercent']) && isTime(x['resetsAt'])
+}
+
+function isToolUsage(x: unknown): x is ToolUsage {
+  if (!isObj(x)) return false
+  if (x['tool'] !== 'claude' && x['tool'] !== 'codex' && x['tool'] !== 'agy') return false
+  if (!isStr(x['account']) || !isTime(x['at']) || !Array.isArray(x['windows']) || !x['windows'].every(isWindow)) return false
+  return ['accountKey', 'plan', 'email', 'org'].every((k) => x[k] === undefined || isStr(x[k]))
+}
+
+/**
+ * ★ Which agent a reading belongs to: the endpoint id **and** the agent behind it (its relay key, or its URL). ⚠️ An endpoint
+ *   re-paired to another agent must not show the previous agent's account and numbers (codex).
+ */
+export function usageCacheKey(e: { id: string; url: string; relay?: { agentPublicKey: string } }): string {
+  return `${e.id} ${e.relay?.agentPublicKey ?? e.url}`
+}
+
+/** ★ Readings by `usageCacheKey`. ⚠️ Anything that is not the right shape is dropped (it is rendered as-is) */
+export function readUsageCache(raw: string | null): Record<string, MachineUsage> {
+  if (!raw) return {}
+  let v: unknown
+  try {
+    v = JSON.parse(raw)
+  } catch {
+    return {}
+  }
+  if (!isObj(v)) return {}
+  const out: Record<string, MachineUsage> = {}
+  for (const [id, m] of Object.entries(v)) {
+    if (isObj(m) && isStr(m['machine']) && Array.isArray(m['usage']) && m['usage'].every(isToolUsage)) {
+      out[id] = { machine: m['machine'], usage: m['usage'] }
+    }
+  }
+  return out
+}
+
+/**
+ * ★ The stored text after one machine's answer: `stored` (read **now**, so another tab's newer readings are not rolled back /
+ *   codex) with `key` set or removed, keeping only the machines still on this phone (a removed one's numbers do not linger).
+ */
+export function usageCacheText(stored: string | null, key: string, reading: MachineUsage | undefined, keys: readonly string[]): string {
+  const all = readUsageCache(stored)
+  if (reading) all[key] = reading
+  else delete all[key]
+  const keep: Record<string, MachineUsage> = {}
+  for (const k of keys) if (all[k]) keep[k] = all[k]
+  return JSON.stringify(keep)
+}
