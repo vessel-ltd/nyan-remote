@@ -11,7 +11,8 @@ import { exportPublicKey, fingerprint, finishHandshake, generateDeviceKey, start
 import type { SessionSummary } from '../../shared/types.ts'
 import { acceptDeviceHandshake, authenticate, isDeviceConnectionLive, markDeviceRequest } from './auth.ts'
 import { loadConfig } from './config.ts'
-import { agentPublicRaw, loadAgentKey, resetAgentKey } from './deviceKey.ts'
+import { asDeviceKeyPair, generateAgentKey } from './agentKey.ts'
+import { agentKey, agentKeyAsDevice, agentPublicRaw, loadAgentKey, resetAgentKey } from './deviceKey.ts'
 import { resetDevices, loadDevices } from './devices.ts'
 import { HttpError, type Ctx } from './router.ts'
 import { buildRouter } from './routes/index.ts'
@@ -185,6 +186,35 @@ test('★ an invite is claimed once, by the peer it names, for the team it names
   const inv2 = addInvite({ fp: p.fp, team: 'aaaabbbb', sessions: [M1], procs: [], by: 'device:x' }, now)
   assert.ok(claimInvite(inv2.id, p.fp, 'aaaabbbb', now))
   assert.equal(claimInvite(inv2.id, p.fp, 'aaaabbbb', now), undefined, 'once')
+})
+
+
+test('★★★ another PC dials with its own static key: the device copy of an agent key (as stored, extractable) completes the handshake', async (t) => {
+  await boot(t)
+  // ⚠️ Found on two real PCs: the other PC is an agent, whose static key is extractable (it is saved to a file); the device
+  //    handshake refuses such a key, so every dial failed before the first byte. Tests had used a phone-style key.
+  const stored = await generateAgentKey()
+  assert.equal(stored.privateKey.extractable, true)
+  await assert.rejects(startHandshake(stored, agentPublicRaw()), /extractable/)
+  const raw = await exportPublicKey(stored.publicKey)
+  const p = await peerOf({ key: toBase64Url(raw), relay: RELAY, machine: 'pc-b' })
+  assert.ok(p)
+  grantPeer(p, 'team:1')
+  const device = await asDeviceKeyPair(stored)
+  assert.equal(device.privateKey.extractable, false)
+  const h = await startHandshake(device, agentPublicRaw())
+  const accepted = await acceptDeviceHandshake(h.message)
+  await (await finishHandshake(h, accepted.reply)).accept(accepted.confirm)
+  const r = req()
+  markDeviceRequest(r, accepted.connection)
+  const who = authenticate(r, { pattern: '/peer/team/send' })
+  assert.ok(who.ok && who.identity.via === 'peer' && who.identity.deviceId === p.fp)
+  // ★ This agent's own copy: the same public key, not extractable, made once
+  const mine = await agentKeyAsDevice()
+  assert.deepEqual(await exportPublicKey(mine.publicKey), agentPublicRaw())
+  assert.equal(mine.privateKey.extractable, false)
+  assert.equal(await agentKeyAsDevice(), mine)
+  assert.equal(agentKey().privateKey.extractable, true, 'the stored key itself is untouched')
 })
 
 // ── Auth ───────────────────────────────────────────────────────────────────────────────────────────────────────

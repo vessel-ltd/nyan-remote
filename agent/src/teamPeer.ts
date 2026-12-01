@@ -27,7 +27,7 @@ import { connectRelayCarrier } from '../../web/src/transport/relayCarrier.ts'
 import type { Wire } from '../../web/src/transport/wire.ts'
 import { accountHealth } from './account.ts'
 import { config } from './config.ts'
-import { agentKey, agentPublicRaw } from './deviceKey.ts'
+import { agentKeyAsDevice, agentPublicRaw } from './deviceKey.ts'
 
 /** ★ This agent's run: a restart is another lead (the member PCs end its teams / docs/TEAM.md §12) */
 export const BOOT_ID = randomBytes(8).toString('hex')
@@ -290,14 +290,19 @@ function link(g: PeerGrant): Promise<{ wire: Wire; close(reason?: string): void 
   let l = links.get(g.fp)
   if (l) return l
   // ★ The phone's own carrier: this agent's static key as the device key, the peer's key pinned from the phone
-  l = connectRelayCarrier({
-    base: g.relay,
-    agentPublicKey: g.key,
-    identity: agentKey(),
-    onDown: () => {
-      if (links.get(g.fp) === l) links.delete(g.fp)
-    },
-  })
+  // ⚠️ A device handshake takes only a non-extractable private key: the static key's device copy (found on two real PCs —
+  //    every dial failed before the first byte, and the tests had stubbed the send)
+  const opened: Promise<{ wire: Wire; close(reason?: string): void }> = agentKeyAsDevice().then((identity) =>
+    connectRelayCarrier({
+      base: g.relay,
+      agentPublicKey: g.key,
+      identity,
+      onDown: () => {
+        if (links.get(g.fp) === opened) links.delete(g.fp)
+      },
+    }),
+  )
+  l = opened
   links.set(g.fp, l)
   l.catch(() => {
     if (links.get(g.fp) === l) links.delete(g.fp)

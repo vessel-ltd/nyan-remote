@@ -16,7 +16,7 @@
 
 import type { Jwk, KeyPair } from '../../shared/crypto.ts'
 import { exportPublicKey, sameBytes } from '../../shared/crypto.ts'
-import { exportPrivateKey, generateAgentKey, importKeyPair } from './agentKey.ts'
+import { asDeviceKeyPair, exportPrivateKey, generateAgentKey, importKeyPair } from './agentKey.ts'
 import { readJsonFile, statePath, writeJson, type JsonFile } from './state.ts'
 import { t } from '../../shared/i18n.ts'
 import { reasonText } from './reasons.ts'
@@ -78,6 +78,14 @@ export function agentKeyProblem(): string | undefined {
 export function agentKey(): KeyPair {
   if (state.kind !== 'ok') throw new Error(t(`agent の静的鍵が使えません（${agentKeyProblem()}）`, `The agent's static key is unusable (${agentKeyProblem()}).`))
   return state.pair
+}
+
+/** ★ The static key as a device key (non-extractable copy), for dialing another PC's relay room (cross-PC teams) */
+let asDevice: { pair: KeyPair; device: Promise<KeyPair> } | undefined
+export function agentKeyAsDevice(): Promise<KeyPair> {
+  const pair = agentKey()
+  if (asDevice?.pair !== pair) asDevice = { pair, device: asDeviceKeyPair(pair) }
+  return asDevice.device
 }
 
 /**

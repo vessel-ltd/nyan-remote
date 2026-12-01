@@ -43,3 +43,18 @@ export async function importKeyPair(jwk: Jwk): Promise<KeyPair> {
     publicKey: await subtle().importKey('jwk', { ...pub, key_ops: [] }, ECDH_PARAMS, true, []),
   }
 }
+
+/**
+ * ★ The same key pair as a **device** key (2026-12-01 / cross-PC teams, docs/TEAM.md §12): the private half re-imported as
+ *   non-extractable. A device handshake refuses an extractable private key (`startHandshake` / codex round 5, high #1), and the
+ *   agent dials another PC's relay room as a device with its own static key.
+ * ⚠️ Same key, same identity (the public half is unchanged); only the copy handed to the handshake cannot be exported.
+ */
+export async function asDeviceKeyPair(pair: KeyPair): Promise<KeyPair> {
+  const jwk = await exportPrivateKey(pair.privateKey)
+  const { key_ops: _ops, ext: _ext, ...rest } = jwk
+  return {
+    privateKey: await subtle().importKey('jwk', rest, ECDH_PARAMS, false, ['deriveBits']),
+    publicKey: pair.publicKey,
+  }
+}
