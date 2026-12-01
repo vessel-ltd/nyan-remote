@@ -468,6 +468,44 @@ a.row:active {
 }
 
 /* ★ "Waiting for an answer" (the usage panel / 2026-12-01). Colors from the variables (both themes) */
+/* ★ Usage meter (2026-12-01): a bar per window, a tick at each profile's line. Colours from the variables only */
+.usagewin {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  min-width: 0;
+}
+.ubar {
+  position: relative;
+  flex: 0 0 6em;
+  height: 0.5em;
+  border-radius: 0.25em;
+  background: var(--line);
+}
+.ufill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 0.25em;
+  background: var(--accent);
+}
+.ubar.over .ufill {
+  background: var(--bad);
+}
+.utick {
+  position: absolute;
+  top: -0.2em;
+  bottom: -0.2em;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--fg);
+}
+.lineedit {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.4em;
+  align-items: center;
+}
+
 .spin {
   display: inline-block;
   width: 0.8em;

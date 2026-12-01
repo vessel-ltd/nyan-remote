@@ -493,11 +493,19 @@ function leading(ctx: Ctx, body: PeerBody): Team {
 
 /** ★ `tell`: news for the lead from its members on the asking PC (a report, a card, a limit) */
 export async function peerTellRoute(ctx: Ctx): Promise<unknown> {
-  const body = await readJsonBody<PeerBody & { text?: unknown; waitForStopped?: unknown }>(ctx.req)
+  const body = await readJsonBody<PeerBody & { text?: unknown; waitForStopped?: unknown; report?: unknown }>(ctx.req)
   const team = leading(ctx, body)
   const text = typeof body.text === 'string' ? body.text : ''
   if (!text || text.length > 200_000) throw new HttpError(400, t('本文がありません', 'No text.'))
-  const ok = await tellLeader(team, text, undefined, { waitForStopped: body.waitForStopped === true })
+  // ★ A member's report names its member (`report`): told only while that member of the asking PC is still in this team,
+  //   checked again right before the write (the lead's usage line may be read first / codex · agy r1–r5: a report from a
+  //   member removed meanwhile reached the lead). Not told ⇒ that PC rings its phone. Other notices: this team only.
+  const fp = ctx.identity.deviceId
+  const report = typeof body.report === 'string' && body.report.length <= 64 ? body.report : undefined
+  const still = (): boolean =>
+    teamById(team.id) === team && (report === undefined || (team.remote ?? []).some((m) => m.name === report && m.peer === fp))
+  // ★ Only a member's report gets the lead's own usage line (never a card or a limit stop / docs/TEAM.md §13)
+  const ok = await tellLeader(team, text, still, { waitForStopped: body.waitForStopped === true, usage: report !== undefined })
   return { ok }
 }
 

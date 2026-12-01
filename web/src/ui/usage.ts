@@ -4,7 +4,8 @@
 // two machines) logged in to one account are one set of numbers ⇒ grouped by `accountKey`, the freshest reading wins.
 // ⚠️ Which windows exist depends on the plan (some have no 5-hour window): only what was reported is shown.
 
-import type { ToolUsage, UsageWindow } from '../../../shared/types.ts'
+import type { ToolUsage, UsageLimit, UsageWindow } from '../../../shared/types.ts'
+import { isLimitPercent, limitWindowOf, overLines } from '../../../shared/usageLimit.ts'
 import { t } from '../../../shared/i18n.ts'
 import { hhmm } from '../time.ts'
 
@@ -18,29 +19,48 @@ export interface UsageGroup {
   org?: string
   windows: UsageWindow[]
   at: string
+  /** ★ Every profile in the group, with the machine it is on (`id` = the machine's `usageCacheKey`): lines are per profile */
+  profiles: ProfileRef[]
+}
+
+/** ★ One profile on one machine */
+export interface ProfileRef {
+  /** The machine's `usageCacheKey` (absent = not known, e.g. in tests) */
+  id?: string
+  machine: string
+  tool: ToolUsage['tool']
+  account: string
 }
 
 /** Merge the machines' readings. A reading without an account is its own group */
-export function groupUsage(byMachine: ReadonlyArray<{ machine: string; usage: readonly ToolUsage[] }>, nowMs: number = Date.now()): UsageGroup[] {
-  const groups = new Map<string, { names: string[]; best: ToolUsage }>()
-  for (const { machine, usage } of byMachine) {
+export function groupUsage(
+  byMachine: ReadonlyArray<{ machine: string; usage: readonly ToolUsage[]; id?: string }>,
+  nowMs: number = Date.now(),
+): UsageGroup[] {
+  const groups = new Map<string, { names: string[]; profiles: ProfileRef[]; best: ToolUsage }>()
+  for (const { machine, usage, id } of byMachine) {
     for (const u of usage) {
-      const key = u.accountKey ? `${u.tool}:${u.accountKey}` : `${u.tool}:${machine}:${u.account}`
+      // ★ Without a login key, a profile is its own group: by endpoint, so two PCs with one name stay two (codex · agy)
+      const key = u.accountKey ? `${u.tool}:${u.accountKey}` : `${u.tool}:${id ?? machine}:${u.account}`
       const name = `${machine}: ${u.account}`
+      const ref: ProfileRef = { ...(id !== undefined ? { id } : {}), machine, tool: u.tool, account: u.account }
       const g = groups.get(key)
       if (!g) {
-        groups.set(key, { names: [name], best: u })
+        groups.set(key, { names: [name], profiles: [ref], best: u })
         continue
       }
       if (!g.names.includes(name)) g.names.push(name)
+      // ★ A profile is its machine (endpoint) and label: two PCs with one name stay two (codex · agy review)
+      if (!g.profiles.some((x) => (x.id ?? x.machine) === (ref.id ?? ref.machine) && x.account === ref.account)) g.profiles.push(ref)
       if (Date.parse(u.at) > Date.parse(g.best.at)) g.best = u
     }
   }
   const out: UsageGroup[] = []
-  for (const { names, best } of groups.values()) {
+  for (const { names, profiles, best } of groups.values()) {
     out.push({
       tool: best.tool,
       names: names.sort(),
+      profiles: profiles.sort((a, b) => `${a.machine}: ${a.account}`.localeCompare(`${b.machine}: ${b.account}`)),
       ...(best.plan ? { plan: best.plan } : {}),
       ...(best.email ? { email: best.email } : {}),
       ...(best.org ? { org: best.org } : {}),
@@ -160,3 +180,61 @@ export function usageCacheText(stored: string | null, key: string, reading: Mach
   for (const k of keys) if (all[k]) keep[k] = all[k]
   return JSON.stringify(keep)
 }
+
+// ── ★ Usage limit lines (2026-12-01 / `agent/src/usageLimits.ts`) ─────────────────────────────────────────────
+//
+// Lines are held by each PC for its own profiles while they are in a team. ⚠️ Only from a live answer (never from this
+// phone's cache): a line ends with its team, so a remembered one could show a line that no longer holds.
+
+/** ★ One machine's lines, as its `GET /usage` answered (agents with `usage-limit`) */
+export interface MachineLines {
+  limits: UsageLimit[]
+  drawable: Array<Pick<UsageLimit, 'tool' | 'account'>>
+}
+
+/** ★ Accept an answer's lines. ⚠️ Anything not the right shape is dropped */
+export function machineLines(res: { limits?: unknown; drawable?: unknown }): MachineLines {
+  const isProfile = (x: unknown): x is Pick<UsageLimit, 'tool' | 'account'> =>
+    isObj(x) && (x['tool'] === 'claude' || x['tool'] === 'codex' || x['tool'] === 'agy') && isStr(x['account'])
+  const isPct = (x: unknown) => x === undefined || isLimitPercent(x)
+  const limits = Array.isArray(res.limits)
+    ? res.limits.filter((l): l is UsageLimit => {
+        if (!isProfile(l)) return false
+        const o = l as Record<string, unknown>
+        return isPct(o['week']) && isPct(o['five']) && (o['week'] !== undefined || o['five'] !== undefined)
+      })
+    : []
+  const drawable = Array.isArray(res.drawable) ? res.drawable.filter(isProfile).map((d) => ({ tool: d.tool, account: d.account })) : []
+  return { limits, drawable }
+}
+
+/** ★ A profile's line on its machine (absent = none) */
+export function lineOf(lines: MachineLines | undefined, p: ProfileRef): UsageLimit | undefined {
+  return lines?.limits.find((l) => l.tool === p.tool && l.account === p.account)
+}
+
+/** ★ Whether a line can be drawn for this profile now (its machine says it is in a team) */
+export function canDraw(lines: MachineLines | undefined, p: ProfileRef): boolean {
+  return lines?.drawable.some((d) => d.tool === p.tool && d.account === p.account) ?? false
+}
+
+/**
+ * ★ One window of a group against the lines of its profiles: the lines to mark on the bar, and whether it is over one.
+ *   Without any line, the old warning stays (80 %).
+ */
+export function windowLines(w: UsageWindow, lines: ReadonlyArray<UsageLimit | undefined>): { marks: number[]; over: boolean } {
+  const kind = limitWindowOf(w.minutes)
+  const marks = kind ? [...new Set(lines.flatMap((l) => (l?.[kind] !== undefined ? [l[kind]!] : [])))].sort((a, b) => a - b) : []
+  if (marks.length === 0) return { marks, over: w.usedPercent >= 80 }
+  return { marks, over: lines.some((l) => overLines([w], l).length > 0) }
+}
+
+/** ★ The lines of a profile in words (`週 80% · 5時間 60%`), or `undefined` */
+export function lineText(l: UsageLimit | undefined): string | undefined {
+  if (!l) return undefined
+  const parts = [l.week !== undefined ? `${windowName(10080)} ${l.week}%` : undefined, l.five !== undefined ? `${windowName(300)} ${l.five}%` : undefined]
+  return parts.filter(Boolean).join(' · ') || undefined
+}
+
+/** ★ The choices for a line (a select is easier than typing on a phone) */
+export const LINE_CHOICES: readonly number[] = [10, 20, 30, 40, 50, 60, 70, 75, 80, 85, 90, 95, 100]

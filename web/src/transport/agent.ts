@@ -25,6 +25,8 @@ import type {
   PermissionRequest,
   PushStatus,
   UsageHistoryResponse,
+  UsageLimit,
+  UsageLimitResult,
   UsageResponse,
   SessionsPage,
 } from '../../../shared/types.ts'
@@ -348,6 +350,10 @@ export class AgentTransport implements Transport {
 
   usageHistory(): Promise<UsageHistoryResponse> {
     return this.get<UsageHistoryResponse>('/usage/history')
+  }
+
+  setUsageLimit(tool: UsageLimit['tool'], account: string, week: number | null, five: number | null): Promise<UsageLimitResult> {
+    return this.post<UsageLimitResult>('/usage/limit', { tool, account, week, five })
   }
 
   pushStatus(): Promise<PushStatus> {

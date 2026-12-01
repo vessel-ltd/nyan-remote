@@ -4,7 +4,7 @@ import { peerAliveRoute, peerApprove, peerEnd, peerInvite, peerInviteCancel, pee
 import { Router } from '../router.ts'
 import { serveStatic } from '../static.ts'
 import { health } from './health.ts'
-import { usage, usageHistoryRoute } from './usage.ts'
+import { usage, usageHistoryRoute, usageLimitRoute } from './usage.ts'
 import { refreshAccountNow } from '../account.ts'
 import { sessionAutoApprove } from './autoApprove.ts'
 import { hook } from './hook.ts'
@@ -27,6 +27,8 @@ export function buildRouter(): Router {
   router.get('/usage', usage)
   // ★ Usage history kept on this PC (2026-11-27 / `usageHistory.ts`)
   router.get('/usage/history', usageHistoryRoute)
+  // ★ Usage limit lines per profile (2026-12-01 / `usageLimits.ts`). ⚠️ POST only (a link must not move a line)
+  router.post('/usage/limit', usageLimitRoute)
   // ★ Refetch the license right now (`nyan account` / 2026-09-24). ⚠️ This machine only (`isLocalOnlyPath` in `auth.ts`)
   router.post('/account/refresh', () => refreshAccountNow())
   router.get('/sessions', sessions)

@@ -3,6 +3,8 @@
 // The decisions live in `team.ts` (state and pure checks); this file only wires them to the inbox, the push and the
 // session lifecycle, so `team.ts` stays testable without sockets.
 
+import { usageNotes } from './teamUsage.ts'
+import { usageRows } from './routes/usage.ts'
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join, sep } from 'node:path'
 import { reveal } from '../../shared/reveal.ts'
@@ -301,14 +303,31 @@ export async function tellLeader(
   team: Team,
   text: string,
   guard?: () => boolean,
-  opts: { recheck?: boolean; final?: boolean; onStale?: () => void; waitForStopped?: boolean } = {},
+  opts: {
+    recheck?: boolean
+    final?: boolean
+    onStale?: () => void
+    waitForStopped?: boolean
+    /** ★ A member's report: the member it is about (its usage line is added when over / `teamUsage.ts`) */
+    about?: TeamMember
+    /** ★ Add the lead's own usage line (a member's report relayed from another PC) */
+    usage?: boolean
+  } = {},
 ): Promise<boolean> {
+  // ★ Usage limit lines (2026-12-01 / docs/TEAM.md §13): only on reports, where the lead decides what to give next
+  if (opts.about || opts.usage) {
+    const notes = await usageNotes(team, opts.about, { readings: (tools) => usageRows(tools) })
+    if (notes.length > 0) text = [text, ...notes].join('\n')
+  }
   if (idleLed(team)) return tellCodexLeader(team, text, guard, opts.recheck === true, opts.final === true || opts.waitForStopped === true, opts.onStale, opts.final === true)
   if (team.leader.tool === 'codex' || team.leader.tool === 'agy') return false
   // ★★ A lead on another PC (docs/TEAM.md §12): its agent puts the notice in (this side's guard runs right before)
   if (team.leader.tool === 'peer') {
     if (guard && !guard()) return false
-    return peerTell({ id: team.id, leader: team.leader }, text, { waitForStopped: opts.waitForStopped === true || opts.final === true })
+    return peerTell({ id: team.id, leader: team.leader }, text, {
+      waitForStopped: opts.waitForStopped === true || opts.final === true,
+      ...(opts.about ? { report: opts.about.name } : {}),
+    })
   }
   try {
     // ⚠️ Only to the leader process the team was made with, still on the team's session (a resume of the same id, or
@@ -852,7 +871,12 @@ export function codexMemberState(
   }
   void (async () => {
     const read = await lastWords().catch(() => undefined)
-    const stillMember = (): boolean => membershipOf(row.sessionId)?.team === team
+    // ⚠️ The same membership, not only the same team (codex r4: removed and added again as another member while the
+    //    usage line was read, the old report reached the lead under the new name)
+    const stillMember = (): boolean => {
+      const now = membershipOf(row.sessionId)
+      return now?.team === team && now.member === member
+    }
     const told =
       stillMember() &&
       (await tellLeader(
@@ -863,6 +887,7 @@ export function codexMemberState(
           ...(read === undefined ? [t('（結果を読めませんでした。nyan team read で見てください）', '(its result could not be read; see nyan team read)')] : []),
         ].join('\n'),
         stillMember,
+        { about: member },
       ))
     if (told) member.busyAtJoin = false
     // ★ Not delivered, no longer a member, or the result could not be read (r36 medium #2): the phone rings too —
@@ -1057,7 +1082,11 @@ export async function agyMemberDone(
     // ★ The net told it while the lock was probed, or is telling it now (in the queue): handled (no phone / codex review)
     return notTold()
   }
-  const stillMember = (): boolean => membershipOf(row.sessionId)?.team === team
+  // ⚠️ The same membership, not only the same team (codex r4)
+  const stillMember = (): boolean => {
+    const now = membershipOf(row.sessionId)
+    return now?.team === team && now.member === member
+  }
   // ★ Reports to the leader go one at a time per member (`serial`), and a turn counts as reported only once the leader
   //   got it (codex · agy review: a mark set before the write silenced the phone when the write then failed)
   // ⚠️ The phone push runs after the member's report queue is released (codex review: a stalled push held the queue,
@@ -1074,6 +1103,7 @@ export async function agyMemberDone(
           ...(read === undefined ? [t('（結果を読めませんでした。nyan team read で見てください）', '(its result could not be read; see nyan team read)')] : []),
         ].join('\n'),
         stillMember,
+        { about: member },
       ))
     // ★ Told: done (its words unreadable were said so — never told twice by a retry / codex review). Not told: the phone
     //   rings instead, with its own count (a failed push is tried again by the notifier)
@@ -1535,7 +1565,7 @@ export async function agyTeamSafetyNet(deps: AgyNetDeps = agyNetDeps): Promise<v
           const stillSo = (): boolean => owedBy.get(m) === owed && membershipOf(m.sessionId)?.member === m && sameEnd(ended, read())
           // (changed meanwhile: the next look times the new end from the start — `quietEnded`)
           if (!stillSo()) return
-          const told = await deps.tell(team, withTeamId(netNotice(m, ended), m, team), stillSo)
+          const told = await deps.tell(team, withTeamId(netNotice(m, ended), m, team), stillSo, ended.kind === 'finished' ? { about: m } : {})
           if (told) {
             // ⚠️ A turn that is not the instruction's is not marked (its own "done" still reaches the leader / codex
             //    review); the instruction's own turn is, whatever was said (agy review: told twice)
@@ -1891,7 +1921,7 @@ export function claudeMemberReport(
   const prev = claudeReportChain.get(sessionId!) ?? Promise.resolve(true)
   const cautioned = member.busyAtJoin === true
   const p = prev.then(async () => {
-    const ok = await tell(team, [head, ...body].join('\n'), ours)
+    const ok = await tell(team, [head, ...body].join('\n'), ours, kind === 'limit' ? {} : { about: member })
     // ★ The caution is used up only by a report that got through (codex review r10)
     if (ok && cautioned) member.busyAtJoin = false
     return ok

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ToolUsage } from '../../../shared/types.ts'
-import { groupUsage, planLabel, readUsageCache, usageCacheKey, usageCacheText, windowName } from './usage.ts'
+import { canDraw, groupUsage, lineOf, lineText, machineLines, planLabel, readUsageCache, usageCacheKey, usageCacheText, windowLines, windowName } from './usage.ts'
 
 const NOW = Date.parse('2026-11-17T02:00:00Z')
 const week = (pct: number, resetsAt = '2026-11-22T02:00:00.000Z') => ({ minutes: 10080, usedPercent: pct, resetsAt })
@@ -71,4 +71,64 @@ test('★ the usage cache: per agent, broken shapes dropped, removed machines fo
   assert.deepEqual(broken({ email: 5 }), {})
   assert.deepEqual(broken({ at: 'yesterday' }), {}, '⚠️ an unparseable time would beat fresh readings (NaN)')
   assert.deepEqual(broken({ windows: [{ minutes: 300, usedPercent: 1, resetsAt: 'soon' }] }), {})
+})
+
+// ── ★ Usage limit lines (2026-12-01) ──────────────────────────────────────────────────────────────────────────
+
+test('★ lines: each profile of a group keeps its machine; ticks and "over" follow the lines; no line keeps the 80 % warning', () => {
+  const at = '2026-12-01T00:00:00.000Z'
+  const wk = (p: number) => ({ minutes: 10080, usedPercent: p, resetsAt: '2099-01-01T00:00:00.000Z' })
+  const groups = groupUsage(
+    [
+      { id: 'A', machine: 'pc-a', usage: [{ tool: 'claude', account: '.claude-r', accountKey: 'k1', windows: [wk(72)], at }] },
+      { id: 'B', machine: 'pc-b', usage: [{ tool: 'claude', account: '.claude', accountKey: 'k1', windows: [wk(72)], at }] },
+    ],
+    Date.parse(at),
+  )
+  assert.equal(groups.length, 1)
+  assert.deepEqual(groups[0]!.profiles, [
+    { id: 'A', machine: 'pc-a', tool: 'claude', account: '.claude-r' },
+    { id: 'B', machine: 'pc-b', tool: 'claude', account: '.claude' },
+  ])
+  const lines = { A: machineLines({ limits: [{ tool: 'claude', account: '.claude-r', week: 70 }], drawable: [{ tool: 'claude', account: '.claude-r' }] })!, B: machineLines({ limits: [], drawable: [] })! }
+  const [pa, pb] = groups[0]!.profiles
+  assert.deepEqual(lineOf(lines.A, pa!), { tool: 'claude', account: '.claude-r', week: 70 })
+  assert.equal(lineOf(lines.B, pb!), undefined)
+  assert.equal(canDraw(lines.A, pa!), true)
+  assert.equal(canDraw(lines.B, pb!), false)
+  // over the 70 % line of one profile
+  assert.deepEqual(windowLines(wk(72), [lineOf(lines.A, pa!), undefined]), { marks: [70], over: true })
+  assert.deepEqual(windowLines(wk(69), [lineOf(lines.A, pa!)]), { marks: [70], over: false })
+  // no line: the old 80 % warning
+  assert.deepEqual(windowLines(wk(85), [undefined]), { marks: [], over: true })
+  assert.deepEqual(windowLines(wk(79), []), { marks: [], over: false })
+  // a 5-hour line does not mark the week
+  assert.deepEqual(windowLines(wk(79), [{ tool: 'claude', account: '.claude-r', five: 50 }]), { marks: [], over: false })
+})
+
+test('★ lines from an answer: wrong shapes are dropped; an older agent has none', () => {
+  assert.deepEqual(
+    machineLines({
+      limits: [{ tool: 'codex', account: '.codex', week: 80 }, { tool: 'x', account: 'y', week: 80 }, { tool: 'agy', account: 'agy', week: 500 }, 'junk'],
+      drawable: [{ tool: 'agy', account: 'agy' }, { tool: 'agy' }],
+    }),
+    { limits: [{ tool: 'codex', account: '.codex', week: 80 }], drawable: [{ tool: 'agy', account: 'agy' }] },
+  )
+  assert.deepEqual(machineLines({}), { limits: [], drawable: [] })
+  assert.equal(lineText({ tool: 'codex', account: '.codex', week: 80, five: 60 }), '週 80% · 5時間 60%')
+  assert.equal(lineText(undefined), undefined)
+})
+
+test('★ two PCs with one name and no login key stay two groups (their numbers are not mixed)', () => {
+  const at = '2026-12-01T00:00:00.000Z'
+  const wk = (p: number) => ({ minutes: 10080, usedPercent: p, resetsAt: '2099-01-01T00:00:00.000Z' })
+  const groups = groupUsage(
+    [
+      { id: 'A', machine: 'ubuntu', usage: [{ tool: 'codex', account: '.codex', windows: [wk(98)], at }] },
+      { id: 'B', machine: 'ubuntu', usage: [{ tool: 'codex', account: '.codex', windows: [wk(5)], at }] },
+    ],
+    Date.parse(at),
+  )
+  assert.equal(groups.length, 2)
+  assert.deepEqual(groups.map((g) => g.profiles.map((p) => p.id)).sort(), [['A'], ['B']])
 })

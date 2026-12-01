@@ -226,6 +226,7 @@ const teams = new Map<string, Team>()
 
 export function resetTeamsForTest(): void {
   teams.clear()
+  shrunk()
 }
 
 export function allTeams(): Team[] {
@@ -416,6 +417,18 @@ let listener: TeamListener = {}
 export function setTeamListener(l: TeamListener): void {
   listener = l
 }
+/**
+ * ★ Called after a team ends or loses a local member (`usageLimits.ts` drops the lines of profiles left in no team, at
+ *   once — never on a later lookup / codex · agy review). Several may watch; a watcher's failure is its own.
+ */
+const shrinkWatchers: Array<() => void> = []
+export function onTeamsShrunk(fn: () => void): void {
+  shrinkWatchers.push(fn)
+}
+function shrunk(): void {
+  for (const fn of shrinkWatchers) tellListener(fn)
+}
+
 function tellListener(f: () => void): void {
   try {
     f()
@@ -429,6 +442,7 @@ export function disbandTeam(id: string): Team | undefined {
   if (!team) return undefined
   teams.delete(id)
   tellListener(() => listener.ended?.(team))
+  shrunk()
   return team
 }
 
@@ -448,6 +462,7 @@ export function removeMember(sessionId: string): { team: Team; member: TeamMembe
     teams.delete(found.team.id)
     tellListener(() => listener.ended?.(found.team))
   }
+  shrunk()
   return { ...found, disbanded }
 }
 
@@ -477,6 +492,7 @@ export function removeRemoteMember(team: Team, name: string): { member: RemoteMe
   if (disbanded) {
     teams.delete(team.id)
     tellListener(() => listener.ended?.(team))
+    shrunk()
   }
   return { member, disbanded }
 }

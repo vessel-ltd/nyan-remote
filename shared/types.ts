@@ -367,6 +367,11 @@ export type AgentFeature =
    *   Present only while this PC may link to another (a relay, and a Plus plan on ours). ⚠️ No mark ⇒ no menu item
    */
   | 'team-peer'
+  /**
+   * ★ Usage limit lines per profile while it is in a team (2026-12-01 / `agent/src/usageLimits.ts`): `GET /usage`
+   *   carries `limits` and `drawable`, and `POST /usage/limit` sets one profile's lines. ⚠️ No mark ⇒ no lines
+   */
+  | 'usage-limit'
 
 /**
  * ★ The most a send may take **as JSON** on the way (a request body is read up to 256 KB, a tunnel frame holds 256 KB):
@@ -433,8 +438,34 @@ export interface ToolUsage {
   at: string
 }
 
+/** ★ Which window a usage limit line is for (`week` = the 7-day window, `five` = the 5-hour window) */
+export type UsageLimitWindow = 'week' | 'five'
+
+/**
+ * ★ One profile's usage limit lines (2026-12-01 / `agent/src/usageLimits.ts`): held in memory by the PC that has the
+ * profile while the profile is in a team, drawn on the phone, read by the team's lead. Percent 1–100; an absent window
+ * has no line.
+ */
+export interface UsageLimit {
+  tool: ToolUsage['tool']
+  /** The profile, the same label as `ToolUsage.account` */
+  account: string
+  week?: number
+  five?: number
+}
+
 export interface UsageResponse {
   usage: ToolUsage[]
+  /** ★ This PC's usage limit lines (agents with `usage-limit`). Absent = an older agent */
+  limits?: UsageLimit[]
+  /** ★ The profiles a line can be drawn for now (in a team on this PC). Others are greyed out on the phone */
+  drawable?: Array<Pick<UsageLimit, 'tool' | 'account'>>
+}
+
+/** `POST /usage/limit`'s answer */
+export interface UsageLimitResult {
+  ok: true
+  limits: UsageLimit[]
 }
 
 /** ★ One login's history (`GET /usage/history` / 2026-11-27 / `agent/src/usageHistory.ts`). Numbers only. */

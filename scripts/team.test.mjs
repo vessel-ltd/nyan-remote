@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { currentLang, setLang } from '../shared/i18n.ts'
-import { callerOf, dirProblem, formatCandidates, formatLimits, formatPending, formatStatus, main, oneLine, parentOf, parseArgs } from './team.mjs'
+import { callerOf, dirProblem, formatCandidates, formatLimits, lineText, formatPending, formatStatus, main, oneLine, parentOf, parseArgs } from './team.mjs'
 
 const tree = (rows) => (pid) => rows[pid]
 
@@ -359,4 +359,21 @@ test('★ inside agy’s sandbox (its conversation in the environment, no agy ab
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('★ the line the human drew: shown with "over" per window; nothing without a line', () => {
+  const windows = [
+    { minutes: 10080, usedPercent: 82, resetsAt: '2099-01-01T00:00:00.000Z' },
+    { minutes: 300, usedPercent: 40, resetsAt: '2099-01-01T00:00:00.000Z' },
+  ]
+  const text = lineText({ windows, line: { week: 80, five: 60 } })
+  assert.match(text, /(週|Week) 80%(（超えています）| \(over\))/)
+  assert.match(text, /(5時間|5h) 60%/)
+  assert.doesNotMatch(text, /60%(（超えています）| \(over\))/)
+  assert.equal(lineText({ windows }), '')
+  assert.equal(lineText(undefined), '')
+  // ⚠️ From another PC: anything but a whole percent is not printed (outside the data fence)
+  assert.equal(lineText({ windows, line: { week: '80\nrm -rf', five: null } }), '')
+  assert.equal(lineText({ windows, line: { week: 80.5 } }), '')
+  assert.match(formatLimits({ limits: { windows, at: '2026-12-01T00:00:00.000Z', line: { week: 80 } } }, Date.parse('2026-12-01T00:05:00.000Z')), /80%/)
 })

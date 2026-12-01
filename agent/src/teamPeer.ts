@@ -366,7 +366,11 @@ async function peerRequestOnce(g: PeerGrant, r: PeerRequest): Promise<PeerRespon
 export async function peerTell(
   team: { id: string; leader: { peer: string; boot: string } },
   text: string,
-  opts: { waitForStopped?: boolean } = {},
+  /**
+   * `report`: a member's report, by the member's name (the lead's PC adds the lead's own usage line to it, and tells it
+   * only while that member is still in the team / docs/TEAM.md §13)
+   */
+  opts: { waitForStopped?: boolean; report?: string } = {},
 ): Promise<boolean> {
   const g = grants.get(team.leader.peer)
   if (!g) return false
@@ -374,7 +378,7 @@ export async function peerTell(
     const r = await peerRequest(g, {
       method: 'POST',
       path: '/peer/team/tell',
-      body: { team: team.id, boot: team.leader.boot, text, ...(opts.waitForStopped ? { waitForStopped: true } : {}) },
+      body: { team: team.id, boot: team.leader.boot, text, ...(opts.waitForStopped ? { waitForStopped: true } : {}), ...(opts.report ? { report: opts.report } : {}) },
       timeoutMs: 15_000,
     })
     return r.status === 200 && typeof r.body === 'object' && r.body !== null && (r.body as { ok?: unknown }).ok === true

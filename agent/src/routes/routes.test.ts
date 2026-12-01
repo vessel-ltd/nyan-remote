@@ -160,6 +160,8 @@ test('★★★ feature flags correspond to the endpoints actually registered', 
     uploads: '/uploads',
     // ★ The phone's team controls (2026-11-29 / the other two are pinned by teamPhone.test.ts)
     'team-controls': '/sessions/x/team/disband',
+    // ★ Usage limit lines (2026-12-01): drawn with POST; read in `GET /usage`
+    'usage-limit': '/usage/limit',
   }
   const METHOD: Record<string, string> = { 'log-follow': 'GET', usage: 'GET', 'usage-history': 'GET' }
   for (const feature of AGENT_FEATURES) {

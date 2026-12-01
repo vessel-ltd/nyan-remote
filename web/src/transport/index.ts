@@ -21,6 +21,8 @@ import type {
   PermissionRequest,
   PushStatus,
   UsageHistoryResponse,
+  UsageLimit,
+  UsageLimitResult,
   UsageResponse,
   UploadFinishResult,
   UploadStartResult,
@@ -286,6 +288,11 @@ export interface Transport {
   usage(): Promise<UsageResponse>
   /** ★ Usage history kept on that PC (`GET /usage/history`). ⚠️ Only on agents with the `usage-history` feature */
   usageHistory(): Promise<UsageHistoryResponse>
+  /**
+   * ★ Set one profile's usage limit lines (`POST /usage/limit`). `null` = no line for that window; both `null` clears it.
+   * ⚠️ Only on agents with the `usage-limit` feature, and only for a profile in a team there (else 409)
+   */
+  setUsageLimit(tool: UsageLimit['tool'], account: string, week: number | null, five: number | null): Promise<UsageLimitResult>
 
   /** Push: VAPID public key and this device's subscription state */
   pushStatus(): Promise<PushStatus>

@@ -1,8 +1,28 @@
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { t } from '../../../shared/i18n.ts'
 import type { Transport } from '../transport/index.ts'
 import { relativeTime } from './SessionList.tsx'
-import { groupUsage, planLabel, readUsageCache, toolName, USAGE_CACHE_KEY, usageCacheKey, usageCacheText, windowText, type MachineUsage } from './usage.ts'
+import { limitWindowOf } from '../../../shared/usageLimit.ts'
+import {
+  canDraw,
+  groupUsage,
+  LINE_CHOICES,
+  lineOf,
+  lineText,
+  machineLines,
+  planLabel,
+  readUsageCache,
+  toolName,
+  USAGE_CACHE_KEY,
+  usageCacheKey,
+  usageCacheText,
+  windowLines,
+  windowName,
+  windowText,
+  type MachineLines,
+  type MachineUsage,
+  type ProfileRef,
+} from './usage.ts'
 
 /** How often the open settings screen reads the limits again (the agent asks Codex at most once a minute) */
 const USAGE_REFRESH_MS = 60_000
@@ -17,6 +37,8 @@ function loadCache(): Record<string, MachineUsage> {
 
 /**
  * ★ Plan limits per account, Claude and Codex (2026-11-17 / `ui/usage.ts`).
+ * ★★ Usage limit lines (2026-12-01 / user decision): a bar per window with a tick at each profile's line. A line is drawn
+ *   per profile, only while the profile is in a team on its PC (greyed out otherwise); the PC holds it until the team ends.
  * ⚠️ Asked only of agents with the `usage` feature (an older one would answer 404 / fail-closed).
  * ⚠️ Shows nothing when no machine has a reading (a profile without a status line has none for Claude).
  * ★★ Each machine is shown as soon as it answers (2026-12-01 / user request): one asleep machine used to hold the whole panel
@@ -28,6 +50,17 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
   /** ★ Readings by `usageCacheKey` (the endpoint and the agent behind it) */
   const [byId, setById] = useState<Record<string, MachineUsage>>(loadCache)
   const [asking, setAsking] = useState<ReadonlySet<string>>(() => new Set())
+  /** ★ Each machine's usage limit lines, from live answers only (`MachineLines`) */
+  const [linesById, setLinesById] = useState<Record<string, MachineLines>>({})
+  /** ★ The profile whose lines are being edited (`editKey`), and the draft */
+  const [editing, setEditing] = useState<{ key: string; week: string; five: string; from: string } | undefined>()
+  const [saving, setSaving] = useState(false)
+  const [lineError, setLineError] = useState<{ key: string; text: string } | undefined>()
+  /**
+   * ★ A save's mark per machine: an answer asked before the latest save must not put the old lines back (codex · agy
+   *   review: a slow refresh landed after a save and showed the previous line for a minute)
+   */
+  const saves = useRef(new Map<string, number>())
 
   useEffect(() => {
     let alive = true
@@ -71,12 +104,32 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
       void Promise.allSettled(
         transports.map(async (tr) => {
           const id = usageCacheKey(tr.endpoint)
+          const mark = saves.current.get(id) ?? 0
           try {
             const h = await tr.health()
             if (!h.features?.includes('usage')) return settle(id, 'none')
             const res = await tr.usage()
+            const lines = h.features?.includes('usage-limit') ? machineLines(res) : undefined
+            if (alive && (saves.current.get(id) ?? 0) === mark) {
+              setLinesById((prev) => {
+                const next = { ...prev }
+                if (lines) next[id] = lines
+                else delete next[id]
+                return next
+              })
+            }
             settle(id, { machine: h.machine, usage: Array.isArray(res.usage) ? res.usage : [] })
           } catch {
+            // ★ Lines only from a live answer: a machine that did not answer shows none (it may have restarted and
+            //   ended its teams / codex · agy review)
+            if (alive && (saves.current.get(id) ?? 0) === mark) {
+              setLinesById((prev) => {
+                if (!prev[id]) return prev
+                const next = { ...prev }
+                delete next[id]
+                return next
+              })
+            }
             settle(id, 'failed')
           }
         }),
@@ -99,7 +152,48 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
   }, [transports])
 
   const reading = (tr: Transport): MachineUsage | undefined => byId[usageCacheKey(tr.endpoint)]
-  const groups = groupUsage(transports.flatMap((tr) => reading(tr) ?? []))
+  const groups = groupUsage(
+    transports.flatMap((tr) => {
+      const r = reading(tr)
+      return r ? [{ ...r, id: usageCacheKey(tr.endpoint) }] : []
+    }),
+  )
+  const linesOf = (p: ProfileRef): MachineLines | undefined => (p.id ? linesById[p.id] : undefined)
+  const editKey = (p: ProfileRef): string => `${p.id ?? ''}\0${p.tool}\0${p.account}`
+  // ⚠️ A draft opened on a line that changed is thrown away, not only hidden (codex r6: hidden, it came back when the same
+  //    text was drawn again later, and could overwrite the newer line)
+  const stale =
+    editing !== undefined &&
+    !groups.some((g) => g.profiles.some((p) => editKey(p) === editing.key && (lineText(lineOf(linesOf(p), p)) ?? '') === editing.from))
+  useEffect(() => {
+    if (stale) setEditing(undefined)
+  }, [stale])
+  const saveLines = async (p: ProfileRef, week: number | null, five: number | null): Promise<void> => {
+    const tr = transports.find((x) => usageCacheKey(x.endpoint) === p.id)
+    if (!tr || !p.id) return
+    const key = editKey(p)
+    const id = p.id
+    // ★ The machine's lines as known now: a refresh failing while this save is on its way must not hide the result
+    //   (codex · agy r3). And a refresh asked before or during the save must not put old lines back (the mark moves
+    //   at both ends)
+    const known = linesById[id]
+    const bump = (): void => void saves.current.set(id, (saves.current.get(id) ?? 0) + 1)
+    bump()
+    setSaving(true)
+    setLineError(undefined)
+    try {
+      const res = await tr.setUsageLimit(p.tool, p.account, week, five)
+      bump()
+      const limits = machineLines({ limits: res.limits }).limits
+      setLinesById((prev) => ({ ...prev, [id]: { drawable: prev[id]?.drawable ?? known?.drawable ?? [], limits } }))
+      // ⚠️ Only this profile's editor closes (another may have been opened meanwhile)
+      setEditing((cur) => (cur?.key === key ? undefined : cur))
+    } catch (err) {
+      setLineError({ key, text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setSaving(false)
+    }
+  }
   // ★ Machines still being asked with nothing to show yet (the slow ones). ⚠️ An empty reading is nothing to show (codex)
   const checking = transports.filter((tr) => asking.has(usageCacheKey(tr.endpoint)) && !reading(tr)?.usage.length)
   if (groups.length === 0 && checking.length === 0) return null
@@ -117,7 +211,7 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
           </div>
         ))}
         {groups.map((g) => (
-          <div key={`${g.tool}:${g.names.join(',')}`} class="pushrow usagerow">
+          <div key={`${g.tool}:${g.profiles.map((p) => `${p.id ?? p.machine}:${p.account}`).join(',')}`} class="pushrow usagerow">
             <span class="grow">
               <strong>{toolName(g.tool)}</strong>
               {/* ★ Who, as `/status` shows it: plan · organization, then the e-mail (text only: Preact escapes it) */}
@@ -126,16 +220,105 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
               <span class="dim">{[g.email, ...g.names].filter(Boolean).join(' · ')}</span>
               <br />
               {g.windows.length > 0 ? (
-                g.windows.map((w) => (
-                  <span key={w.minutes} class={w.usedPercent >= 80 ? 'bad' : undefined}>
-                    {windowText(w)}{' '}
-                  </span>
-                ))
+                g.windows.map((w) => {
+                  const { marks, over } = windowLines(w, g.profiles.map((p) => lineOf(linesOf(p), p)))
+                  return (
+                    <span key={w.minutes} class="usagewin">
+                      {/* ★ The bar, with a tick at each profile's line (user decision: the meter is the reference) */}
+                      <span class={over ? 'ubar over' : 'ubar'} aria-hidden="true">
+                        <span class="ufill" style={{ width: `${Math.min(100, Math.max(0, w.usedPercent))}%` }} />
+                        {marks.map((m) => (
+                          <span key={m} class="utick" style={{ left: `${m}%` }} />
+                        ))}
+                      </span>
+                      <span class={over ? 'bad' : undefined}>{windowText(w)}</span>
+                    </span>
+                  )
+                })
               ) : (
                 <span class="dim">{t('リセットされた後はまだ読めていません', 'Not read since the last reset')}</span>
               )}
               <br />
               <span class="dim">{t(`${relativeTime(g.at)}の値`, `as of ${relativeTime(g.at)}`)}</span>
+              {/* ★ Lines, per profile (shown only where the machine knows lines / `usage-limit`) */}
+              {g.profiles
+                .filter((p) => linesOf(p))
+                .map((p) => {
+                  const key = editKey(p)
+                  const line = lineOf(linesOf(p), p)
+                  const drawable = canDraw(linesOf(p), p)
+                  // ⚠️ An editor opened on another line is not this one: closed when the PC's line changed under it (codex r5:
+                  //    after the team changed, saving an open draft wrote the previous team's line back)
+                  const open = editing?.key === key && editing.from === (lineText(line) ?? '')
+                  return (
+                    <span key={key} class="usageline">
+                      <br />
+                      <span class="dim">
+                        {g.profiles.length > 1 ? `${p.machine}: ${p.account} — ` : ''}
+                        {t('線: ', 'Line: ')}
+                        {lineText(line) ?? t('なし', 'none')}
+                      </span>{' '}
+                      {open ? null : (
+                        <button
+                          type="button"
+                          class="plain tiny"
+                          disabled={saving || (!drawable && !line)}
+                          title={drawable ? undefined : t('チームに入ると引けます', 'Available while it is in a team')}
+                          onClick={() => {
+                            setLineError(undefined)
+                            setEditing({
+                              key,
+                              week: line?.week !== undefined ? String(line.week) : '',
+                              five: line?.five !== undefined ? String(line.five) : '',
+                              from: lineText(line) ?? '',
+                            })
+                          }}
+                        >
+                          {line ? t('変える', 'Change') : t('線を引く', 'Draw a line')}
+                        </button>
+                      )}
+                      {!drawable && !line ? <span class="dim small"> {t('（チームに入ると引けます）', '(available while in a team)')}</span> : null}
+                      {open ? (
+                        <span class="lineedit">
+                          {/* ★ Only the windows this login has (a plan without a 5-hour window shows no 5-hour choice) */}
+                          {(['week', 'five'] as const)
+                            .filter((kind) => g.windows.length === 0 || g.windows.some((w) => limitWindowOf(w.minutes) === kind) || line?.[kind] !== undefined)
+                            .map((kind) => (
+                            <label key={kind}>
+                              {windowName(kind === 'week' ? 10080 : 300)}{' '}
+                              <select
+                                value={editing[kind]}
+                                disabled={saving}
+                                onChange={(e) => setEditing({ ...editing, [kind]: (e.target as HTMLSelectElement).value })}
+                              >
+                                <option value="">{t('なし', 'none')}</option>
+                                {[...new Set([...LINE_CHOICES, ...(editing[kind] ? [Number(editing[kind])] : [])])]
+                                  .sort((a, b) => a - b)
+                                  .map((n) => (
+                                    <option key={n} value={String(n)}>
+                                      {n}%
+                                    </option>
+                                  ))}
+                              </select>{' '}
+                            </label>
+                          ))}
+                          <button
+                            type="button"
+                            class="plain tiny"
+                            disabled={saving || (!drawable && (editing.week !== '' || editing.five !== ''))}
+                            onClick={() => void saveLines(p, editing.week ? Number(editing.week) : null, editing.five ? Number(editing.five) : null)}
+                          >
+                            {t('保存', 'Save')}
+                          </button>
+                          <button type="button" class="plain tiny" disabled={saving} onClick={() => setEditing(undefined)}>
+                            {t('やめる', 'Cancel')}
+                          </button>
+                        </span>
+                      ) : null}
+                      {lineError?.key === key ? <span class="bad small"> {lineError.text}</span> : null}
+                    </span>
+                  )
+                })}
             </span>
           </div>
         ))}

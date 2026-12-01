@@ -11,6 +11,7 @@
 //   something already outside every sandbox) can read it. Its `create` alone runs outside the sandbox, approved by the
 //   user in agy, on this socket with `agyConversation` and `pid` (the agy process the CLI runs under).
 
+import { usageLimitFor } from '../usageLimits.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import { t } from '../../../shared/i18n.ts'
 import { looksLikeCommand, MAX_SEND_BYTES, type LogEntry, type PermissionRequest, type SessionSummary, type ToolUsage } from '../../../shared/types.ts'
@@ -482,6 +483,8 @@ interface Limits {
   at: string
   /** ★ Other profiles logged in to the same account: one quota (codex review r4). Labels only, never the account */
   sameLoginAs?: string[]
+  /** ★ The line the human drew for this profile (2026-12-01 / `usageLimits.ts`): a reference for the lead */
+  line?: { week?: number; five?: number }
 }
 
 export function limitsOf(u: { usage: ToolUsage[] }, tool: TeamTool, account: string): Limits | undefined {
@@ -501,7 +504,9 @@ export function limitsOf(u: { usage: ToolUsage[] }, tool: TeamTool, account: str
     .sort((a, b) => b.minutes - a.minutes)
     .map((w) => ({ minutes: w.minutes, usedPercent: Math.round(w.usedPercent), resetsAt: w.resetsAt }))
   const others = [...new Set(same.map((x) => x.account).filter((a) => a !== account))].sort()
-  return { windows, at: got.at, ...(others.length ? { sameLoginAs: others } : {}) }
+  const drawn = usageLimitFor(tool, account)
+  const line = drawn ? { ...(drawn.week !== undefined ? { week: drawn.week } : {}), ...(drawn.five !== undefined ? { five: drawn.five } : {}) } : undefined
+  return { windows, at: got.at, ...(others.length ? { sameLoginAs: others } : {}), ...(line ? { line } : {}) }
 }
 
 /**

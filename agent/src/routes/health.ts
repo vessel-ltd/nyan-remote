@@ -43,6 +43,8 @@ export const AGENT_FEATURES: AgentFeature[] = [
   'uploads',
   // ★ The phone's team controls (`POST /sessions/:id/team/…` / 2026-11-29 / docs/TEAM.md §11)
   'team-controls',
+  // ★ Usage limit lines per profile (`POST /usage/limit` / 2026-12-01 / `usageLimits.ts`)
+  'usage-limit',
 ]
 
 export async function health(): Promise<AgentHealth> {

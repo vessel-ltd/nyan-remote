@@ -204,7 +204,30 @@ export function formatLimits(c, nowMs = Date.now()) {
   // (labels literal: they print outside the data fence / codex review)
   const labels = (c.limits.sameLoginAs ?? []).map((l) => `\`${oneLine(l).replace(/`/g, 'ʼ')}\``)
   const shared = labels.length ? t(`（${labels.join('・')} と同じログイン＝同じ枠）`, ` (same login as ${labels.join(', ')}: one quota)`) : ''
-  return `${parts.join(' · ')}${old ? ` — ${old}` : ''}${shared}`
+  return `${parts.join(' · ')}${old ? ` — ${old}` : ''}${shared}${lineText(c.limits)}`
+}
+
+/**
+ * ★ The line the human drew for the profile (2026-12-01 / docs/TEAM.md §13), and whether a window is over it. A
+ * reference for the lead (who decides); nothing is said without a line.
+ */
+export function lineText(limits) {
+  const line = limits?.line
+  if (!line || typeof line !== 'object') return ''
+  // ⚠️ A member's PC sends these: only a whole percent 1–100 is printed (this line is outside the data fence / agy review)
+  const pct = (v) => (Number.isInteger(v) && v >= 1 && v <= 100 ? v : undefined)
+  const windows = Array.isArray(limits.windows) ? limits.windows : []
+  const win = (minutes) => windows.find((w) => w?.minutes === minutes)
+  const one = (minutes, raw) => {
+    const value = pct(raw)
+    if (value === undefined) return undefined
+    const w = win(minutes)
+    const over = w !== undefined && typeof w.usedPercent === 'number' && Math.round(w.usedPercent) >= value
+    return `${windowName(minutes)} ${value}%${over ? t('（超えています）', ' (over)') : ''}`
+  }
+  const parts = [one(10080, line.week), one(300, line.five)].filter(Boolean)
+  if (parts.length === 0) return ''
+  return t(` — 人が引いた線: ${parts.join('・')}`, ` — line drawn by the human: ${parts.join(', ')}`)
 }
 
 /** The tool's name as shown (`claude` / `codex` / `agy`) */
