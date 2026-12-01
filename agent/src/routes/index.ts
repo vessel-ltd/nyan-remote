@@ -1,5 +1,6 @@
 import { attach } from '../events.ts'
 import { phoneTeamDisband, phoneTeamLeave } from './teamPhone.ts'
+import { peerAliveRoute, peerApprove, peerEnd, peerInvite, peerInviteCancel, peerJoin, peerLeft, peerPending, peerRead, peerRemove, peerSend, peerState, peerTellRoute, phoneTeamPeers } from './teamPeer.ts'
 import { Router } from '../router.ts'
 import { serveStatic } from '../static.ts'
 import { health } from './health.ts'
@@ -52,6 +53,25 @@ export function buildRouter(): Router {
   //   ⚠️ POST only (a link must not end a team); the session names the team, checked against the one the screen showed
   router.post('/sessions/:id/team/disband', phoneTeamDisband)
   router.post('/sessions/:id/team/leave', phoneTeamLeave)
+  // ★★ Teams across PCs (2026-11-30 / docs/TEAM.md §12 / beta, Plus). From the phone: the member PC's invite, and the
+  //    lead's PC adding the invited sessions. ⚠️ POST only (a link must not reach another PC's sessions)
+  router.post('/peer-invite', peerInvite)
+  router.post('/peer-invite/cancel', peerInviteCancel)
+  router.post('/sessions/:id/team/peers', phoneTeamPeers)
+  // ★★ Between two agents only (`via:'peer'` / `auth.ts` `isPeerPath`): each names its team, checked against the grant.
+  //    On the member PC (asked by the lead's PC):
+  router.post('/peer/team/join', peerJoin)
+  router.post('/peer/team/send', peerSend)
+  router.post('/peer/team/read', peerRead)
+  router.post('/peer/team/pending', peerPending)
+  router.post('/peer/team/approve', peerApprove)
+  router.post('/peer/team/remove', peerRemove)
+  router.post('/peer/team/end', peerEnd)
+  router.post('/peer/team/state', peerState)
+  //    On the lead's PC (asked by a member PC):
+  router.post('/peer/team/tell', peerTellRoute)
+  router.post('/peer/team/left', peerLeft)
+  router.post('/peer/team/alive', peerAliveRoute)
   router.post('/hook', hook)
   // ★ Files from the phone (2026-11-17 / `uploads.ts`): start → chunks in order → finish (checked) → attached by id
   //   with the next instruction. ⚠️ POST only; bound to the device that started it

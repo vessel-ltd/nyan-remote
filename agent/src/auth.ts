@@ -23,6 +23,7 @@ import {
   oneTimeCount,
 } from './devices.ts'
 import { tailscaleServesUs } from './tailscale.ts'
+import { authorizePeer, isLivePeerGrant, type PeerGrant } from './teamPeer.ts'
 import { t } from '../../shared/i18n.ts'
 
 export interface Identity {
@@ -40,7 +41,11 @@ export interface Identity {
    *    removes rows with the same `endpoint` before adding), but one narrow hole remains (§14.1.2.4).
    */
   deviceId: string
-  via: 'tailscale' | 'dev' | 'local-hook' | 'device' | 'pairing'
+  /**
+   * ★ `peer` (2026-11-30 / docs/TEAM.md §12): another PC's agent the phone introduced for a team — the fingerprint of
+   *   its key; it reaches `/peer/team/*` only (`isPeerPath`), and those routes only the teams its grant names.
+   */
+  via: 'tailscale' | 'dev' | 'local-hook' | 'device' | 'pairing' | 'peer'
 }
 
 /**
@@ -55,6 +60,7 @@ export function actorOf(id: Identity): string {
   switch (id.via) {
     case 'device':
     case 'pairing':
+    case 'peer':
       return `${id.via}:${id.deviceId.slice(0, 8)}`
     case 'tailscale':
       return `tailscale:${id.deviceId}`
@@ -341,6 +347,11 @@ export interface DeviceHandshake {
 export type Minted =
   | { readonly kind: 'device'; readonly registration: Device }
   | { readonly kind: 'pairing' }
+  /**
+   * ★★ Another PC's agent let in for a team (2026-11-30 / docs/TEAM.md §12): the grant the phone made, bound like a
+   *    device's registration (checked by identity on every request: an ended grant cuts the line).
+   */
+  | { readonly kind: 'peer'; readonly grant: PeerGrant }
 
 /**
  * ★ Only connections created by auth.ts (keyed by **an identity that cannot be copied**).
@@ -366,6 +377,14 @@ interface Marked {
  */
 function isPairingPath(route: MatchedRoute | null | undefined): boolean {
   return route?.pattern === '/pair'
+}
+
+/**
+ * ★★ The routes a peer agent may use (docs/TEAM.md §12): `/peer/team/*` and nothing else — and only a peer may use them
+ *    (a phone or the tailnet never speaks as another PC's agent).
+ */
+export function isPeerPath(route: MatchedRoute | null | undefined): boolean {
+  return route?.pattern.startsWith('/peer/team/') ?? false
 }
 
 /** ★ Whether this connection is pairing-only (the tunnel layer checks it to "close once registration is done") */
@@ -401,6 +420,9 @@ const marks = new WeakMap<IncomingMessage, Marked>()
 function authorizeConnection(info: { devicePublicRaw: Uint8Array; deviceId: string }): Minted | undefined {
   const registration = authorizeDevice(info)
   if (registration) return { kind: 'device', registration }
+  // ★ Another PC's agent the phone introduced for a team (docs/TEAM.md §12): only while a grant names it
+  const grant = authorizePeer(info)
+  if (grant) return { kind: 'peer', grant }
   // ⚠️ Unregistered. ⇒ Only while a person is displaying a QR, let it through as pairing-only
   if (oneTimeCount() > 0) return { kind: 'pairing' }
   return undefined
@@ -461,6 +483,7 @@ export function isDeviceConnectionLive(connection: DeviceConnection): boolean {
   //      would mean **the registration response itself can't be sent** (the screen shows "timed out" and,
   //      although registration succeeded, the device believes it can't connect).
   if (got.kind === 'pairing') return true
+  if (got.kind === 'peer') return isLivePeerGrant(got.grant)
   return isLiveRegistration(got.registration)
 }
 
@@ -489,7 +512,22 @@ export function authenticate(
   // ⚠️⚠️ **After the 503 for a broken config** (when the auth inputs can't be trusted,
   //    no path gets through = the device path must not bypass the gate above).
   const marked = marks.get(req)
+  // ⚠️⚠️ `/peer/team/*` is a peer agent's only (docs/TEAM.md §12): a phone, the tailnet or a local process never speaks
+  //    as another PC's lead or host. Decided here, before every other branch (`NYAN_REMOTE_DEV=1` included).
+  if (isPeerPath(route) && marked?.minted.kind !== 'peer') {
+    return { ok: false, status: 403, message: t('この口はほかの PC の agent 専用です', 'This endpoint is only for another PC’s agent.') }
+  }
   if (marked) {
+    // ★★ Another PC's agent (docs/TEAM.md §12): its grant still in force, and `/peer/team/*` only. ⚠️ Never falls through
+    if (marked.minted.kind === 'peer') {
+      if (!isLivePeerGrant(marked.minted.grant)) {
+        return { ok: false, status: 403, message: t('この PC との連携は終わっています', 'The link with this PC has ended.') }
+      }
+      if (!isPeerPath(route)) {
+        return { ok: false, status: 403, message: t('ほかの PC の agent が使えるのはチームの口だけです', 'Another PC’s agent may use the team endpoints only.') }
+      }
+      return { ok: true, identity: { login: `peer:${marked.connection.deviceId}`, deviceId: marked.connection.deviceId, via: 'peer' } }
+    }
     // ★★ **Pairing-only connections are contained here** (③ step 7 / ARCHITECTURE §14.1.4).
     //
     // ⚠️⚠️ **Default deny.** The peer on this connection **is not registered yet** (the session key is real).

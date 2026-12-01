@@ -46,6 +46,7 @@ import { isPollDue, notePoll, POLL_TICK_MS, type PollState } from './ui/pollPlan
 import { PushPanel, type PushSummary } from './ui/PushPanel.tsx'
 import { pushBadge } from './ui/pushState.ts'
 import { SessionList } from './ui/SessionList.tsx'
+import { peerHosts, peerPcOf } from './ui/teamPeer.ts'
 import { Thread } from './ui/Thread.tsx'
 import { UpdateBanner } from './ui/UpdateBanner.tsx'
 import { syncEndpointStates, syncSubscriptions } from './ui/endpointStates.ts'
@@ -795,8 +796,23 @@ function App() {
      *    Another machine's "approval appearing in a few seconds" would hide this thread's explanation.
      */
     const ownerState = owner ?? all.find((s) => s.endpoint.id === (permEndpoint ?? autoEndpoint))
+    // ★ Teams across PCs (docs/TEAM.md §12 / beta): this PC as another knows it, and the PCs that may host members
+    const hereView = { endpointId: transport.endpoint.id, machine: ownerState?.machine, relay: transport.endpoint.relay, features: ownerState?.features }
+    const leadPc = peerPcOf(hereView)
+    const hosts =
+      session?.team?.role === 'lead' && leadPc
+        ? peerHosts(
+            hereView,
+            all.flatMap((st) => {
+              const tr = transports.find((x) => x.endpoint.id === st.endpoint.id)
+              return tr ? [{ endpointId: st.endpoint.id, machine: st.machine, relay: st.endpoint.relay, features: st.features, sessions: st.sessions, transport: tr }] : []
+            }),
+          )
+        : []
     return (
       <Thread
+        peerHosts={hosts}
+        {...(leadPc ? { leadPc } : {})}
         /**
          * ★★ **Rebuilt per destination** (codex round 8, high #1, 2026-08-25).
          *

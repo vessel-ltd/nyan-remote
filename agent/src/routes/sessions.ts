@@ -104,9 +104,15 @@ export function markSend(list: SessionSummary[], scan: PaneScan): SessionSummary
 export function markTeam(list: SessionSummary[]): SessionSummary[] {
   return list.map((s) => {
     const led = teamLeadBySession(s.sessionId)
-    if (led) return { ...s, team: { id: led.id, role: 'lead' as const } }
+    if (led) {
+      const on = [...new Set((led.remote ?? []).map((m) => m.machine))]
+      return { ...s, team: { id: led.id, role: 'lead' as const, ...(on.length ? { remoteOn: on } : {}) } }
+    }
     const mem = membershipOf(s.sessionId)
-    return mem ? { ...s, team: { id: mem.team.id, role: 'member' as const, name: mem.member.name } } : s
+    // ★ A lead on another PC is named (docs/TEAM.md §12)
+    return mem
+      ? { ...s, team: { id: mem.team.id, role: 'member' as const, name: mem.member.name, ...(mem.team.leader.tool === 'peer' ? { leadOn: mem.team.leader.machine } : {}) } }
+      : s
   })
 }
 

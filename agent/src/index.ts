@@ -32,7 +32,9 @@ import { startSessionWatch } from './claude/sessionWatch.ts'
 import { uploads } from './uploads.ts'
 import { CODEX_FOLLOW_TICK_MS, codexFollowTick, codexLabelShared, codexLastWords, codexRowsNow, startCodex } from './codex/run.ts'
 import { agyCardsChanged, agyMemberDone, agyTeamSafetyNet, agyTeamPcWaits, agyPhoneFallback, codexCardsChanged, codexMemberState, codexRowStatus, codexSnapshot, flushAgyLeads, sessionEnded } from './teamHooks.ts'
-import { agyTeamDir, startTeamSocket } from './teamSocket.ts'
+import { agyTeamDir, startTeamSocket, teamSocketUp } from './teamSocket.ts'
+import { startPeerTimers } from './teamPeerFlow.ts'
+import { sweepTeamsNow } from './teamHooks.ts'
 import { codexPayload } from './codex/notify.ts'
 import { sendToAll } from './push.ts'
 import { withPendingPerms } from './permission.ts'
@@ -414,6 +416,12 @@ async function main(): Promise<void> {
   // ★ Teams (`/nyan-team`): their routes live only on a Unix socket in the state directory (`teamSocket.ts`). Never fatal
   // ★ The main socket first (its state folder is checked); then the agy sandboxes' one inside it (docs/TEAM.md §10.7)
   void startTeamSocket().then((main) => (main ? startTeamSocket(agyTeamDir(), 'agy') : undefined))
+  // ★ Teams across PCs: each side checks the other, and the sweep runs for hosted teams even without the team socket
+  //   (docs/TEAM.md §12 / agy review)
+  startPeerTimers()
+  setInterval(() => {
+    if (!teamSocketUp()) void sweepTeamsNow().catch(() => undefined)
+  }, 30_000).unref()
   server.listen(cfg.port, cfg.host, () => {
     console.log(`[agent] nyan-remote ${AGENT_VERSION} on ${machineName()}`)
     const badName = machineNameProblem(config().machineName)

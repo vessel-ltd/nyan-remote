@@ -136,7 +136,15 @@ export interface SessionSummary {
    * ★ The session's place in a nyan-team on this machine (2026-11-29 / docs/TEAM.md §11): its team's id, and whether it
    *   leads (`lead`) or is a member (`member`, with its name `m1`, …). Absent = in no team.
    */
-  team?: { id: string; role: 'lead' | 'member'; name?: string }
+  team?: {
+    id: string
+    role: 'lead' | 'member'
+    name?: string
+    /** ★ A member whose lead is on another PC: that PC's name (docs/TEAM.md §12) */
+    leadOn?: string
+    /** ★ A lead with members on other PCs: those PCs' names */
+    remoteOn?: string[]
+  }
 }
 
 /**
@@ -354,6 +362,11 @@ export type AgentFeature =
    *   and the team marks on rows and cards. ⚠️ No mark ⇒ no team menu items
    */
   | 'team-controls'
+  /**
+   * ★ Teams across PCs (2026-11-30 / docs/TEAM.md §12 / beta, Plus): `POST /peer-invite`, `/sessions/:id/team/peers`.
+   *   Present only while this PC may link to another (a relay, and a Plus plan on ours). ⚠️ No mark ⇒ no menu item
+   */
+  | 'team-peer'
 
 /**
  * ★ The most a send may take **as JSON** on the way (a request body is read up to 256 KB, a tunnel frame holds 256 KB):

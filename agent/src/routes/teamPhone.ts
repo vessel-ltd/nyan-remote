@@ -10,8 +10,9 @@ import { actorOf } from '../auth.ts'
 import { broadcast } from '../events.ts'
 import { HttpError, readJsonBody, type Ctx } from '../router.ts'
 import type { Team } from '../team.ts'
-import { membershipOf, removeMember, teamLeadBySession } from '../team.ts'
+import { membershipOf, peerLed, removeMember, teamLeadBySession } from '../team.ts'
 import { endTeam, keepLeadReports, tellLeader } from '../teamHooks.ts'
+import { leaveHosted, wordsTaken } from '../teamPeerFlow.ts'
 
 function sessionOf(ctx: Ctx): string {
   const id = ctx.params.id
@@ -49,9 +50,13 @@ export async function phoneTeamDisband(ctx: Ctx): Promise<unknown> {
   sameTeam(shown, team)
   endTeam(team, `disbanded from the phone by=${actorOf(ctx.identity)}`)
   changed()
+  // ★ Members on other PCs: "disbanded" once their PCs took it (no approval forwarded before lands after / codex review)
+  const peersTold = await wordsTaken(team.id)
   // ★ Said back whether the lead heard (a Codex or agy lead: queued for its next idle moment)
   const told = await tellLeader(team, t('[nyan-team] チームは人の操作（スマホ）で解散されました', '[nyan-team] The team was disbanded by the human (from the phone).'), undefined, { final: true })
-  return { ok: true, told }
+  // ★ Kept apart (codex review): "the lead was not told" is not "another PC has not confirmed" — the latter means its
+  //   members' approvals are the person's to answer until that PC drops them
+  return { ok: true, told, ...(peersTold ? {} : { peersUnconfirmed: true }) }
 }
 
 /** ★ `POST /sessions/:id/team/leave`: this member leaves its team (the lead is told; the last one ends the team) */
@@ -61,6 +66,19 @@ export async function phoneTeamLeave(ctx: Ctx): Promise<unknown> {
   const found = membershipOf(id)
   if (!found) throw new HttpError(404, t('このセッションはチームに入っていません', 'This session is in no team.'))
   sameTeam(shown, found.team)
+  // ★ A lead on another PC: its PC is told first and its answer awaited — the phone says whether the lead heard
+  if (peerLed(found.team)) {
+    const team = found.team
+    let gone = false
+    const told = leaveHosted(team, id, () => {
+      gone = removeMember(id) !== undefined
+    })
+    if (!gone) throw new HttpError(404, t('このセッションはチームに入っていません', 'This session is in no team.'))
+    console.log(`[team] member left from the phone team=${team.id} ${found.member.name} (lead on ${team.leader.machine}) by=${actorOf(ctx.identity)}`)
+    // ★ The list moves at once; the answer waits (bounded) for the lead's PC
+    changed()
+    return { ok: true, disbanded: false, told: await told }
+  }
   const left = removeMember(id)
   if (!left) throw new HttpError(404, t('このセッションはチームに入っていません', 'This session is in no team.'))
   console.log(`[team] member left from the phone team=${left.team.id} ${left.member.name} by=${actorOf(ctx.identity)}${left.disbanded ? ' — team ended' : ''}`)

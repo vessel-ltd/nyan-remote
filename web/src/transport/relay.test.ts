@@ -484,3 +484,12 @@ test('★★ …and the long one, once past its own wait, throws the line away (
   await assert.rejects(long, /時間切れ/)
   await assert.rejects(() => l.wire.request({ method: 'GET', path: '/c' }), /張り直しました/, '⚠️ the dead line is still used')
 })
+
+test('★★ a request the envelope cannot carry fails at once and leaves no armed timer behind (codex review)', async () => {
+  const { relayWire } = await import('./relay.ts')
+  const wire = relayWire({ session: { seal: async () => new Uint8Array(), open: async () => ({ type: 0, plaintext: new Uint8Array() }) } as never, carrier: { send: () => undefined }, timeoutMs: 20 })
+  const huge = 'x'.repeat(400_000)
+  await assert.rejects(wire.request({ method: 'POST', path: '/x', body: { huge } }))
+  // ⚠️ Would surface as an unhandled rejection if a wait had been armed (the test runner reports those)
+  await new Promise((r) => setTimeout(r, 40))
+})

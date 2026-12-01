@@ -88,6 +88,29 @@ export interface LogQuery {
 /** ★ What the phone can do to a team (the agent's `POST /sessions/:id/team/<action>`) */
 export type TeamAction = 'disband' | 'leave'
 
+/** ★ Another PC as the phone knows it (its relay entrance and key from its QR) */
+export interface PeerPc {
+  key: string
+  relay: string
+  machine: string
+}
+export interface PeerInviteBody {
+  team: string
+  lead: PeerPc
+  sessions: string[]
+  /**
+   * ★★ The person's choice: the lead may answer these members' approvals for this long (absent = never). The member
+   *    PC takes it from here only — the lead's PC has no say (docs/TEAM.md §12.4)
+   */
+  approvals?: '3h' | '24h'
+}
+export interface TeamAddPeersBody {
+  team: string
+  peer: PeerPc
+  invite: string
+  sessions: string[]
+}
+
 export interface Transport {
   readonly endpoint: AgentEndpoint
   health(): Promise<AgentHealth>
@@ -153,7 +176,16 @@ export interface Transport {
    * ★ The phone's team controls (2026-11-29 / docs/TEAM.md §11 / `team-controls`). Each names the **session** the user
    *   acted on (the agent finds its team): the lead's team ends, or the member leaves.
    */
-  teamAction(sessionId: string, action: TeamAction, team: string): Promise<{ ok: boolean; told?: boolean }>
+  teamAction(sessionId: string, action: TeamAction, team: string): Promise<{ ok: boolean; told?: boolean; peersUnconfirmed?: boolean }>
+  /**
+   * ★★ Teams across PCs (2026-11-30 / docs/TEAM.md §12 / beta, `team-peer`). On the **member PC**: let the lead's PC
+   *   reach these sessions of its own for that team (an invite, claimed by the lead's PC within minutes).
+   */
+  peerInvite(body: PeerInviteBody): Promise<{ invite: string }>
+  /** ★ On the member PC: give up an invite (the lead's PC refused) */
+  peerInviteCancel(invite: string): Promise<{ ok: boolean }>
+  /** ★ On the **lead's PC**: the invited sessions on that PC join the team this session leads */
+  teamAddPeers(sessionId: string, body: TeamAddPeersBody): Promise<{ ok: boolean; members: string[]; told?: boolean }>
   /** Start an SSE subscription and return an unsubscribe function */
   subscribe(on: (event: AgentEvent) => void): () => void
   /** ★ Whether the state-signal line is alive now (⚠️ `false` if unknown / `Wire.eventsLive`) */

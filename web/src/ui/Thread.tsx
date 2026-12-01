@@ -14,7 +14,7 @@ import type {
 } from '../../../shared/types.ts'
 import { hhmm } from '../time.ts'
 import { t } from '../../../shared/i18n.ts'
-import type { Transport } from '../transport/index.ts'
+import type { PeerPc, Transport } from '../transport/index.ts'
 import { renderMarkdown } from './markdown.tsx'
 import { Composer } from './Composer.tsx'
 import { followAction } from './follow.ts'
@@ -37,6 +37,8 @@ import {
 } from './commands.ts'
 import { Confirm } from './Confirm.tsx'
 import { teamCreateText, teamMenu, type TeamMenuItem } from './team.ts'
+import { addPeerMembers, type PeerHost } from './teamPeer.ts'
+import { TeamPeerPicker } from './TeamPeerPicker.tsx'
 import { autoApproveBanner, autoApproveError, autoApproveOnText, autoApproveView } from './autoApprove.ts'
 import { stopSentNote, stopView } from './stop.ts'
 import { anchoredScrollY, firstVisibleIndex, isMine, keepLoading, pickPrevMine, showMineJump } from './scrollback.ts'
@@ -79,7 +81,13 @@ export function Thread({
   onAnswer,
   onBack,
   onToggled,
+  peerHosts = [],
+  leadPc,
 }: {
+  /** ★ Other PCs whose sessions may join a team this session leads (docs/TEAM.md §12 / `ui/teamPeer.ts`) */
+  peerHosts?: PeerHost[]
+  /** ★ This session's PC as another PC knows it (its relay and key), when it can link */
+  leadPc?: PeerPc
   transport: Transport
   sessionId: string
   session?: SessionSummary
@@ -179,6 +187,9 @@ export function Thread({
   const [confirm, setConfirm] = useState<CommandTarget>()
   /** ★ A team control waiting for its confirmation, with the session it was pressed on */
   const [teamConfirm, setTeamConfirm] = useState<{ item: TeamMenuItem; sessionId: string; teamId: string | undefined }>()
+  /** ★ The picker for members on another PC: the lead session and team at the moment of pressing */
+  const [peerPick, setPeerPick] = useState<{ sessionId: string; teamId: string }>()
+  const [peerBusy, setPeerBusy] = useState(false)
   /** ★ The running mark. ⚠️ **Carries a `token` (per run)** (so an old run does not clear a newer mark)*/
   const [running, setRunning] = useState<CommandTarget & { token: number }>()
   /** ⚠️ Serial number per run (`useRef`, so it does not reset on render)*/
@@ -941,7 +952,7 @@ export function Thread({
         await sendMessage(teamCreateText(session))
         return
       }
-      if (teamId === undefined) return
+      if (teamId === undefined || item.kind === 'add-peer') return
       const res = await transport.teamAction(target, item.kind, teamId)
       setNote({
         bad: false,
@@ -950,8 +961,40 @@ export function Thread({
       })
       // ★ The lead could not be told (it hears of it the next time it tries; the change itself is done)
       if (res.told === false) setNote({ bad: true, text: t('変更しましたが、リーダーには知らせられませんでした', 'Done, but the lead could not be told') })
+      // ★ Teams across PCs: another PC has not confirmed the end (docs/TEAM.md §12.5)
+      if (res.peersUnconfirmed)
+        setNote({
+          bad: true,
+          text: t(
+            '解散しましたが、ほかの PC がまだ確かめていません。その PC のメンバーの承認は、数分のうちに外れるまで自分で答えてください',
+            'Disbanded, but another PC has not confirmed yet. Answer its members’ approvals yourself until it drops them (within minutes)',
+          ),
+        })
     } catch (err) {
       setNote({ bad: true, text: err instanceof Error ? err.message : String(err) })
+    }
+  }
+
+  /** ★ Add sessions on another PC to the team this session leads (docs/TEAM.md §12): the flow is `ui/teamPeer.ts` */
+  const runAddPeers = async (pick: { sessionId: string; teamId: string }, host: PeerHost, sessions: string[], approvals: '3h' | '24h' | undefined): Promise<void> => {
+    if (!leadPc) return
+    setPeerBusy(true)
+    setNote(undefined)
+    try {
+      const r = await addPeerMembers({ lead: { transport, sessionId: pick.sessionId, teamId: pick.teamId, pc: leadPc }, host, sessions, ...(approvals ? { approvals } : {}) })
+      setPeerPick(undefined)
+      if (!r.ok) setNote({ bad: true, text: r.reason })
+      else
+        setNote({
+          bad: r.told === false,
+          text:
+            r.told === false
+              ? t(`足しました（${r.members.join(' ')}）が、リーダーには知らせられませんでした`, `Added (${r.members.join(' ')}), but the lead could not be told`)
+              : t(`${host.machine} のメンバーを足しました（${r.members.join(' ')}）`, `Added members on ${host.machine} (${r.members.join(' ')})`),
+        })
+      onToggled?.()
+    } finally {
+      setPeerBusy(false)
     }
   }
 
@@ -1035,10 +1078,14 @@ export function Thread({
         ]
       : []),
     // ★ Team controls (docs/TEAM.md §11). ⚠️ Gated by the agent's own `team-controls` mark (`ui/team.ts`)
-    ...teamMenu(session, agentFeatures, canSend).map((item) => ({
+    ...teamMenu(session, agentFeatures, canSend, peerHosts.length > 0 && leadPc !== undefined).map((item) => ({
       label: item.label,
       onClick: () => {
         // ⚠️ The destination is the one at the moment of pressing (`here`)
+        if (item.kind === 'add-peer') {
+          if (session?.team?.id) setPeerPick({ sessionId: here.sessionId, teamId: session.team.id })
+          return
+        }
         if (item.confirm) setTeamConfirm({ item, sessionId: here.sessionId, teamId: session?.team?.id })
         else void runTeam(item, here.sessionId, session?.team?.id)
       },
@@ -1422,6 +1469,14 @@ export function Thread({
           onCancel={() => setConfirm(undefined)}
           // ⚠️ Auto-approve's "3 hours" is sent without a name (the agent's default = the same 3 hours even on old agents)
           onOk={() => void runCommand(confirm)}
+        />
+      ) : null}
+      {peerPick ? (
+        <TeamPeerPicker
+          hosts={peerHosts}
+          busy={peerBusy}
+          onCancel={() => setPeerPick(undefined)}
+          onAdd={(host, sessions, approvals) => void runAddPeers(peerPick, host, sessions, approvals)}
         />
       ) : null}
       {teamConfirm?.item.confirm ? (

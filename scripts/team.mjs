@@ -144,7 +144,9 @@ function call(sock, method, path, body) {
         })
       },
     )
-    req.setTimeout(30_000, () => req.destroy(new Error('timeout')))
+    // ★ A send may wait for another PC (up to 60 s there): the CLI waits longer than that (agy review)
+    //   Other calls may wait for another PC too (an approve or read: 30 s there, after dialing; remove / disband: its ack)
+    req.setTimeout(path === '/team/send' ? 90_000 : 60_000, () => req.destroy(new Error('timeout')))
     req.on('error', reject)
     if (data) req.write(data)
     req.end()
@@ -337,7 +339,8 @@ export function formatStatus(s) {
   }
   if (s.leader?.limits) lines.push(`lead  ${toolName(s.leader.tool)} · ${s.leader.account}\n    ${t('上限', 'limits')}: ${formatLimits(s.leader)}`)
   for (const m of s.members) {
-    lines.push(`${m.name}  ${m.ref ? `${m.ref}  ` : ''}${toolName(m.tool)} · ${m.account} · ${m.status}`)
+    // ★ A member on another PC names its PC (docs/TEAM.md §12)
+    lines.push(`${m.name}  ${m.ref ? `${m.ref}  ` : ''}${toolName(m.tool)} · ${m.account}${m.machine ? ` @ ${oneLine(m.machine)}` : ''} · ${m.status}`)
     if (m.limits) lines.push(`    ${t('上限', 'limits')}: ${formatLimits(m)}`)
     lines.push(fence(t('題名（データ）', 'title (data)'), m.title).replace(/^/gm, '    '))
     if (m.noReports) {
@@ -347,9 +350,11 @@ export function formatStatus(s) {
     }
     // ★ Every member is reached the same way (2026-11-27): a Claude member through its inbox (`reachable` = it has one)
     lines.push(
-      m.reachable || m.tool === 'codex' || (m.tool === 'agy' && m.status !== 'replaced')
+      m.status !== 'unreachable' && (m.reachable || m.tool === 'codex' || (m.tool === 'agy' && m.status !== 'replaced'))
         ? `    ${t('送る', 'send')}: nyan team send ${m.name} --file <file>`
-        : `    ${t('いまは届きません（受信箱が見つからない／別のプロセスに替わった）', 'not reachable now (no inbox, or replaced by another process)')}`,
+        : m.status === 'unreachable'
+          ? `    ${t(`いまは ${oneLine(m.machine ?? '')} に繋がりません（その PC が止まっているか、ネットワークが切れている）`, `cannot reach ${oneLine(m.machine ?? '')} now (that PC is off or offline)`)}`
+          : `    ${t('いまは届きません（受信箱が見つからない／別のプロセスに替わった）', 'not reachable now (no inbox, or replaced by another process)')}`,
     )
   }
   return lines.join('\n')
@@ -369,7 +374,9 @@ export function formatPending(list) {
           ? t(`（${toolName(p.memberTool)}: 拒否に理由は付けられません）`, `(${toolName(p.memberTool)}: a denial carries no reason)`)
           : ''
       const sub = p.subagent ? t(' （サブエージェントから）', ' (from a subagent)') : ''
-      const head = `${p.member}  ${p.ref}  ${oneLine(p.tool)}${sub}  ${verdict}${codexNote ? ` ${codexNote}` : ''}${flags.length ? `\n  ${flags.join('\n  ')}` : ''}`
+      // ★ A member on another PC (docs/TEAM.md §12): its PC is named (the answer is forwarded there)
+      const where = typeof p.machine === 'string' ? ` @ ${oneLine(p.machine)}` : ''
+      const head = `${p.member}${where}  ${p.ref}  ${oneLine(p.tool)}${sub}  ${verdict}${codexNote ? ` ${codexNote}` : ''}${flags.length ? `\n  ${flags.join('\n  ')}` : ''}`
       // ⚠️ Everything the member supplied stays inside the fence: the command, its directory, questions and options
       const qs = (p.questions ?? []).map((qq, i) => `Q${i + 1}${qq.multiSelect ? ' (multi)' : ''}: ${qq.question}\n${qq.options.map((o, k) => `  ${k + 1}. ${o}`).join('\n')}`)
       const body = [p.summary, ...(p.cwd ? [`(cwd: ${p.cwd})`] : []), ...qs].join('\n')
@@ -717,7 +724,11 @@ async function run(cmd, rest, sock, caller, given, out, err) {
         break
       case 'pending':
         res = await call(sock, 'GET', `/team/pending${q(who)}`)
-        if (res.status === 200 && !json) return show(out, formatPending(res.json.pending))
+        if (res.status === 200 && !json) {
+          const unreachable = Array.isArray(res.json.unreachable) && res.json.unreachable.length ? `\n\n${t(`⚠️ 繋がらない PC: ${res.json.unreachable.map(oneLine).join(', ')}（その PC のメンバーの承認は見えていません）`, `⚠️ Unreachable PCs: ${res.json.unreachable.map(oneLine).join(', ')} (their members’ approvals are not shown)`)}` : ''
+          const more = Array.isArray(res.json.more) && res.json.more.length ? `\n${t(`⚠️ まだあります: ${res.json.more.map(oneLine).join(', ')}（いくつか答えてから、もう一度 pending）`, `⚠️ More waiting: ${res.json.more.map(oneLine).join(', ')} (answer some, then run pending again)`)}` : ''
+          return show(out, formatPending(res.json.pending) + unreachable + more)
+        }
         break
       case 'approve': {
         // ★ Refs and option numbers only (r…, 2, 1:3): nothing the member wrote is ever typed into the leader's shell
@@ -726,7 +737,8 @@ async function run(cmd, rest, sock, caller, given, out, err) {
           err('✗ nyan team approve <member> <r…> allow|deny [--choice <n>|<q>:<n>] [--reason <text>]')
           return 2
         }
-        const list = await call(sock, 'GET', `/team/pending${q(who)}`)
+        // ★ That member's cards only (a member here never waits on another PC / codex review)
+        const list = await call(sock, 'GET', `/team/pending${q({ ...who, member })}`)
         const entry = list.json.pending?.find((p) => p.ref === ref)
         if (list.status === 200 && entry && entry.member !== member) {
           err(t(`✗ この承認は ${entry.member} のものです`, `✗ This approval belongs to ${entry.member}`))
@@ -734,6 +746,8 @@ async function run(cmd, rest, sock, caller, given, out, err) {
         }
         res = await call(sock, 'POST', '/team/approve', {
           ...who,
+          // ★ The member: a member on another PC is answered through its PC (docs/TEAM.md §12)
+          member,
           ref,
           behavior,
           ...(opts.choice ? { choices: opts.choice.map(String) } : {}),
@@ -751,11 +765,11 @@ async function run(cmd, rest, sock, caller, given, out, err) {
       }
       case 'remove':
         res = await call(sock, 'POST', '/team/remove', { ...who, member: pos[0] })
-        if (res.status === 200 && !json) return show(out, t('外しました', 'Removed'))
+        if (res.status === 200 && !json) return show(out, t('外しました', 'Removed') + (typeof res.json.note === 'string' ? `\n⚠️ ${res.json.note}` : ''))
         break
       case 'disband':
         res = await call(sock, 'POST', '/team/disband', pos[0] ? { team: pos[0] } : who)
-        if (res.status === 200 && !json) return show(out, t('解散しました', 'Disbanded'))
+        if (res.status === 200 && !json) return show(out, t('解散しました', 'Disbanded') + (typeof res.json.note === 'string' ? `\n⚠️ ${res.json.note}` : ''))
         break
       default:
         err(t(`✗ 知らないコマンドです: ${cmd}`, `✗ Unknown command: ${cmd}`))

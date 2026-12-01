@@ -40,6 +40,7 @@ import {
   approvalsActive,
   codexLed,
   idleLed,
+  peerLed,
   runsNyanTeam,
   teamById,
   teamLeadBySession,
@@ -47,6 +48,8 @@ import {
   type TeamDeps,
   type TeamMember,
 } from './team.ts'
+import { peerAlive, peerTell } from './teamPeer.ts'
+import { machineName } from './machine.ts'
 
 /** The sender name the leader sees on our notices (`<cross-session-message from="nyan-team">`) */
 export const TEAM_SENDER = 'nyan-team'
@@ -64,7 +67,14 @@ export const TEAM_FRAME_CLOSE = {
 export const NOTICE_TEXT_MAX = 6000
 
 export function teamDeps(): TeamDeps {
-  return { procStart: aliveProcStartFreshSync, sameProcStart, codexListed: (id) => codexLeadDeps.listed(id), agyShows: (pid, id) => agyLeadDeps.shows(pid, id) }
+  return {
+    procStart: aliveProcStartFreshSync,
+    sameProcStart,
+    codexListed: (id) => codexLeadDeps.listed(id),
+    agyShows: (pid, id) => agyLeadDeps.shows(pid, id),
+    // ★ A lead on another PC: its agent answered lately (docs/TEAM.md §12)
+    peerLive: (team) => team.leader.tool === 'peer' && peerAlive(team.leader.peer),
+  }
 }
 
 /** ★ The member-instance check every "may the leader answer" decision uses (`mayLeaderAnswer`'s `live`) */
@@ -295,6 +305,11 @@ export async function tellLeader(
 ): Promise<boolean> {
   if (idleLed(team)) return tellCodexLeader(team, text, guard, opts.recheck === true, opts.final === true || opts.waitForStopped === true, opts.onStale, opts.final === true)
   if (team.leader.tool === 'codex' || team.leader.tool === 'agy') return false
+  // ★★ A lead on another PC (docs/TEAM.md §12): its agent puts the notice in (this side's guard runs right before)
+  if (team.leader.tool === 'peer') {
+    if (guard && !guard()) return false
+    return peerTell({ id: team.id, leader: team.leader }, text, { waitForStopped: opts.waitForStopped === true || opts.final === true })
+  }
   try {
     // ⚠️ Only to the leader process the team was made with, still on the team's session (a resume of the same id, or
     //    `/clear` on the same process, is not it / r3 medium #2, r14 medium #3) — checked again right before the write
@@ -430,6 +445,7 @@ export function setAgyLeadDepsForTest(d: AgyLeadDeps | undefined): void {
 /** ★ Whether the lead is stopped on an error or a plan limit now (it takes no notice until the user starts a turn) */
 function leadStopped(team: Team): boolean {
   const l = team.leader
+  if (l.tool === 'peer') return false
   if (l.tool === 'agy') return agyLeadDeps.stopped?.(l.pid, l.sessionId) ?? false
   return codexLeadDeps.stopped?.(l.sessionId) ?? false
 }
@@ -1991,6 +2007,11 @@ function sessionEndedInner(sessionId: string, origin?: { account?: string; trans
   if (!left) return
   console.log(`[team] member left team=${left.team.id} ${left.member.name} (${shortSessionId(sessionId)})${left.disbanded ? ' — team ended' : ''}`)
   if (left.disbanded) keepCodexLeadReports(left.team)
+  // ★ A lead on another PC is told by its own agent, which knows whether its team still has members (docs/TEAM.md §12)
+  if (peerLed(left.team)) {
+    changed()
+    return
+  }
   void tellLeader(
     left.team,
     left.disbanded
@@ -2087,6 +2108,8 @@ export function indexNamesSessionSync(configDir: string, pid: number, sessionId:
  *    (r12 high #3: `/clear` on the same process while an answer was being prepared). Unreadable ⇒ false.
  */
 export function leaderSessionNow(team: Team): boolean {
+  // ★ A lead on another PC: its own PC checks its session (docs/TEAM.md §12); here, only that its agent is there
+  if (team.leader.tool === 'peer') return leaderLive(team, teamDeps())
   // ★ A Codex lead is its thread (the row id is the session): listed now (cheap, in memory) — every final guard that
   //   asks this gets the Codex lead's liveness too (codex review ② r1 #8: a delayed agy key after the lead vanished)
   if (codexLed(team)) return leaderLive(team, teamDeps())
@@ -2138,8 +2161,8 @@ export async function sweepTeamsNow(now = Date.now()): Promise<void> {
         continue
       }
     }
-    // ★ A Codex lead: nothing to reconcile by process (what waits for it is delivered below)
-    else if (team.leader.tool !== 'codex') {
+    // ★ A Codex lead, or a lead on another PC: nothing to reconcile by process (what waits for it is delivered below)
+    else if (team.leader.tool !== 'codex' && team.leader.tool !== 'peer') {
     const lead = await sessionOfProcess(team.leader.pid, team.leader.procStart)
     if (lead !== undefined && lead !== team.leader.sessionId) {
       endTeam(team, 'the leader process moved to another session')
@@ -2196,6 +2219,20 @@ export function codexSnapshot(prefix: string, loaded: ReadonlySet<string>): void
 export function sweepTeamApprovals(now = Date.now()): void {
   for (const team of expireApprovals(now)) {
     console.log(`[team] approvals delegation ended team=${team.id}`)
+    // ★ A lead on another PC: the delegation was this PC's (the person chose it on the phone), so this PC says so
+    if (peerLed(team)) {
+      const names = team.members.map((m) => m.name).join(' ')
+      void tellLeader(
+        team,
+        t(
+          `[nyan-team] ${names}（${machineName()}）の承認を任される期限が切れました。これからは人が答えます。`,
+          `[nyan-team] The time you were given to answer the approvals of ${names} (on ${machineName()}) is over. The human answers them from now on.`,
+        ),
+        undefined,
+        { waitForStopped: true },
+      )
+      continue
+    }
     void tellLeader(
       team,
       t(

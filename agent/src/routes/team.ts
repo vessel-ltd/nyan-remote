@@ -36,10 +36,16 @@ import {
   teamLedBy,
   teamLeadBySession,
   teamView,
+  findRemote,
+  leaderShort,
+  peerLed,
   type CreateFailure,
+  type RemoteMember,
   type Team,
   type TeamMember,
 } from '../team.ts'
+import { BOOT_ID, peerGrant, peerRequest, type PeerRequest } from '../teamPeer.ts'
+import { remotePeers, removeRemote, wordsTaken } from '../teamPeerFlow.ts'
 import { TEAM_FRAME_CLOSE, TEAM_FRAME_MARK, TEAM_SENDER, agyInstructionSent, sendTag, agyStateNow, asMemberData, cardText, endTeam, soleProcessSync, indexStatusNow, leaderMay, leaderSessionNow, liveMember, memberUnique, ownsCard, revealed, cardRef, teamDeps, tellLeader } from '../teamHooks.ts'
 import { agyDelivery, agyDeliveryMessage } from '../agy/cards.ts'
 import { AGY_DELIVERY_WAIT_MS, settledWithin } from './permission.ts'
@@ -352,6 +358,72 @@ function ledTeam(o: LeaderBody, ctx: Ctx): Team {
   throw new HttpError(404, t('このセッションが率いるチームはありません（/nyan-team で作ります）', 'This session leads no team (make one with /nyan-team).'))
 }
 
+/** ★ A member on another PC named by the leader (`m3`), if that is what the name is (docs/TEAM.md §12) */
+function remoteOf(team: Team, ref: unknown): RemoteMember | undefined {
+  const name = str(ref)
+  return name ? findRemote(team, name) : undefined
+}
+
+/**
+ * ★ Ask the PC hosting a member to act on it (docs/TEAM.md §12): its answer is passed back as is; a refusal keeps its
+ *   status and words; a PC that cannot be reached is a 503 that names it.
+ */
+async function forwardToPeer(team: Team, member: RemoteMember, r: PeerRequest): Promise<unknown> {
+  // ⚠️ The lead is still on the team's session right now (a `/clear` keeps the pid; the other PC cannot see that / agy)
+  if (!leaderSessionNow(team)) throw new HttpError(409, REFUSAL_TEXT['no-team']!())
+  const g = peerGrant(member.peer)
+  if (!g) throw new HttpError(409, t(`${member.machine} との連携は終わっています`, `The link with ${member.machine} has ended.`))
+  let res: Awaited<ReturnType<typeof peerRequest>>
+  try {
+    res = await peerRequest(g, { ...r, body: { ...(r.body ?? {}), team: team.id, boot: BOOT_ID } })
+  } catch (err) {
+    // ⚠️ No answer is not "not done": the other PC may still carry it out (its requests wait their turn there / codex)
+    throw new HttpError(
+      504,
+      t(
+        `${member.machine} から答えがありません（${err instanceof Error ? err.message : String(err)}）。向こうでは実行されたかもしれません。nyan team status / pending で確かめてから、やり直すか決めてください`,
+        `No answer from ${member.machine} (${err instanceof Error ? err.message : String(err)}). It may still have been carried out there: check with nyan team status / pending before trying again.`,
+      ),
+    )
+  }
+  if (res.status === 200) return res.body
+  const said = typeof res.body === 'object' && res.body !== null ? (res.body as { error?: unknown }).error : undefined
+  throw new HttpError(res.status >= 400 && res.status < 600 ? res.status : 502, typeof said === 'string' && said ? `${member.machine}: ${said}` : `${member.machine}: HTTP ${res.status}`)
+}
+
+/** ★ How each member on another PC is now, asked of its PC (shown by `status`; an unreachable PC is said) */
+async function remoteStatus(team: Team): Promise<unknown[]> {
+  const out: unknown[] = []
+  for (const fp of remotePeers(team)) {
+    const mine = (team.remote ?? []).filter((m) => m.peer === fp)
+    let rows: { name?: unknown; status?: unknown; title?: unknown; limits?: unknown; reachable?: unknown; noReports?: unknown }[] = []
+    let unreachable = false
+    try {
+      const body = (await forwardToPeer(team, mine[0]!, { method: 'POST', path: '/peer/team/state', body: { detail: true } })) as { rows?: unknown }
+      if (Array.isArray(body.rows)) rows = body.rows as typeof rows
+    } catch {
+      unreachable = true
+    }
+    for (const m of mine) {
+      const row = rows.find((r) => r.name === m.name)
+      out.push({
+        name: m.name,
+        sessionId: m.sessionId,
+        tool: m.tool,
+        account: m.account,
+        machine: m.machine,
+        title: typeof row?.title === 'string' ? revealed(row.title) : '',
+        status: unreachable ? 'unreachable' : typeof row?.status === 'string' ? row.status : 'gone',
+        ...(row?.reachable === true ? { reachable: true as const } : {}),
+        // ★ Its PC says it cannot report back (no nyan hook there): the lead is warned as for a member here (codex)
+        ...(row?.noReports === true ? { noReports: true as const } : {}),
+        ...(typeof row?.limits === 'object' && row.limits !== null ? { limits: row.limits } : {}),
+      })
+    }
+  }
+  return out
+}
+
 function memberOf(team: Team, ref: unknown): TeamMember {
   const name = str(ref)
   if (!name) throw new HttpError(400, t('メンバーを指定してください（m1 など）', 'Name a member (m1, …).'))
@@ -444,7 +516,7 @@ export function withoutSharedLabels(u: { usage: ToolUsage[] }, shared: (label: s
   return { usage: u.usage.filter((x) => !(x.tool === 'codex' && shared(x.account))) }
 }
 
-async function liveRows(): Promise<SessionSummary[]> {
+export async function liveRows(): Promise<SessionSummary[]> {
   const page = await sessions()
   return page.sessions.filter((s) => s.live)
 }
@@ -576,7 +648,7 @@ export function rowsFromPick(leadId: string, pick: unknown, now = Date.now()): T
   return picked
 }
 
-const CREATE_TEXT: Record<CreateFailure, () => string> = {
+export const CREATE_TEXT: Record<CreateFailure, () => string> = {
   'no-members': () => t('メンバーを1つ以上選んでください', 'Pick at least one member.'),
   'too-many': () => t('メンバーは8つまでです', 'At most 8 members.'),
   'duplicate-member': () => t('同じメンバーが2回あります', 'The same member is listed twice.'),
@@ -615,10 +687,10 @@ function indexNamesSession(configDir: string, pid: number, sessionId: string): b
   }
 }
 
-type MemberIn = { sessionId: string; tool: TeamTool; account: string; pid?: number; procStart?: string; configDir?: string; busyAtJoin?: boolean }
+export type MemberIn = { sessionId: string; tool: TeamTool; account: string; pid?: number; procStart?: string; configDir?: string; busyAtJoin?: boolean }
 
 /** ★ The member a picked row becomes: a Claude or agy member bound to its process instance now, or the 409 saying why */
-async function bindMember(row: SessionSummary, ref: string, dirs: Awaited<ReturnType<typeof discoverConfigDirs>>): Promise<MemberIn> {
+export async function bindMember(row: SessionSummary, ref: string, dirs: Awaited<ReturnType<typeof discoverConfigDirs>>): Promise<MemberIn> {
   const tool = toolOf(row)
   if (tool === 'claude') {
     // ★ Bind a Claude member to its process instance (codex review, high #1): a resume is another member
@@ -650,6 +722,61 @@ async function bindMember(row: SessionSummary, ref: string, dirs: Awaited<Return
     return { sessionId: row.sessionId, tool, account: row.account, pid: at.pid, procStart: start }
   }
   return { sessionId: row.sessionId, tool, account: row.account, ...(row.status === 'working' || row.status === 'waiting' ? { busyAtJoin: true } : {}) }
+}
+
+/**
+ * ★ The members are still the instances bound, and the grant's baseline (synchronous: called after the last await, right
+ *   before `createTeam`): approvals waiting now and members waiting now stay with the human. Throws the 409 saying why.
+ *   ★ Shared by a team made here and one hosted for a lead on another PC (docs/TEAM.md §12).
+ */
+export function grantBaseline(
+  members: readonly MemberIn[],
+  approvals: string | undefined,
+  /** ★ Only these members' cards (members added to a team that already has a grant: the others' cards stay the lead's / codex · agy) */
+  onlyTheirs = false,
+): { waiting: string[]; waitingNow: string[]; cardless: string[] } {
+  // ⚠️ Every Claude or agy member is still the very instance bound above — read synchronously, after the last await
+  //    (r4 #4: one could end or move on while a later pick was looked up, before a team existed to hear of it), and
+  //    **before** the baseline below (r5 #5: these reads can be slow on macOS — `ps` — and the baseline must be last)
+  for (const m of members) {
+    if (m.pid === undefined || m.procStart === undefined) continue
+    const now = aliveProcStartFreshSync(m.pid)
+    const same =
+      typeof now === 'string' &&
+      sameProcStart(now, m.procStart) &&
+      (m.tool === 'agy' ? !!agyStateNow({ tool: 'agy', pid: m.pid, sessionId: m.sessionId }) : m.configDir !== undefined && indexNamesSession(m.configDir, m.pid, m.sessionId))
+    if (!same) throw new HttpError(409, t('選んだセッションの1つが、いま変わりました。もう一度作ってください', 'One of the picked sessions just changed. Create the team again.'))
+  }
+  // ★ Approvals already waiting now stay with the human (`mayLeaderAnswer`, low #2)
+  const waiting = pendingWithMeta()
+    .filter((p) => !onlyTheirs || members.some((m) => m.sessionId === p.info.sessionId))
+    .map((p) => originOf(p.info))
+  // ★ Members waiting right now (a Codex wait may have no card yet: a join replays it later / r4 high #4)
+  //    ⚠️ Codex rows read synchronously right here, after every await (a thread can start waiting while the Claude
+  //    members were being looked up / r5 high #2); a Claude member with a card is covered by `waiting` (its keys)
+  const codexNow = codexRowsNow()
+  // ⚠️ Claude members: their own index entry, read synchronously right here (r13 high #1: a member could start
+  //    waiting while the others were looked up). Unreadable ⇒ no grant (the state is not known).
+  const claudeNow = new Map(members.filter((m) => m.tool === 'claude').map((m) => [m.sessionId, indexStatusNow(m)]))
+  if (approvals !== undefined && [...claudeNow.values()].some((st) => st === undefined)) {
+    throw new HttpError(409, t('選んだ Claude のセッションの様子をいま確かめられません。少し待ってからもう一度作ってください', 'Cannot read a Claude session’s state right now. Wait a moment and create the team again.'))
+  }
+  // ★ agy members are not listed here: each agy card carries the time of its own call (`PendingMeta.requestedAt`), so a
+  //   call made before the grant stays the human's by that alone (agy review: a member held here missed later cards)
+  const waitingNow = members
+    .filter((m) => (m.tool === 'codex' ? codexNow.find((r) => r.sessionId === m.sessionId)?.status === 'waiting' : m.tool === 'claude' && claudeNow.get(m.sessionId) === 'waiting'))
+    .map((m) => m.sessionId)
+  // ⚠️ A grant needs every Codex member's state known now (a line reconnecting lists nothing: a wait that began then
+  //    would replay later as "new" / r6 high #2)
+  // ⚠️ Every Codex member must still be listed now (one that closed meanwhile would stay in a team nobody ends / r10 low #1)
+  if (members.some((m) => m.tool === 'codex' && !codexNow.some((r) => r.sessionId === m.sessionId))) {
+    throw new HttpError(409, t('選んだ Codex のセッションの1つが、いま開かれていません', 'One of the picked Codex sessions is not open right now.'))
+  }
+  if (approvals !== undefined && members.some((m) => m.tool === 'codex' && !codexStatusKnown(m.sessionId))) {
+    throw new HttpError(409, t('Codex のセッションの様子をいま確かめられません。少し待ってからもう一度作ってください', 'Cannot read a Codex session’s state right now. Wait a moment and create the team again.'))
+  }
+  const cardless = waitingNow.filter((id) => !id.startsWith('codex-') && !id.startsWith(AGY_PREFIX) && !pendingWithMeta().some((p) => p.info.sessionId === id))
+  return { waiting, waitingNow, cardless }
 }
 
 export async function teamCreate(ctx: Ctx): Promise<unknown> {
@@ -742,45 +869,7 @@ export async function teamCreate(ctx: Ctx): Promise<unknown> {
   } else for (const ref of refs) members.push(await bindMember(rowForRef(rows, ref, sessionId), ref, dirs))
   const leaderRow = rows.find((r) => r.sessionId === sessionId)
   // ⚠️⚠️ No await from here to `createTeam`: the snapshot below is the grant's moment
-  // ⚠️ Every Claude or agy member is still the very instance bound above — read synchronously, after the last await
-  //    (r4 #4: one could end or move on while a later pick was looked up, before a team existed to hear of it), and
-  //    **before** the baseline below (r5 #5: these reads can be slow on macOS — `ps` — and the baseline must be last)
-  for (const m of members) {
-    if (m.pid === undefined || m.procStart === undefined) continue
-    const now = aliveProcStartFreshSync(m.pid)
-    const same =
-      typeof now === 'string' &&
-      sameProcStart(now, m.procStart) &&
-      (m.tool === 'agy' ? !!agyStateNow({ tool: 'agy', pid: m.pid, sessionId: m.sessionId }) : m.configDir !== undefined && indexNamesSession(m.configDir, m.pid, m.sessionId))
-    if (!same) throw new HttpError(409, t('選んだセッションの1つが、いま変わりました。もう一度作ってください', 'One of the picked sessions just changed. Create the team again.'))
-  }
-  // ★ Approvals already waiting now stay with the human (`mayLeaderAnswer`, low #2)
-  const waiting = pendingWithMeta().map((p) => originOf(p.info))
-  // ★ Members waiting right now (a Codex wait may have no card yet: a join replays it later / r4 high #4)
-  //    ⚠️ Codex rows read synchronously right here, after every await (a thread can start waiting while the Claude
-  //    members were being looked up / r5 high #2); a Claude member with a card is covered by `waiting` (its keys)
-  const codexNow = codexRowsNow()
-  // ⚠️ Claude members: their own index entry, read synchronously right here (r13 high #1: a member could start
-  //    waiting while the others were looked up). Unreadable ⇒ no grant (the state is not known).
-  const claudeNow = new Map(members.filter((m) => m.tool === 'claude').map((m) => [m.sessionId, indexStatusNow(m)]))
-  if (approvals !== undefined && [...claudeNow.values()].some((st) => st === undefined)) {
-    throw new HttpError(409, t('選んだ Claude のセッションの様子をいま確かめられません。少し待ってからもう一度作ってください', 'Cannot read a Claude session’s state right now. Wait a moment and create the team again.'))
-  }
-  // ★ agy members are not listed here: each agy card carries the time of its own call (`PendingMeta.requestedAt`), so a
-  //   call made before the grant stays the human's by that alone (agy review: a member held here missed later cards)
-  const waitingNow = members
-    .filter((m) => (m.tool === 'codex' ? codexNow.find((r) => r.sessionId === m.sessionId)?.status === 'waiting' : m.tool === 'claude' && claudeNow.get(m.sessionId) === 'waiting'))
-    .map((m) => m.sessionId)
-  // ⚠️ A grant needs every Codex member's state known now (a line reconnecting lists nothing: a wait that began then
-  //    would replay later as "new" / r6 high #2)
-  // ⚠️ Every Codex member must still be listed now (one that closed meanwhile would stay in a team nobody ends / r10 low #1)
-  if (members.some((m) => m.tool === 'codex' && !codexNow.some((r) => r.sessionId === m.sessionId))) {
-    throw new HttpError(409, t('選んだ Codex のセッションの1つが、いま開かれていません', 'One of the picked Codex sessions is not open right now.'))
-  }
-  if (approvals !== undefined && members.some((m) => m.tool === 'codex' && !codexStatusKnown(m.sessionId))) {
-    throw new HttpError(409, t('Codex のセッションの様子をいま確かめられません。少し待ってからもう一度作ってください', 'Cannot read a Codex session’s state right now. Wait a moment and create the team again.'))
-  }
-  const cardless = waitingNow.filter((id) => !id.startsWith('codex-') && !id.startsWith(AGY_PREFIX) && !pendingWithMeta().some((p) => p.info.sessionId === id))
+  const { waiting, waitingNow, cardless } = grantBaseline(members, approvals)
   // ⚠️ The leader itself, again, synchronously (r21 low #1: its session could end during the baseline reads)
   const leaderNow = claudeLead ? aliveProcStartFreshSync(claudeLead.pid) : agyLead ? aliveProcStartFreshSync(agyLead.pid) : undefined
   const leaderStill = claudeLead
@@ -836,7 +925,7 @@ export function untilNextSecondMs(now: number): number {
   return 1000 - (now % 1000) + 20
 }
 
-async function statusOf(team: Team): Promise<unknown> {
+export async function statusOf(team: Team): Promise<unknown> {
   const [rows, u] = await Promise.all([liveRows(), teamUsage()])
   const dirs = await discoverConfigDirs(config().configDirs)
   const v = teamView(team)
@@ -870,9 +959,15 @@ async function statusOf(team: Team): Promise<unknown> {
       ...(limits ? { limits } : {}),
     })
   }
+  // ★ Members on other PCs (docs/TEAM.md §12), after the ones here
+  if (v.remote?.length) members.push(...((await remoteStatus(team)) as typeof members))
+  const l = v.leader
   return {
     id: v.id,
-    leader: { sessionId: v.leader.sessionId, tool: v.leader.tool ?? 'claude', account: v.leader.account, ...leaderLimits(u, v.leader.tool ?? 'claude', v.leader.account) },
+    leader:
+      l.tool === 'peer'
+        ? { sessionId: l.short, tool: 'peer', account: l.account, machine: l.machine }
+        : { sessionId: l.sessionId, tool: l.tool ?? 'claude', account: l.account, ...leaderLimits(u, l.tool ?? 'claude', l.account) },
     members,
     ...(v.approvals ? { approvals: { duration: v.approvals.duration, until: new Date(v.approvals.untilMs).toISOString(), active: v.approvals.untilMs > Date.now() } } : {}),
     createdAt: new Date(v.createdAtMs).toISOString(),
@@ -908,8 +1003,25 @@ interface SendBody extends LeaderBody {
 export async function teamSend(ctx: Ctx): Promise<unknown> {
   const body = await readJsonBody<SendBody>(ctx.req)
   const team = ledTeam(body, ctx)
-  const member = memberOf(team, body.member)
   const text = typeof body.text === 'string' ? body.text : ''
+  // ★ A member on another PC: its own agent frames, checks and delivers it (docs/TEAM.md §12)
+  const remote = remoteOf(team, body.member)
+  if (remote) {
+    if (!text.trim()) throw new HttpError(400, t('本文が空です', 'The text is empty.'))
+    if (looksLikeCommand(text)) throw new HttpError(400, t('/ や ! で始まる文は送れません', 'Text starting with / or ! cannot be sent.'))
+    // ⚠️ The size checked here too (the other PC checks it framed; one too big for the tunnel never leaves / codex review)
+    if (Buffer.byteLength(text, 'utf8') > MAX_SEND_BYTES) throw new HttpError(400, t('長すぎます', 'Too long.'))
+    // ⚠️ A long wait: an agy member is typed into, and a lead that gave up early would send it again
+    return forwardToPeer(team, remote, { method: 'POST', path: '/peer/team/send', body: { member: remote.name, text }, timeoutMs: 60_000 })
+  }
+  return sendToMember(team, memberOf(team, body.member), text)
+}
+
+/**
+ * ★ An instruction to one member of a team (a team led here, or one hosted here for a lead on another PC / §12).
+ * ⚠️ The text is checked here, whoever sent it (a peer's word is not trusted for `/` `!` either).
+ */
+export async function sendToMember(team: Team, member: TeamMember, text: string): Promise<{ ok: true; at: string }> {
   if (!text.trim()) throw new HttpError(400, t('本文が空です', 'The text is empty.'))
   if (looksLikeCommand(text)) throw new HttpError(400, t('/ や ! で始まる文は送れません', 'Text starting with / or ! cannot be sent.'))
   // ★ agy: this send's own tag in the frame (the safety net knows its prompt by it / docs/TEAM.md §9.2)
@@ -922,8 +1034,8 @@ export async function teamSend(ctx: Ctx): Promise<unknown> {
       ? t('\n（SendMessage などで返事を送らないでください。nyan-team は受け取れません。）', '\n(Do not send a reply with SendMessage or any other tool; nyan-team cannot receive it.)')
       : ''
   const framed = t(
-    `${TEAM_FRAME_MARK}リーダー（${shortSessionId(team.leader.sessionId)}${tag}）からの指示:\n${text}\n\n${TEAM_FRAME_CLOSE.ja}${noReply}`,
-    `${TEAM_FRAME_MARK}Instruction from the team lead (${shortSessionId(team.leader.sessionId)}${tag}):\n${text}\n\n${TEAM_FRAME_CLOSE.en}${noReply}`,
+    `${TEAM_FRAME_MARK}リーダー（${leaderShort(team)}${tag}）からの指示:\n${text}\n\n${TEAM_FRAME_CLOSE.ja}${noReply}`,
+    `${TEAM_FRAME_MARK}Instruction from the team lead (${leaderShort(team)}${tag}):\n${text}\n\n${TEAM_FRAME_CLOSE.en}${noReply}`,
   )
   if (Buffer.byteLength(framed, 'utf8') > MAX_SEND_BYTES) throw new HttpError(400, t('長すぎます', 'Too long.'))
   // ⚠️ Asked right before the daemon write: still this team's member, the leader still the same (r6 medium #3)
@@ -1002,8 +1114,14 @@ export async function teamSend(ctx: Ctx): Promise<unknown> {
 
 export async function teamRead(ctx: Ctx): Promise<unknown> {
   const team = ledTeam(fromQuery(ctx), ctx)
-  const member = memberOf(team, ctx.url.searchParams.get('member'))
   const n = Math.min(40, Math.max(1, Number(ctx.url.searchParams.get('last') ?? 10) || 10))
+  const remote = remoteOf(team, ctx.url.searchParams.get('member'))
+  if (remote) return forwardToPeer(team, remote, { method: 'POST', path: '/peer/team/read', body: { member: remote.name, last: n }, timeoutMs: 30_000 })
+  return readMember(team, memberOf(team, ctx.url.searchParams.get('member')), n)
+}
+
+/** ★ A member's last `n` messages (a team led here, or hosted here for a lead on another PC / §12) */
+export async function readMember(team: Team, member: TeamMember, n: number, maxBytes?: number): Promise<{ member: string; text: string }> {
   let entries: LogEntry[]
   let incomplete = false
   if (member.tool === 'codex') {
@@ -1082,6 +1200,21 @@ export async function teamRead(ctx: Ctx): Promise<unknown> {
           : t(`（見つかった発言は ${lines.length} 件だけです）`, `(only ${lines.length} message(s) found)`),
     )
   }
+  // ★ A bound (another PC's read must fit one tunnel frame): the oldest messages go first, said — before fencing
+  if (maxBytes !== undefined) {
+    let cut = 0
+    while (lines.length > 1 && Buffer.byteLength(lines.join('\n\n'), 'utf8') > maxBytes) {
+      lines.shift()
+      cut++
+    }
+    if (Buffer.byteLength(lines.join('\n\n'), 'utf8') > maxBytes) {
+      // one message alone is too long: its end is kept, cut on a character boundary
+      let one = lines[0] ?? ''
+      while (Buffer.byteLength(one, 'utf8') > maxBytes) one = one.slice(Math.ceil(one.length / 10))
+      lines.splice(0, lines.length, `…${one}`)
+    }
+    if (cut > 0) lines.unshift(t(`（長すぎるので、古い ${cut} 件を省きました。--last を小さくして読めます）`, `(too long: the oldest ${cut} message(s) were left out; read them with a smaller --last)`))
+  }
   return { member: member.name, text: asMemberData(member, lines.join('\n\n'), Number.POSITIVE_INFINITY) }
 }
 
@@ -1115,6 +1248,38 @@ function said(e: LogEntry): e is Extract<LogEntry, { kind: 'user' | 'assistant' 
 /** ★ The members' waiting approvals, and whether the leader may answer each (and why not) */
 export async function teamPending(ctx: Ctx): Promise<unknown> {
   const team = ledTeam(fromQuery(ctx), ctx)
+  // ★ One member only (the CLI's check before an answer): a member here never waits on another PC, and one elsewhere
+  //   asks only its own PC (codex review: an agy lead's proof expired while a slow PC was asked)
+  const only = ctx.url.searchParams.get('member') ?? undefined
+  const onlyRemote = only !== undefined ? findRemote(team, only) : undefined
+  const here = only !== undefined && onlyRemote ? { pending: [] as unknown[] } : await pendingOf(team)
+  // ★ Members on other PCs: their own agents list their cards (docs/TEAM.md §12). An unreachable PC is said, not hidden
+  const out: unknown[] = [...here.pending]
+  const unreachable: string[] = []
+  /** PCs with more cards than one answer carries (answer some, then list again) */
+  const moreOn: string[] = []
+  // ★ All PCs at once, each briefly: a stalled PC must not hold up an answer to a member here (the CLI reads this
+  //   list before each approve / codex review)
+  const peersAsked = only === undefined ? remotePeers(team) : onlyRemote ? [onlyRemote.peer] : []
+  await Promise.all(
+    peersAsked.map(async (fp) => {
+      const first = team.remote!.find((m) => m.peer === fp)!
+      try {
+        const r = await forwardToPeer(team, first, { method: 'POST', path: '/peer/team/pending', body: {}, timeoutMs: 8_000 })
+        const list = (r as { pending?: unknown; more?: unknown }).pending
+        if (Array.isArray(list)) out.push(...list.map((x) => (typeof x === 'object' && x !== null ? { ...x, machine: first.machine } : x)))
+        const more = (r as { more?: unknown }).more
+        if (typeof more === 'number' && more > 0) moreOn.push(`${first.machine} (+${more})`)
+      } catch {
+        unreachable.push(first.machine)
+      }
+    }),
+  )
+  return { pending: out, ...(unreachable.length ? { unreachable } : {}), ...(moreOn.length ? { more: moreOn } : {}) }
+}
+
+/** ★ The members' waiting approvals of one team, and whether its lead may answer each (and why not) */
+export async function pendingOf(team: Team): Promise<{ pending: unknown[] }> {
   // ★ Cards the PC already answered go first (the hook connection can stay open after a PC answer / r19 medium #1)
   await sweepResolved().catch(() => undefined)
   const out = []
@@ -1160,7 +1325,9 @@ export async function teamPending(ctx: Ctx): Promise<unknown> {
   return { pending: out }
 }
 
-interface ApproveBody extends LeaderBody {
+export interface ApproveBody extends LeaderBody {
+  /** ★ The member the card belongs to (a member on another PC is answered through its PC / §12) */
+  member?: unknown
   ref?: unknown
   behavior?: unknown
   /** `"2"` = option 2 of the only question; `"1:3"` = option 3 of question 1 (numbers only / r2 high #4) */
@@ -1212,6 +1379,37 @@ const REFUSAL_TEXT: Record<string, () => string> = {
 export async function teamApprove(ctx: Ctx): Promise<unknown> {
   const body = await readJsonBody<ApproveBody>(ctx.req)
   const team = ledTeam(body, ctx)
+  // ★ A member on another PC: its own agent judges and answers (every member-side check runs there / §12)
+  const forwarded = approveRemote(team, body)
+  if (forwarded) return forwarded
+  return approveOn(team, body, teamActor(team))
+}
+
+/** ★ `approve` for a member on another PC (undefined = not such a member) */
+function approveRemote(team: Team, body: ApproveBody): Promise<unknown> | undefined {
+  const remote = remoteOf(team, body.member)
+  if (!remote) return undefined
+  // ★ Whether the lead may answer is the member PC's alone (the person chose it there, on the phone / §12.4)
+  if (body.notes !== undefined) throw new HttpError(400, t('リーダーは選択肢の番号だけで答えます（書き足しはできません）', 'The leader answers with option numbers only (no notes).'))
+  return forwardToPeer(team, remote, {
+    method: 'POST',
+    path: '/peer/team/approve',
+    timeoutMs: 30_000,
+    body: {
+      member: remote.name,
+      ...(typeof body.ref === 'string' ? { ref: body.ref } : {}),
+      ...(typeof body.behavior === 'string' ? { behavior: body.behavior } : {}),
+      ...(body.choices !== undefined ? { choices: Array.isArray(body.choices) ? body.choices.map(String) : String(body.choices) } : {}),
+      ...(typeof body.feedback === 'string' ? { feedback: body.feedback } : {}),
+    },
+  })
+}
+
+/**
+ * ★ Answer one member's card as the team's lead (a team led here, or hosted here for a lead on another PC / §12).
+ * @param actor who answered, for the journal
+ */
+export async function approveOn(team: Team, body: ApproveBody, actor: string, onlyMember?: string): Promise<unknown> {
   // ⚠️⚠️ Labels only (codex review, medium #6): a Codex question's note can become the whole answer (`isOther`) =
   //    free text from the leader. The phone may write notes; the leader may not.
   if (body.notes !== undefined) throw new HttpError(400, t('リーダーは選択肢の番号だけで答えます（書き足しはできません）', 'The leader answers with option numbers only (no notes).'))
@@ -1220,7 +1418,9 @@ export async function teamApprove(ctx: Ctx): Promise<unknown> {
   // ★ Settle what the PC already answered before looking the card up (r19 medium #1); the final check below is on the
   //   exact card generation, with no await before the answer
   await sweepResolved().catch(() => undefined)
-  const card = pendingWithMeta().find((p) => p.info.sessionId !== undefined && team.members.some((m) => m.sessionId === p.info.sessionId) && cardRef(p.info) === ref)
+  const card = pendingWithMeta().find(
+    (p) => p.info.sessionId !== undefined && (onlyMember === undefined || p.info.sessionId === onlyMember) && team.members.some((m) => m.sessionId === p.info.sessionId) && cardRef(p.info) === ref,
+  )
   if (!card) return { ok: false, reason: REFUSAL_TEXT['gone']!() }
   const member = team.members.find((m) => m.sessionId === card.info.sessionId)!
   // ⚠️⚠️ The member is still the only process with its id (r2 high #1). Checked before the answer; the guard below
@@ -1240,7 +1440,7 @@ export async function teamApprove(ctx: Ctx): Promise<unknown> {
   // ★ An agy card is answered by typing a key: the leader is told whether it went out, as the phone is (taken before
   //   answering: answering starts the typing / `permissionAnswer`)
   const delivery = card.info.tool === 'agy' ? agyDelivery(card.info.key) : undefined
-  const r = answerPermission(answer, teamActor(team), (target) => {
+  const r = answerPermission(answer, actor, (target) => {
     if (!target) return { ok: false, reason: REFUSAL_TEXT['gone']!() }
     // ⚠️⚠️ Judged again **now**, with no await before the answer (codex review r3, high #1): the team may have been
     //    disbanded, or its leader may have exited, while the member's uniqueness was being read
@@ -1270,6 +1470,16 @@ interface MemberBody extends LeaderBody {
 export async function teamRemove(ctx: Ctx): Promise<unknown> {
   const body = await readJsonBody<MemberBody>(ctx.req)
   const team = ledTeam(body, ctx)
+  // ★ A member on another PC: taken out here at once; its PC is told (best effort — its own checks end it there too)
+  const remote = remoteOf(team, body.member)
+  if (remote) {
+    const left = removeRemote(team, remote, 'by the leader')
+    broadcast({ type: 'sessions-changed', at: new Date().toISOString() })
+    // ★ "Removed" once its PC took it (nothing forwarded before can land after / codex review)
+    const told = await wordsTaken(team.id)
+    if (!told) console.log(`[team] removed team=${team.id} ${remote.name}: ${remote.machine} has not confirmed`)
+    return { ok: true, disbanded: left?.disbanded ?? false, ...(told ? {} : { note: t(`${remote.machine} にはまだ伝わっていません（その PC が自分で外します）`, `${remote.machine} has not heard yet (it will drop the member by itself)`) }) }
+  }
   const member = memberOf(team, body.member)
   const left = removeMember(member.sessionId)
   if (left?.disbanded) endTeam(team, 'last member removed')
@@ -1294,7 +1504,10 @@ export async function teamDisband(ctx: Ctx): Promise<unknown> {
   const team = id ? teamById(id) : ledTeam(body, ctx)
   if (!team) throw new HttpError(404, t('そのチームはありません', 'No such team.'))
   endTeam(team, id ? 'disbanded by id' : 'disbanded by the leader')
-  if (id) void tellLeader(team, t('[nyan-team] チームは人の操作で解散されました', '[nyan-team] The team was disbanded by the human.'), undefined, { final: true })
-  return { ok: true }
+  // ★ A team hosted here for a lead on another PC: its PC is told member by member (`left`) and tells its lead (agy)
+  if (id && !peerLed(team)) void tellLeader(team, t('[nyan-team] チームは人の操作で解散されました', '[nyan-team] The team was disbanded by the human.'), undefined, { final: true })
+  // ★ "Disbanded" once the other PCs took it (nothing forwarded before can land after / codex review); said when not
+  const told = await wordsTaken(team.id)
+  return { ok: true, ...(told ? {} : { note: t('ほかの PC にはまだ伝わっていません（その PC は自分の確かめで数分以内に外します。それまでは、そこのメンバーの承認は PC かスマホで答えてください）', 'Another PC has not confirmed yet (it drops its members by its own check within minutes; until then answer their approvals on the PC or the phone).') }) }
 }
 

@@ -146,6 +146,12 @@ function answers(path: string): Promise<boolean> {
  * Open the team socket. Never throws: a problem is logged and the teams stay unavailable.
  * @returns the server (to close on shutdown), or undefined
  */
+let socketUp = false
+/** ★ Whether the main team socket (and its sweep timer) is running (`index.ts` runs the sweep itself otherwise) */
+export function teamSocketUp(): boolean {
+  return socketUp
+}
+
 export async function startTeamSocket(dir = stateDir(), kind: 'main' | 'agy' = 'main'): Promise<Server | undefined> {
   const warn = (why: string): undefined => {
     if (kind === 'agy') {
@@ -199,6 +205,7 @@ export async function startTeamSocket(dir = stateDir(), kind: 'main' | 'agy' = '
   }
   // ★ Delegations end on time even if nobody calls (`sweepTeamApprovals`)
   setInterval(() => void sweepTeamsNow().catch(() => undefined), 30_000).unref()
+  socketUp = true
   console.log(t('[team] チームのソケットを開きました', '[team] Team socket open'))
   return server
 }

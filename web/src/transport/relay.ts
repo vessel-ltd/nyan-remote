@@ -161,6 +161,9 @@ export function relayWire(o: {
     //    ★ Not `if (dead)` (**an empty-string reason** would turn into "not dead" / codex medium #5).
     if (dead !== undefined) throw new Error(dead)
     const id = nextId++
+    // ★ Encoded first: a request the envelope cannot carry (too big) throws here, before any timer is armed — otherwise
+    //   its wait rejected later with nobody listening (in Node an unhandled rejection ends the process / codex review)
+    const frame = encodeRequest({ id, ...r })
     const waitMs = Math.max(timeoutMs, r.timeoutMs ?? 0)
     const wait = new Promise<WireResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -196,7 +199,7 @@ export function relayWire(o: {
     //   ⚠️⚠️ Waiting means that while the carrier is stuck, **neither timeouts nor disconnects reach the caller**
     //      (and the waiter's reject becomes **unhandled**).
     //   ★ Only when sending fails is that ID failed (so it doesn't turn into a timeout).
-    void enqueueSend(FRAME.request, encodeRequest({ id, ...r })).catch((err: unknown) => {
+    void enqueueSend(FRAME.request, frame).catch((err: unknown) => {
       settle(id, (p) => p.reject(err instanceof Error ? err : new Error(String(err))))
     })
     return await wait

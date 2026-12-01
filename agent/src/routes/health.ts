@@ -10,6 +10,7 @@ import { discoverConfigDirs } from '../claude/configDirs.ts'
 import { describeAccounts } from '../claude/sessions.ts'
 import { machineName } from '../machine.ts'
 import { codexEnabled, codexHealth } from '../codex/run.ts'
+import { peerPlan } from '../teamPeer.ts'
 
 /**
  * ★★ Features this agent has. **When you add an endpoint, add it here too.**
@@ -70,6 +71,8 @@ export async function health(): Promise<AgentHealth> {
       'agy-files',
       'agy-approve',
       'agy-auto-approve',
+      // ★ Teams across PCs (docs/TEAM.md §12 / beta): only while this PC may link (a relay, and Plus on ours)
+      ...(peerPlan() === 'ok' ? (['team-peer'] as const) : []),
     ],
     // ★ The device key for ③. ⚠️ **Omitted** when unusable (the PWA then fails to match and
     //   says "the machine that showed this QR is not among your endpoints" = never send to a false destination)

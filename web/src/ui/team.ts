@@ -13,7 +13,8 @@ import { t } from '../../../shared/i18n.ts'
 import type { TeamAction } from '../transport/index.ts'
 import { canSendTo, isAgy, isCodex } from './tool.ts'
 
-export type TeamMenuKind = 'create' | TeamAction
+/** ★ `add-peer`: add sessions on another PC (docs/TEAM.md §12 / beta) — opens a picker, never acts at once */
+export type TeamMenuKind = 'create' | TeamAction | 'add-peer'
 
 export interface TeamMenuItem {
   kind: TeamMenuKind
@@ -30,11 +31,14 @@ export function teamMenu(
   features: readonly AgentFeature[] | undefined,
   /** ★ The message box may send here (a real, running row: not an approval-only placeholder) */
   canSend = true,
+  /** ★ Another PC can host members for this lead (`ui/teamPeer.ts` `peerHosts` found one) */
+  peerAdd = false,
 ): TeamMenuItem[] {
   if (!session || !(features?.includes('team-controls') ?? false)) return []
   const team = session.team
   if (team?.role === 'lead') {
     return [
+      ...(peerAdd ? [{ kind: 'add-peer' as const, label: t('👥 ほかの PC のメンバーを足す（ベータ）', '👥 Add members on another PC (beta)') }] : []),
       {
         kind: 'disband',
         label: t('👥 チームを解散', '👥 Disband the team'),
@@ -99,7 +103,9 @@ export function teamCreateText(session: Pick<SessionSummary, 'tool'> | undefined
 export function teamChip(team: SessionSummary['team']): string | undefined {
   if (!team) return undefined
   const id = team.id.slice(0, 4)
-  return team.role === 'lead' ? t(`👥 リーダー · ${id}`, `👥 Lead · ${id}`) : `👥 ${team.name ?? t('メンバー', 'Member')} · ${id}`
+  // ★ Teams across PCs (docs/TEAM.md §12): the other PC is named
+  if (team.role === 'lead') return t(`👥 リーダー · ${id}`, `👥 Lead · ${id}`) + (team.remoteOn?.length ? ` · +${team.remoteOn.join(', ')}` : '')
+  return `👥 ${team.name ?? t('メンバー', 'Member')} · ${id}` + (team.leadOn ? t(` · リーダーは ${team.leadOn}`, ` · lead on ${team.leadOn}`) : '')
 }
 
 /** ★ A card's "who answers" chip (only under a delegation) */

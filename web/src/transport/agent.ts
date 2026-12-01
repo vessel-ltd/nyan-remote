@@ -31,7 +31,7 @@ import type {
 import { sendTimeoutMs, UPLOAD_CHUNK_TIMEOUT_MS, type UploadFinishResult, type UploadStartResult } from '../../../shared/types.ts'
 import type { AgentEndpoint } from '../endpoints.ts'
 import { httpWire } from './http.ts'
-import type { LogQuery, TeamAction, Transport } from './index.ts'
+import type { LogQuery, PeerInviteBody, TeamAction, TeamAddPeersBody, Transport } from './index.ts'
 import { wireErrorText, wireOk, type Wire } from './wire.ts'
 
 export class AgentTransport implements Transport {
@@ -244,10 +244,27 @@ export class AgentTransport implements Transport {
   }
 
   /** ★ A team control. ⚠️ Only a name from a fixed set picks the route (never a path from elsewhere); no body */
-  teamAction(sessionId: string, action: TeamAction, team: string): Promise<{ ok: boolean; told?: boolean }> {
+  teamAction(sessionId: string, action: TeamAction, team: string): Promise<{ ok: boolean; told?: boolean; peersUnconfirmed?: boolean }> {
     const route: Record<TeamAction, string> = { disband: 'disband', leave: 'leave' }
     // ★ The team the screen showed (the agent refuses when another team is there now)
-    return this.post<{ ok: boolean; told?: boolean }>(`/sessions/${encodeURIComponent(sessionId)}/team/${route[action]}`, { team })
+    // ★ It may wait for another PC to confirm (teams across PCs, up to ~20 s there): the phone waits longer (codex review)
+    return this.#call<{ ok: boolean; told?: boolean; peersUnconfirmed?: boolean }>('POST', `/sessions/${encodeURIComponent(sessionId)}/team/${route[action]}`, { team }, 45_000)
+  }
+
+  /** ★ Teams across PCs (docs/TEAM.md §12): the member PC's invite */
+  peerInvite(body: PeerInviteBody): Promise<{ invite: string }> {
+    return this.post<{ invite: string }>('/peer-invite', { ...body })
+  }
+
+  peerInviteCancel(invite: string): Promise<{ ok: boolean }> {
+    return this.post<{ ok: boolean }>('/peer-invite/cancel', { invite })
+  }
+
+  /** ★ Teams across PCs: the lead's PC adds the invited sessions */
+  teamAddPeers(sessionId: string, body: TeamAddPeersBody): Promise<{ ok: boolean; members: string[]; told?: boolean }> {
+    // ★ The lead's PC dials the other PC and waits for it (up to 20 s there): the phone waits longer than that, or it would
+    //   report a failure for an add that went through (codex review)
+    return this.#call<{ ok: boolean; members: string[]; told?: boolean }>('POST', `/sessions/${encodeURIComponent(sessionId)}/team/peers`, { ...body }, 60_000)
   }
 
   // ⚠️ A POST without a body still sends `{}` (`readJsonBody` requires content-type)

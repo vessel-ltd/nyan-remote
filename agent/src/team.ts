@@ -70,6 +70,37 @@ export type TeamLeader =
       pid?: undefined
       procStart?: undefined
     }
+  | PeerLeader
+
+/**
+ * ★★ A lead on **another PC** (2026-11-30 / docs/TEAM.md §12 / beta): on this PC (the one hosting the members) the team
+ *   is an ordinary team whose lead is the peer agent. Everything member-side (reports, quiet pushes, cards, delegation)
+ *   runs here as for a local lead; what goes to the lead is carried to the peer (`teamPeer.ts`).
+ * ⚠️ Its `sessionId` is namespaced (`peer:<fingerprint head>:<the lead's own id>`): no session of this PC can ever be it,
+ *    and `teamLedBy` refuses it anyway (only the peer agent acts as this lead).
+ */
+export interface PeerLeader {
+  tool: 'peer'
+  sessionId: string
+  /** "Claude · .claude-r" etc. on the lead's PC (shown only) */
+  account: string
+  /** The peer agent's key fingerprint (`teamPeer.ts` grants) */
+  peer: string
+  /** The lead PC's name (shown only) */
+  machine: string
+  /** The lead's short id as its own PC prints it (frames and the journal) */
+  short: string
+  /** The lead agent's run (`BOOT_ID` there): another run is another lead */
+  boot: string
+  configDir?: undefined
+  pid?: undefined
+  procStart?: undefined
+}
+
+/** ★ Whether the lead is on another PC (`PeerLeader`) */
+export function peerLed(team: Pick<Team, 'leader'>): team is Team & { leader: PeerLeader } {
+  return team.leader.tool === 'peer'
+}
 
 /** Whether the lead is a Codex thread */
 export function codexLed(team: Pick<Team, 'leader'>): boolean {
@@ -108,6 +139,11 @@ export interface TeamMember {
    *   r7). Cleared by that first report.
    */
   busyAtJoin?: boolean
+  /**
+   * ★ Joined after the team was made (a second add to a hosted team / docs/TEAM.md §12): its calls from before this
+   *   moment stay the human's, whatever the grant's own time says (codex review)
+   */
+  joinedAtMs?: number
 }
 
 export interface TeamApprovals {
@@ -134,10 +170,32 @@ export interface TeamApprovals {
   cardlessAtGrant: string[]
 }
 
+/**
+ * ★★ A member on **another PC** (2026-11-30 / docs/TEAM.md §12 / beta), kept apart from `members` on purpose: every
+ *   local check (processes, profiles, cards, the sweep) reads `members` and never meets a session it cannot see.
+ *   Its PC (the peer) hosts it as an ordinary member of a `PeerLeader` team and does every member-side check itself.
+ */
+export interface RemoteMember {
+  /** Short name the leader uses (`m3`): unique across `members` and `remote` */
+  name: string
+  /** Its session id on its own PC */
+  sessionId: string
+  tool: TeamTool
+  account: string
+  /** The peer agent's key fingerprint (`teamPeer.ts`) */
+  peer: string
+  /** Its PC's name (shown only) */
+  machine: string
+}
+
 export interface Team {
   id: string
   leader: TeamLeader
   members: TeamMember[]
+  /** ★ Members on other PCs (docs/TEAM.md §12). Absent = none */
+  remote?: RemoteMember[]
+  /** ★ The highest member number given so far (a removed member's name is never given again) */
+  nextName?: number
   approvals?: TeamApprovals
   createdAtMs: number
 }
@@ -157,6 +215,11 @@ export interface TeamDeps {
    *   or a complete snapshot without it (`teamHooks.ts` `sessionEnded` / `codexSnapshot`).
    */
   codexListed?(sessionId: string): boolean
+  /**
+   * ★ Whether a lead on another PC is reachable now (its agent answered lately / `teamPeer.ts`). Absent = never.
+   *   ⚠️ Says only "the peer is there": that the caller is the lead is the peer agent's own check (docs/TEAM.md §12)
+   */
+  peerLive?(team: Team): boolean
 }
 
 const teams = new Map<string, Team>()
@@ -175,6 +238,7 @@ export function teamView(team: Team): Team {
     ...team,
     leader: { ...team.leader },
     members: team.members.map((m) => ({ ...m })),
+    ...(team.remote ? { remote: team.remote.map((m) => ({ ...m })) } : {}),
     ...(team.approvals ? { approvals: { ...team.approvals } } : {}),
   }
 }
@@ -201,6 +265,11 @@ export function createTeam(
   waitingAtGrant: readonly string[] = [],
   /** Of those, Claude members with no card at the grant */
   cardlessAtGrant: readonly string[] = [],
+  /**
+   * ★ A team hosted for a lead on another PC (docs/TEAM.md §12): its id and member names are the lead's, and the
+   *   delegation ends when the lead's does (`untilMs`, measured from now on this PC's clock)
+   */
+  hosted?: { id: string; names: readonly string[]; untilMs?: number },
 ): { ok: true; team: Team } | { ok: false; reason: CreateFailure; sessionId?: string } {
   if (members.length === 0) return { ok: false, reason: 'no-members' }
   if (members.length > MAX_TEAM_MEMBERS) return { ok: false, reason: 'too-many' }
@@ -226,11 +295,13 @@ export function createTeam(
       if (t.leader.sessionId === m.sessionId) return { ok: false, reason: 'member-is-leader', sessionId: m.sessionId }
     }
   }
+  if (hosted && (hosted.names.length !== members.length || teams.has(hosted.id))) return { ok: false, reason: 'duplicate-member' }
+  const until = duration ? (hosted?.untilMs ?? now + TEAM_APPROVAL_DURATIONS[duration]) : 0
   const team: Team = {
-    id: randomBytes(4).toString('hex'),
+    id: hosted?.id ?? randomBytes(4).toString('hex'),
     leader: { ...leader },
     members: members.map((m, i) => ({
-      name: `m${i + 1}`,
+      name: hosted?.names[i] ?? `m${i + 1}`,
       sessionId: m.sessionId,
       tool: m.tool,
       account: m.account,
@@ -239,9 +310,10 @@ export function createTeam(
       ...(m.busyAtJoin ? { busyAtJoin: true } : {}),
     })),
     ...(duration
-      ? { approvals: { duration, grantedAtMs: now, untilMs: now + TEAM_APPROVAL_DURATIONS[duration], preexisting: [...preexistingKeys], waitingAtGrant: [...waitingAtGrant], cardlessAtGrant: [...cardlessAtGrant] } }
+      ? { approvals: { duration, grantedAtMs: now, untilMs: until, preexisting: [...preexistingKeys], waitingAtGrant: [...waitingAtGrant], cardlessAtGrant: [...cardlessAtGrant] } }
       : {}),
     createdAtMs: now,
+    nextName: hosted ? 0 : members.length,
   }
   teams.set(team.id, team)
   return { ok: true, team }
@@ -266,6 +338,7 @@ export function instanceState(pid: number, procStart: string, deps: TeamDeps): '
 export function leaderLive(team: Team, deps: TeamDeps): boolean {
   const l = team.leader
   if (l.tool === 'codex') return deps.codexListed?.(l.sessionId) ?? false
+  if (l.tool === 'peer') return deps.peerLive?.(team) ?? false
   if (instanceState(l.pid, l.procStart, deps) !== 'same') return false
   // ★ An agy lead: its process still shows the team's conversation (a `/new` or `/resume` on the PC moves it on)
   return l.tool !== 'agy' || (deps.agyShows?.(l.pid, l.sessionId) ?? false)
@@ -283,6 +356,8 @@ export function teamLedBy(
 ): { ok: true; team: Team } | { ok: false; reason: 'no-team' | 'not-this-leader' | 'leader-gone'; ended?: Team } {
   const team = [...teams.values()].find((t) => t.leader.sessionId === sessionId)
   if (!team) return { ok: false, reason: 'no-team' }
+  // ⚠️⚠️ A lead on another PC acts only through its own agent (the peer routes), never as a caller of this PC
+  if (team.leader.tool === 'peer') return { ok: false, reason: 'no-team' }
   // ★ A Codex lead has no process of its own: listed ⇒ it; not listed ⇒ refused now (never "gone" from here: a line
   //   reconnecting lists nothing / its thread closing ends the team)
   if (team.leader.tool === 'codex') return leaderLive(team, deps) ? { ok: true, team } : { ok: false, reason: 'not-this-leader' }
@@ -328,11 +403,38 @@ export function findMember(team: Team, ref: string): TeamMember | undefined | 'a
   return hits[0]
 }
 
+/**
+ * ★ Told when a team ends or loses a member (`teamPeer.ts`: the other PC is told — docs/TEAM.md §12). ⚠️ Never throws
+ *   into the caller (a listener's failure is its own).
+ */
+export interface TeamListener {
+  ended?(team: Team): void
+  memberRemoved?(team: Team, member: TeamMember): void
+  remoteRemoved?(team: Team, member: RemoteMember): void
+}
+let listener: TeamListener = {}
+export function setTeamListener(l: TeamListener): void {
+  listener = l
+}
+function tellListener(f: () => void): void {
+  try {
+    f()
+  } catch (err) {
+    console.log(`[team] listener failed: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
 export function disbandTeam(id: string): Team | undefined {
   const team = teams.get(id)
   if (!team) return undefined
   teams.delete(id)
+  tellListener(() => listener.ended?.(team))
   return team
+}
+
+/** ★ A team has no member left on any PC */
+function empty(team: Team): boolean {
+  return team.members.length === 0 && (team.remote?.length ?? 0) === 0
 }
 
 /** Remove one member. The team ends with its last member. @returns what changed */
@@ -340,9 +442,95 @@ export function removeMember(sessionId: string): { team: Team; member: TeamMembe
   const found = membershipOf(sessionId)
   if (!found) return undefined
   found.team.members = found.team.members.filter((m) => m.sessionId !== sessionId)
-  const disbanded = found.team.members.length === 0
-  if (disbanded) teams.delete(found.team.id)
+  tellListener(() => listener.memberRemoved?.(found.team, found.member))
+  const disbanded = empty(found.team)
+  if (disbanded) {
+    teams.delete(found.team.id)
+    tellListener(() => listener.ended?.(found.team))
+  }
   return { ...found, disbanded }
+}
+
+/**
+ * ★ Add members on another PC to a team led here (docs/TEAM.md §12). The names were reserved by `nextMemberNames`.
+ *   Refused when the team would grow past `MAX_TEAM_MEMBERS` or a name is taken.
+ */
+export function addRemoteMembers(team: Team, members: readonly RemoteMember[]): boolean {
+  if (teams.get(team.id) !== team) return false
+  if (memberNames(team).length + members.length > MAX_TEAM_MEMBERS) return false
+  const taken = new Set(memberNames(team))
+  if (members.some((m) => taken.has(m.name))) return false
+  team.remote = [...(team.remote ?? []), ...members.map((m) => ({ ...m }))]
+  const top = Math.max(team.nextName ?? 0, ...members.map((m) => Number(/^m(\d+)$/.exec(m.name)?.[1] ?? 0)))
+  team.nextName = top
+  return true
+}
+
+/** ★ Remove a member on another PC. The team ends with its last member. @returns what changed */
+export function removeRemoteMember(team: Team, name: string): { member: RemoteMember; disbanded: boolean } | undefined {
+  if (teams.get(team.id) !== team) return undefined
+  const member = team.remote?.find((m) => m.name === name)
+  if (!member) return undefined
+  team.remote = team.remote!.filter((m) => m !== member)
+  tellListener(() => listener.remoteRemoved?.(team, member))
+  const disbanded = empty(team)
+  if (disbanded) {
+    teams.delete(team.id)
+    tellListener(() => listener.ended?.(team))
+  }
+  return { member, disbanded }
+}
+
+/**
+ * ★ More members for a team hosted here for a lead on another PC (a second add from the phone / docs/TEAM.md §12):
+ *   the same chain rules as `createTeam`, the names the lead's PC gave, and — under a delegation — what waits now stays
+ *   with the human (its keys and waits join the grant's baseline).
+ */
+export function addHostedMembers(
+  team: Team,
+  members: readonly Omit<TeamMember, 'name'>[],
+  names: readonly string[],
+  baseline: { waiting: readonly string[]; waitingNow: readonly string[]; cardless: readonly string[] },
+  now = Date.now(),
+): { ok: true } | { ok: false; reason: CreateFailure } {
+  if (teams.get(team.id) !== team || team.leader.tool !== 'peer') return { ok: false, reason: 'no-members' }
+  if (members.length === 0 || names.length !== members.length) return { ok: false, reason: 'no-members' }
+  if (team.members.length + members.length > MAX_TEAM_MEMBERS) return { ok: false, reason: 'too-many' }
+  const taken = new Set(team.members.map((m) => m.name))
+  if (names.some((n) => taken.has(n)) || new Set(names).size !== names.length) return { ok: false, reason: 'duplicate-member' }
+  for (const m of members) {
+    for (const t of teams.values()) {
+      if (t.members.some((x) => x.sessionId === m.sessionId)) return { ok: false, reason: 'member-in-team' }
+      if (t.leader.sessionId === m.sessionId) return { ok: false, reason: 'member-is-leader' }
+    }
+  }
+  team.members.push(
+    ...members.map((m, i) => ({
+      name: names[i]!,
+      sessionId: m.sessionId,
+      tool: m.tool,
+      account: m.account,
+      ...(m.pid !== undefined && m.procStart !== undefined ? { pid: m.pid, procStart: m.procStart } : {}),
+      ...(m.configDir !== undefined ? { configDir: m.configDir } : {}),
+      ...(m.busyAtJoin ? { busyAtJoin: true } : {}),
+      joinedAtMs: now,
+    })),
+  )
+  if (team.approvals) {
+    // ⚠️ What an earlier membership of the same session left behind is not this one's (codex review)
+    const ids = new Set(members.map((m) => m.sessionId))
+    team.approvals.waitingAtGrant = team.approvals.waitingAtGrant.filter((id) => !ids.has(id))
+    team.approvals.cardlessAtGrant = team.approvals.cardlessAtGrant.filter((id) => !ids.has(id))
+    team.approvals.preexisting = [...team.approvals.preexisting, ...baseline.waiting]
+    team.approvals.waitingAtGrant = [...team.approvals.waitingAtGrant, ...baseline.waitingNow]
+    team.approvals.cardlessAtGrant = [...team.approvals.cardlessAtGrant, ...baseline.cardless]
+  }
+  return { ok: true }
+}
+
+/** ★ A member on another PC, by its name */
+export function findRemote(team: Team, ref: string): RemoteMember | undefined {
+  return team.remote?.find((m) => m.name === ref)
 }
 
 /** Whether the members' approvals are delegated to the leader right now */
@@ -407,7 +595,7 @@ export function mayLeaderAnswer(
   // ⚠️ Strictly after the grant, and not one of the keys that were waiting then (low #2: same millisecond)
   if (
     !Number.isFinite(at) ||
-    at <= team.approvals.grantedAtMs ||
+    at <= Math.max(team.approvals.grantedAtMs, member.joinedAtMs ?? 0) ||
     team.approvals.preexisting.includes(req.key) ||
     (req.sessionId !== undefined && team.approvals.waitingAtGrant.includes(req.sessionId))
   ) {
@@ -458,7 +646,8 @@ export function sweepTeams(deps: TeamDeps, codexLive: ReadonlySet<string> | unde
   for (const team of teams.values()) {
     // ⚠️ Only a confirmed exit ends a team or removes a member (unknown is retried next round / r9 medium #1)
     // ★ A Codex lead ends by its thread closing (`sessionEnded`) or a complete snapshot (`codexSnapshot`), not here
-    if (team.leader.tool !== 'codex' && instanceState(team.leader.pid, team.leader.procStart, deps) === 'gone') {
+    // ★ A lead on another PC ends by its agent's word or by being unreachable too long (`teamPeer.ts`), not here
+    if (team.leader.tool !== 'codex' && team.leader.tool !== 'peer' && instanceState(team.leader.pid, team.leader.procStart, deps) === 'gone') {
       deadLeaders.push(team)
       continue
     }
@@ -472,7 +661,27 @@ export function sweepTeams(deps: TeamDeps, codexLive: ReadonlySet<string> | unde
 
 /** Who answered, for the journal: the team and the leader (Claude ids print 8 characters, Codex ids their full home part) */
 export function teamActor(team: Team): string {
-  return `team:${team.id}/${shortSessionId(team.leader.sessionId)}`
+  const l = team.leader
+  if (l.tool === 'peer') return `peer:${l.peer.slice(0, 8)}/team:${team.id}/${l.short}`
+  return `team:${team.id}/${shortSessionId(l.sessionId)}`
+}
+
+/** ★ The lead's short id as members are told it (a lead on another PC: its own short id and its PC) */
+export function leaderShort(team: Team): string {
+  const l = team.leader
+  return l.tool === 'peer' ? `${l.short} @ ${l.machine}` : shortSessionId(l.sessionId)
+}
+
+/** ★ Every member name in use (local and on other PCs) */
+export function memberNames(team: Team): string[] {
+  return [...team.members.map((m) => m.name), ...(team.remote ?? []).map((m) => m.name)]
+}
+
+/** ★ The next free names (`m<n>` after the highest in use: a name is never given to two members of one team) */
+export function nextMemberNames(team: Team, count: number): string[] {
+  const used = memberNames(team).map((n) => Number(/^m(\d+)$/.exec(n)?.[1] ?? 0))
+  const top = Math.max(0, ...used, team.nextName ?? 0)
+  return Array.from({ length: count }, (_, i) => `m${top + i + 1}`)
 }
 
 // ─── Expiry ──────────────────────────────────────────────────────────────────────────────────────────────────────

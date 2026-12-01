@@ -2173,6 +2173,73 @@ input.urlinput {
   font-weight: 600;
 }
 
+/* ★ Teams across PCs: pick sessions on another PC (docs/TEAM.md §12 / `TeamPeerPicker.tsx`) */
+.peerpick {
+  max-width: 26rem;
+  max-height: 85vh;
+  overflow-y: auto;
+}
+
+.peerpickpcs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.peerpickappr {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.peerpickappr label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 36px;
+  font-size: 0.86rem;
+}
+
+.peerpicklist {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.peerpicklist li + li {
+  border-top: 1px solid var(--line);
+}
+
+.peerpicklist label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 0;
+}
+
+.peerpicklist input {
+  grid-row: span 2;
+}
+
+.peerpicktitle,
+.peerpickmeta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.peerpickmeta {
+  color: var(--dim);
+  font-size: 0.8rem;
+}
+
 /* ★ Camera feed (step 6-④ of ③). ⚠️ Too large takes over the screen, so cap it.
    ⚠️ Without `object-fit: cover` the edges are cut and the QR falls outside the frame (you can't tell why it won't read). */
 .scanview {
