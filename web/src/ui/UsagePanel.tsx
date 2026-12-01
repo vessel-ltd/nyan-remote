@@ -238,7 +238,8 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
               ) : (
                 <span class="dim">{t('リセットされた後はまだ読めていません', 'Not read since the last reset')}</span>
               )}
-              <br />
+              {/* (the bars are blocks: a line break after them would leave an empty line) */}
+              {g.windows.length > 0 ? null : <br />}
               <span class="dim">{t(`${relativeTime(g.at)}の値`, `as of ${relativeTime(g.at)}`)}</span>
               {/* ★ Lines, per profile (shown only where the machine knows lines / `usage-limit`) */}
               {g.profiles

@@ -221,6 +221,12 @@ button.plain:active {
   background: var(--line);
 }
 
+/* ★ A plain button that cannot be pressed looks it (2026-12-01: "Draw a line" outside a team looked pressable) */
+button.plain:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .group {
   margin: 0 0 18px;
 }
