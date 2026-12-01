@@ -51,7 +51,7 @@ export interface KeyRecreated {
  */
 type Loaded =
   | { kind: 'none' }
-  | { kind: 'ok'; pair: KeyPair; publicRaw: Uint8Array }
+  | { kind: 'ok'; pair: KeyPair; publicRaw: Uint8Array; device?: KeyPair }
   | { kind: 'broken'; reason: string }
 
 let state: Loaded = { kind: 'none' }
@@ -80,12 +80,18 @@ export function agentKey(): KeyPair {
   return state.pair
 }
 
-/** ★ The static key as a device key (non-extractable copy), for dialing another PC's relay room (cross-PC teams) */
-let asDevice: { pair: KeyPair; device: Promise<KeyPair> } | undefined
-export function agentKeyAsDevice(): Promise<KeyPair> {
-  const pair = agentKey()
-  if (asDevice?.pair !== pair) asDevice = { pair, device: asDeviceKeyPair(pair) }
-  return asDevice.device
+/**
+ * ★ The static key as a device key (non-extractable copy), for dialing another PC's relay room (cross-PC teams).
+ * ⚠️ Made at load when it can be; if that failed, made again here (a failure fails only this dial and is never kept).
+ * ⚠️⚠️ The copy never decides whether the key is usable: phones keep working whatever happens here (codex review).
+ */
+export async function agentKeyAsDevice(): Promise<KeyPair> {
+  const s = state
+  if (s.kind !== 'ok') throw new Error(t(`agent の静的鍵が使えません（${agentKeyProblem()}）`, `The agent's static key is unusable (${agentKeyProblem()}).`))
+  if (s.device) return s.device
+  const device = await asDeviceKeyPair(s.pair)
+  if (state === s) s.device = device
+  return device
 }
 
 /**
@@ -199,6 +205,13 @@ async function adopt(pair: KeyPair): Promise<void> {
   //    ★ Made the same mistake in `peers.ts` (VERIFY "types of my mistakes").
   //    ⇒ "It is an invariant relied on later" is not a reason to add a check. **Check whether it is reachable.**
   state = { kind: 'ok', pair, publicRaw: await exportPublicKey(pair.publicKey) }
+  // ★ The device copy for cross-PC teams: tried now, never allowed to make the key itself unusable (codex review)
+  const s = state
+  try {
+    s.device = await asDeviceKeyPair(pair)
+  } catch (err) {
+    console.warn(t(`[key] PC どうしの接続用の鍵の写しを作れませんでした（つなぐときにもう一度試します）: ${errText(err)}`, `[key] Could not make the key copy for PC-to-PC links (will try again when dialing): ${errText(err)}`))
+  }
 }
 
 function fail(reason: string, detail: string): void {

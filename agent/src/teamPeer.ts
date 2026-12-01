@@ -23,7 +23,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { fingerprint, fromBase64Url, importPublicKey, sameBytes, toBase64Url } from '../../shared/crypto.ts'
 import { isOurRelay } from '../../shared/distribution.ts'
 import { isRelayBase } from '../../shared/relayFrame.ts'
-import { connectRelayCarrier } from '../../web/src/transport/relayCarrier.ts'
+import { connectRelayCarrier, type CarrierLine } from '../../web/src/transport/relayCarrier.ts'
 import type { Wire } from '../../web/src/transport/wire.ts'
 import { accountHealth } from './account.ts'
 import { config } from './config.ts'
@@ -66,6 +66,7 @@ export function resetPeersForTest(): void {
   grants.clear()
   invites.clear()
   sendForTest = undefined
+  lineForTest = undefined
 }
 
 /**
@@ -264,6 +265,12 @@ const links = new Map<string, Promise<{ wire: Wire; close(reason?: string): void
 let sendForTest: ((g: PeerGrant, r: PeerRequest) => Promise<PeerResponse>) | undefined
 
 /** ⚠️ For tests: replace the line (every peer request goes through it) */
+/** ★ For tests: the line `link()` dials over (the real dial path, with a fake socket) */
+let lineForTest: ((url: string) => CarrierLine) | undefined
+export function setPeerLineForTest(f: ((url: string) => CarrierLine) | undefined): void {
+  lineForTest = f
+}
+
 export function setPeerSendForTest(f: ((g: PeerGrant, r: PeerRequest) => Promise<PeerResponse>) | undefined): void {
   sendForTest = f
 }
@@ -292,16 +299,16 @@ function link(g: PeerGrant): Promise<{ wire: Wire; close(reason?: string): void 
   // ★ The phone's own carrier: this agent's static key as the device key, the peer's key pinned from the phone
   // ⚠️ A device handshake takes only a non-extractable private key: the static key's device copy (found on two real PCs —
   //    every dial failed before the first byte, and the tests had stubbed the send)
-  const opened: Promise<{ wire: Wire; close(reason?: string): void }> = agentKeyAsDevice().then((identity) =>
+  const opened: Promise<{ wire: Wire; close(reason?: string): void }> = (async () =>
     connectRelayCarrier({
       base: g.relay,
       agentPublicKey: g.key,
-      identity,
+      identity: await agentKeyAsDevice(),
       onDown: () => {
         if (links.get(g.fp) === opened) links.delete(g.fp)
       },
-    }),
-  )
+      ...(lineForTest ? { openLine: lineForTest } : {}),
+    }))()
   l = opened
   links.set(g.fp, l)
   l.catch(() => {
