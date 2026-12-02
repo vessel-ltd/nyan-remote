@@ -778,3 +778,11 @@ test('★★ A: giving up on a PC leaves a later disband unconfirmed; B: a re-ad
   assert.ok(addHostedMembers(hosted, [{ sessionId: 'S9', tool: 'codex', account: '.codex' }], ['m9'], { waiting: [], waitingNow: [], cardless: [] }).ok)
   assert.equal(hosted.approvals!.waitingAtGrant.includes('S9'), false)
 })
+
+test('★ logText: another program\'s words become one short log line (codex review)', async () => {
+  const { logText } = await import('./teamPeer.ts')
+  assert.equal(logText(new Error('a\nb\r c')), 'a b c')
+  assert.equal(logText('x'.repeat(300)), `${'x'.repeat(200)}…`)
+  assert.equal(logText('a\u202Eb\u2066c'), 'a b c')
+  assert.equal(logText(undefined), 'undefined')
+})

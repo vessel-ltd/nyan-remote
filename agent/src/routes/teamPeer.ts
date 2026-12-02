@@ -47,6 +47,7 @@ import {
   cancelInvite,
   claimInvite,
   grantPeer,
+  logText,
   peerGrant,
   peerOf,
   peerPlan,
@@ -211,11 +212,13 @@ async function joinOn(ctx: Ctx, team: Team, g: PeerGrant, p: { fp: string; machi
     })
   } catch (err) {
     await rollback()
+    console.log(`[team] add failed team=${team.id} @ ${p.machine}: ${logText(err)} by=${actorOf(ctx.identity)}`)
     throw new HttpError(503, t(`${p.machine} に繋がりません（${err instanceof Error ? err.message : String(err)}）`, `Cannot reach ${p.machine} (${err instanceof Error ? err.message : String(err)}).`))
   }
   const said = typeof res.body === 'object' && res.body !== null ? (res.body as { error?: unknown; members?: unknown; approvalsUntil?: unknown }) : {}
   const delegated = typeof said.approvalsUntil === 'string' ? said.approvalsUntil : undefined
   if (res.status !== 200 || !Array.isArray(said.members)) {
+    console.log(`[team] add ${res.status === 200 ? 'failed (bad answer)' : res.status >= 500 ? 'failed' : 'refused'} team=${team.id} @ ${p.machine}: HTTP ${res.status}${typeof said.error === 'string' ? ` ${logText(said.error)}` : ''} by=${actorOf(ctx.identity)}`)
     throw new HttpError(res.status >= 400 && res.status < 600 ? res.status : 502, typeof said.error === 'string' ? `${p.machine}: ${said.error}` : `${p.machine}: HTTP ${res.status}`)
   }
   const members: RemoteMember[] = []
@@ -231,6 +234,7 @@ async function joinOn(ctx: Ctx, team: Team, g: PeerGrant, p: { fp: string; machi
   //    earlier members there stay / agy review)
   if (members.length !== names.length || teamById(team.id) !== team || !addRemoteMembers(team, members)) {
     await rollback()
+    console.log(`[team] add dropped team=${team.id} @ ${p.machine}: the team changed or the answer did not match by=${actorOf(ctx.identity)}`)
     throw new HttpError(409, t('チームが変わったので、追加をやめました。画面を開き直してください', 'The team changed, so nothing was added. Open the screen again.'))
   }
   console.log(`[team] added team=${team.id} ${members.map((m) => `${m.name}:${m.tool}`).join(',')} @ ${p.machine} by=${actorOf(ctx.identity)}`)

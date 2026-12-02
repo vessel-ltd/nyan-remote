@@ -28,7 +28,7 @@ import {
   type Team,
 } from './team.ts'
 import { endTeam, keepLeadReports, tellLeader } from './teamHooks.ts'
-import { BOOT_ID, dropExpiredInvites, PEER_GONE_MS, peerGrant, peerRequest, releasePeer, type PeerGrant } from './teamPeer.ts'
+import { BOOT_ID, dropExpiredInvites, logText, PEER_GONE_MS, peerGrant, peerRequest, releasePeer, type PeerGrant } from './teamPeer.ts'
 
 /** How often each side checks the other */
 export const PEER_CHECK_MS = 30_000
@@ -85,7 +85,7 @@ function say(g: PeerGrant | undefined, path: string, body: Record<string, unknow
   const p = peerRequest(g, { method: 'POST', path, body, timeoutMs: 75_000 }).then(
     (r) => r.status === 200 || r.status === 404,
     (err: unknown) => {
-      console.log(`[team] could not tell ${g.machine} (${path}): ${err instanceof Error ? err.message : String(err)}`)
+      console.log(`[team] could not tell ${g.machine} (${path}): ${logText(err)}`)
       return false
     },
   )

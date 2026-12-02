@@ -286,6 +286,24 @@ function dropLine(fp: string): void {
   void Promise.allSettled([...pending]).then(close)
 }
 
+/**
+ * ★ Another program's words (a relay's close reason, the other PC's error) made safe for one log line: no control
+ *   characters and no direction marks (no forged or scrambled lines), and short (codex review: never a whole body in the journal)
+ */
+export function logText(x: unknown): string {
+  const raw = x instanceof Error ? x.message : String(x)
+  const flat = raw.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]+/g, ' ').trim()
+  return flat.length > 200 ? `${flat.slice(0, 200)}…` : flat
+}
+
+function relayHost(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return '?'
+  }
+}
+
 export function closePeerLink(fp: string): void {
   const l = links.get(fp)
   if (!l) return
@@ -299,6 +317,9 @@ function link(g: PeerGrant): Promise<{ wire: Wire; close(reason?: string): void 
   // ★ The phone's own carrier: this agent's static key as the device key, the peer's key pinned from the phone
   // ⚠️ A device handshake takes only a non-extractable private key: the static key's device copy (found on two real PCs —
   //    every dial failed before the first byte, and the tests had stubbed the send)
+  // ★ Taken before dialling: the line it logs is this dial's (the grant's relay may change later / codex review)
+  const started = performance.now()
+  const host = relayHost(g.relay)
   const opened: Promise<{ wire: Wire; close(reason?: string): void }> = (async () =>
     connectRelayCarrier({
       base: g.relay,
@@ -311,8 +332,11 @@ function link(g: PeerGrant): Promise<{ wire: Wire; close(reason?: string): void 
     }))()
   l = opened
   links.set(g.fp, l)
-  l.catch(() => {
+  l.catch((err: unknown) => {
     if (links.get(g.fp) === l) links.delete(g.fp)
+    // ★ Logged here, on the dialling PC: the other PC sees nothing of a handshake that never reached its agent
+    //   (a member add failed twice on a real PC with no line on either side)
+    console.log(`[team] peer line failed peer=${g.fp.slice(0, 8)} relay=${host} after=${Math.round(performance.now() - started)}ms: ${logText(err)}`)
   })
   return l
 }
@@ -383,7 +407,7 @@ export async function peerTell(
     })
     return r.status === 200 && typeof r.body === 'object' && r.body !== null && (r.body as { ok?: unknown }).ok === true
   } catch (err) {
-    console.log(`[team] could not reach the lead's PC team=${team.id}: ${err instanceof Error ? err.message : String(err)}`)
+    console.log(`[team] could not reach the lead's PC team=${team.id}: ${logText(err)}`)
     return false
   }
 }
