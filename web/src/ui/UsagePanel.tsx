@@ -296,7 +296,7 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
               {g.windows.length > 0 ? null : <br />}
               <span class="dim">{t(`${relativeTime(g.at)}の値`, `as of ${relativeTime(g.at)}`)}</span>
               {/* ★ Caps, per profile (shown only where the machine knows caps / `usage-limit`). ★ A profile that cannot
-                  have one now (in no team) and has none gets no row: one quiet line for them instead (2026-12-01 / user:
+                  have one now (in no team) and has none gets no row: one quiet line under the list instead (2026-12-01 / user:
                   three greyed rows per login made the list busy) */}
               {g.profiles
                 .filter(shown)
@@ -388,21 +388,19 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
                     </span>
                   )
                 })}
-              {g.profiles.some((p) => linesOf(p) && !canDraw(linesOf(p), p) && !lineOf(linesOf(p), p)) ? (
-                <>
-                  <br />
-                  <span class="dim small">
-                    {t(
-                      '使う上限は、チームに入っているプロファイルにだけ設定できます（同じ名前のプロファイルが PC に2つあるものは除く）',
-                      'A cap can be set only for a profile in a team (not when two profiles on its PC share its name)',
-                    )}
-                  </span>
-                </>
-              ) : null}
             </span>
           </div>
         ))}
       </div>
+      {/* ★ Once, under the whole list (2026-12-02: one per login repeated the same sentence four times with no team) */}
+      {groups.some((g) => g.profiles.some((p) => linesOf(p) && !canDraw(linesOf(p), p) && !lineOf(linesOf(p), p))) ? (
+        <p class="dim small">
+          {t(
+            '使う上限は、チームに入っているプロファイルにだけ設定できます（同じ名前のプロファイルが PC に2つあるものは除く）',
+            'A cap can be set only for a profile in a team (not when two profiles on its PC share its name)',
+          )}
+        </p>
+      ) : null}
     </section>
   )
 }
