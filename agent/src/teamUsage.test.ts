@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { currentLang, setLang } from '../../shared/i18n.ts'
 import type { ToolUsage } from '../../shared/types.ts'
 import type { Team, TeamMember } from './team.ts'
 import { leadOverText, memberOverText, usageNotes } from './teamUsage.ts'
@@ -59,6 +60,31 @@ test('★ (2) the note on the lead itself: a lead on this PC only', async (t) =>
   assert.deepEqual(await usageNotes(peerLead, undefined, { readings: async () => rows }), [])
 })
 
+// ★ Both at their caps in one report (codex r1 High: "give the handover on" and "give no one new work" side by side).
+//   The member line itself says the hand-over is only for a lead under its cap, and the lead line comes with it.
+test('★ (2b) member and lead both at their caps: both lines, and the member line yields to the lead', async (t) => {
+  setup(t)
+  setUsageLimit('codex', '.codex', { week: 80 })
+  setUsageLimit('claude', '.claude-r', { week: 70 })
+  const notes = await usageNotes(localLead, member, { readings: async () => [row('codex', '.codex', 85), row('claude', '.claude-r', 75)] })
+  assert.equal(notes.length, 2)
+  assert.match(notes[0]!, /m1/)
+  assert.match(notes[0]!, /達していなければ|is not at its cap/)
+  assert.match(notes[0]!, /§3a の5|§3a step 5/)
+  assert.equal(notes[1], leadOverText('claude', '.claude-r', [{ window: 'week', usedPercent: 75, line: 70 }]))
+})
+
+// ★ A member on this PC reporting to a lead on another PC: only the member line (the lead's PC adds its own / agy r2)
+test('★ (2c) a remote lead: the member line only, never a line about the lead', async (t) => {
+  setup(t)
+  setUsageLimit('codex', '.codex', { week: 80 })
+  setUsageLimit('claude', '.claude-r', { week: 70 })
+  const notes = await usageNotes(peerLead, member, { readings: async () => [row('codex', '.codex', 85), row('claude', '.claude-r', 75)] })
+  assert.equal(notes.length, 1)
+  assert.match(notes[0]!, /m1/)
+  assert.equal(leadOverText('claude', '.claude-r', []), undefined)
+})
+
 test('★ (3)(4) no line on the member or the lead: no reading; only the tools needed; a failed reading leaves the notes out', async (t) => {
   setup(t)
   let read = false
@@ -97,6 +123,31 @@ test('the wording names the member, its profile and both numbers', () => {
   // the user's cap, said as "reached" (at the cap counts), never as the plan's limit
   assert.match(text, /使う上限 80%|cap 80%/)
   assert.match(text, /使う上限に達しています|at or over the cap the human set/)
+})
+
+// ★ What the person decided in advance (2026-12-02 / user), said plainly in both languages: a member at its cap stops at a
+//   good point and hands over to a member on another profile; a lead at its cap has every member do so, then stops, and
+//   the team stays. Never "whether to … is your call" for those (the lead read that as "go on" on a real team).
+test('the lines say: stop at a good point, hand over, another profile / every member, keep the team', () => {
+  const before = currentLang()
+  const over = [{ window: 'week' as const, usedPercent: 86, line: 80 }]
+  try {
+    for (const [l, m, ld] of [
+      ['ja', [/きりのよいところで止まって/, /引き継ぎ/, /1回だけ/, /別のプロファイルのメンバー/, /ユーザーに1行/, /リーダー）のプロファイルが上限に達していなければ/, /まだ伝えていなければ/, /引き継ぎをもとに指示を書いて/, /確かめ方/, /§3a/, /新しい仕事を渡さない/, /まだ仕事を持っていて/], [/メンバーの行より優先/, /誰にも新しい仕事も引き継ぎも渡さない/, /働いているか仕事を持っているメンバー全員/, /1回だけ/, /まだ伝えていなければ/, /報告できないと分かったら/, /あなたも止まって/, /解散しません/, /§3a の5/]],
+      ['en', [/stop at a good point/, /handover/, /once/, /another profile/, /tell the user in one line/, /If your own profile as the lead is not at its cap/, /you have not yet/, /write a brief from that handover/, /how to check it/, /§3a/, /Give m1 no new work/, /still holds work/], [/comes before any member line/, /Give no one new work or handover/, /every member that is working or holds work/, /once/, /If you have not yet/, /cannot report/, /stop too/, /Do not disband/, /§3a step 5/]],
+    ] as const) {
+      setLang(l)
+      const mt = memberOverText(member, over)!
+      const lt = leadOverText('claude', '.claude-s', over)!
+      for (const re of m) assert.match(mt, re, `${l} member: ${re}`)
+      for (const re of ld) assert.match(lt, re, `${l} lead: ${re}`)
+      assert.doesNotMatch(mt + lt, /Whether to|別のメンバーに渡すかは|止まるかは/)
+      // the lead decides nothing about stopping itself: no "your call" in its own line
+      assert.doesNotMatch(lt, /your call|あなたが判断/)
+    }
+  } finally {
+    setLang(before)
+  }
 })
 
 // ★ The wiring (codex · agy review: the notes were tested, the callers were not — dropping `about` stayed green).

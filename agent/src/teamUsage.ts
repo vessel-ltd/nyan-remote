@@ -2,7 +2,9 @@
 //
 // A line (`usageLimits.ts`) is a reference the person drew on the phone. The lead learns of it where it decides what to
 // give next: a member's report. One line is added when the member's profile is over its line, and one when the lead's
-// own profile is. **Nothing is decided here** — the lead hands the work to another member, or stops, as it judges.
+// own profile is. **Nothing is stopped here** — the line says what the person decided in advance (2026-12-02 / user):
+// a member at its cap stops at a good point and hands over to a member on another profile; a lead at its cap has every
+// member stop at a good point and hand over, then stops itself (the team stays). The lead picks who and when.
 // ★ No model, no polling: the reading is taken when a report goes out (a lead has no timer, and looking would cost it).
 // ⚠️ Never throws into the report (a reading that fails only leaves the line out).
 
@@ -49,8 +51,8 @@ function overOf(rows: readonly ToolUsage[], tool: ToolUsage['tool'], account: st
 export function memberOverText(member: Pick<TeamMember, 'name' | 'tool' | 'account'>, over: readonly OverLine[]): string | undefined {
   if (over.length === 0) return undefined
   return t(
-    `（nyan: ${member.name} のプロファイル ${toolLabel(member.tool)}・${member.account} は ${overText(over)} で、人が決めた使う上限に達しています。次の仕事を別のメンバーに渡すかは、あなたが判断してください）`,
-    `(nyan: ${member.name}'s profile ${toolLabel(member.tool)} · ${member.account} is at ${overText(over)}, at or over the cap the human set. Whether to give its next work to another member is your call.)`,
+    `（nyan: ${member.name} のプロファイル ${toolLabel(member.tool)}・${member.account} は ${overText(over)} で、人が決めた使う上限に達しています。${member.name} には新しい仕事を渡さないでください。まだ仕事を持っていて、まだ伝えていなければ、きりのよいところで止まって引き継ぎ（済んだこと・残り・触っているファイル・確かめ方）を報告するよう1回だけ伝えてください。あなた（リーダー）のプロファイルが上限に達していなければ、受け取った引き継ぎをもとに指示を書いて、上限に達していない別のプロファイルのメンバーに渡し（誰に渡すかは、あなたが判断してください）、ユーザーに1行で伝えてください。達していれば、誰にも渡さずスキル §3a の5に従ってください（スキル §3a）。）`,
+    `(nyan: ${member.name}'s profile ${toolLabel(member.tool)} · ${member.account} is at ${overText(over)}, at or over the cap the human set. Give ${member.name} no new work. If it still holds work and you have not yet, tell it once to stop at a good point and report a handover (what is done, what is left, the files it touches, how to check it). If your own profile as the lead is not at its cap, write a brief from that handover for a member on another profile under its cap (which member is your call) and tell the user in one line; if it is, give it to no one and follow skill §3a step 5 (skill §3a).)`,
   )
 }
 
@@ -58,8 +60,8 @@ export function memberOverText(member: Pick<TeamMember, 'name' | 'tool' | 'accou
 export function leadOverText(tool: ToolUsage['tool'], account: string, over: readonly OverLine[]): string | undefined {
   if (over.length === 0) return undefined
   return t(
-    `（nyan: あなた（リーダー）のプロファイル ${toolLabel(tool)}・${account} は ${overText(over)} で、人が決めた使う上限に達しています。区切りのよいところで止まるかは、あなたが判断してください）`,
-    `(nyan: your own profile as the lead, ${toolLabel(tool)} · ${account}, is at ${overText(over)}, at or over the cap the human set. Whether to stop at a good point is your call.)`,
+    `（nyan: あなた（リーダー）のプロファイル ${toolLabel(tool)}・${account} は ${overText(over)} で、人が決めた使う上限に達しています。これはメンバーの行より優先です。誰にも新しい仕事も引き継ぎも渡さないでください。まだ伝えていなければ、働いているか仕事を持っているメンバー全員にきりのよいところで止まって引き継ぎを報告するよう1回だけ伝えてください。全員が報告したか、抜けたか、報告できないと分かったら、まとめをユーザーに渡してあなたも止まってください。チームは解散しません（スキル §3a の5）。）`,
+    `(nyan: your own profile as the lead, ${toolLabel(tool)} · ${account}, is at ${overText(over)}, at or over the cap the human set. This comes before any member line. Give no one new work or handover. If you have not yet, tell every member that is working or holds work once to stop at a good point and report a handover. When each has reported, left or cannot report, give the user one summary and stop too. Do not disband the team (skill §3a step 5).)`,
   )
 }
 
