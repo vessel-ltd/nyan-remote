@@ -37,8 +37,8 @@ function loadCache(): Record<string, MachineUsage> {
 
 /**
  * ★ Plan limits per account, Claude and Codex (2026-11-17 / `ui/usage.ts`).
- * ★★ Usage limit lines (2026-12-01 / user decision): a bar per window with a tick at each profile's line. A line is drawn
- *   per profile, only while the profile is in a team on its PC (greyed out otherwise); the PC holds it until the team ends.
+ * ★★ Usage caps (2026-12-01 / user decision; "lines" in the code): a bar per window with a tick at each profile's cap. A cap
+ *   is set per profile, only while the profile is in a team on its PC; the PC holds it until the team ends.
  * ⚠️ Asked only of agents with the `usage` feature (an older one would answer 404 / fail-closed).
  * ⚠️ Shows nothing when no machine has a reading (a profile without a status line has none for Claude).
  * ★★ Each machine is shown as soon as it answers (2026-12-01 / user request): one asleep machine used to hold the whole panel
@@ -53,7 +53,7 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
   /** ★ Each machine's usage limit lines, from live answers only (`MachineLines`) */
   const [linesById, setLinesById] = useState<Record<string, MachineLines>>({})
   /** ★ The profile whose lines are being edited (`editKey`), and the draft */
-  const [editing, setEditing] = useState<{ key: string; week: string; five: string; from: string } | undefined>()
+  const [editing, setEditing] = useState<{ key: string; week: string; five: string; from: string; mark?: string } | undefined>()
   const [saving, setSaving] = useState(false)
   const [lineError, setLineError] = useState<{ key: string; text: string } | undefined>()
   /**
@@ -61,6 +61,14 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
    *   review: a slow refresh landed after a save and showed the previous line for a minute)
    */
   const saves = useRef(new Map<string, number>())
+  /** ★ The panel is still shown (a save's late answer must not write into a closed panel) */
+  const aliveRef = useRef(true)
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+    }
+  }, [])
 
   useEffect(() => {
     let alive = true
@@ -96,9 +104,17 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
         return next
       })
     }
+    /** ★ A read asked while one runs: done right after it (codex · agy r4: a refused save's read was dropped) */
+    let wanted = false
     const read = (): void => {
+      if (!alive) return
       // ⚠️ One round at a time, and not while the app is in the background (no reason to wake the agents)
-      if (busy || (typeof document !== 'undefined' && document.hidden)) return
+      if (typeof document !== 'undefined' && document.hidden) return
+      if (busy) {
+        wanted = true
+        return
+      }
+      wanted = false
       busy = true
       setAsking(new Set(keys))
       void Promise.allSettled(
@@ -135,6 +151,7 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
         }),
       ).finally(() => {
         busy = false
+        if (wanted && alive) read()
       })
     }
     read()
@@ -162,13 +179,32 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
   const editKey = (p: ProfileRef): string => `${p.id ?? ''}\0${p.tool}\0${p.account}`
   // ⚠️ A draft opened on a line that changed is thrown away, not only hidden (codex r6: hidden, it came back when the same
   //    text was drawn again later, and could overwrite the newer line)
+  //    And a draft whose row is no longer shown is thrown away too (codex · agy: left a team with an open draft, it came
+  //    back on joining another team)
+  //    And a cap that cannot be set now (codex: a second profile with the same name appeared) closes it.
+  const shown = (p: ProfileRef): boolean => Boolean(linesOf(p)) && (canDraw(linesOf(p), p) || Boolean(lineOf(linesOf(p), p)))
   const stale =
     editing !== undefined &&
-    !groups.some((g) => g.profiles.some((p) => editKey(p) === editing.key && (lineText(lineOf(linesOf(p), p)) ?? '') === editing.from))
+    !groups.some((g) =>
+      g.profiles.some(
+        (p) =>
+          editKey(p) === editing.key &&
+          shown(p) &&
+          canDraw(linesOf(p), p) &&
+          (lineText(lineOf(linesOf(p), p)) ?? '') === editing.from &&
+          // ★ A team changed on that PC since the draft was opened: the draft is for a team that is gone (codex · agy r3)
+          linesOf(p)?.mark === editing.mark,
+      ),
+    )
   useEffect(() => {
     if (stale) setEditing(undefined)
   }, [stale])
-  const saveLines = async (p: ProfileRef, week: number | null, five: number | null): Promise<void> => {
+  // ⚠️ An error shown for a row that is gone now goes with it (agy: it came back on the row after rejoining a team)
+  const errorGone = lineError !== undefined && !groups.some((g) => g.profiles.some((p) => editKey(p) === lineError.key && shown(p)))
+  useEffect(() => {
+    if (errorGone) setLineError(undefined)
+  }, [errorGone])
+  const saveLines = async (p: ProfileRef, week: number | null, five: number | null, since?: string): Promise<void> => {
     const tr = transports.find((x) => usageCacheKey(x.endpoint) === p.id)
     if (!tr || !p.id) return
     const key = editKey(p)
@@ -177,19 +213,37 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
     //   (codex · agy r3). And a refresh asked before or during the save must not put old lines back (the mark moves
     //   at both ends)
     const known = linesById[id]
+    // ★ The cap shown now: the PC refuses if it is not that one any more (another phone changed it / codex r5)
+    const shownCap = lineOf(known, p)
+    const expect = known ? (shownCap ? { ...(shownCap.week !== undefined ? { week: shownCap.week } : {}), ...(shownCap.five !== undefined ? { five: shownCap.five } : {}) } : null) : undefined
     const bump = (): void => void saves.current.set(id, (saves.current.get(id) ?? 0) + 1)
     bump()
     setSaving(true)
     setLineError(undefined)
     try {
-      const res = await tr.setUsageLimit(p.tool, p.account, week, five)
+      const res = await tr.setUsageLimit(p.tool, p.account, week, five, since, expect)
       bump()
       const limits = machineLines({ limits: res.limits }).limits
-      setLinesById((prev) => ({ ...prev, [id]: { drawable: prev[id]?.drawable ?? known?.drawable ?? [], limits } }))
+      setLinesById((prev) => {
+        const base = prev[id] ?? known
+        return { ...prev, [id]: { drawable: base?.drawable ?? [], limits, ...(base?.mark !== undefined ? { mark: base.mark } : {}) } }
+      })
       // ⚠️ Only this profile's editor closes (another may have been opened meanwhile)
       setEditing((cur) => (cur?.key === key ? undefined : cur))
     } catch (err) {
       setLineError({ key, text: err instanceof Error ? err.message : String(err) })
+      // ★ Read this machine again before the buttons come back (codex · agy r3–r5: a refused draft kept its old mark,
+      //   and a read queued behind a slow PC let the retry go out with it again)
+      bump()
+      try {
+        // (not when the panel was closed meanwhile: no reason to wake the PC)
+        if (!aliveRef.current) return
+        const fresh = machineLines(await tr.usage())
+        bump()
+        if (aliveRef.current) setLinesById((prev) => ({ ...prev, [id]: fresh }))
+      } catch {
+        // ⚠️ Not read: the regular refresh will (the buttons come back; a retry may be refused again)
+      }
     } finally {
       setSaving(false)
     }
@@ -241,44 +295,58 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
               {/* (the bars are blocks: a line break after them would leave an empty line) */}
               {g.windows.length > 0 ? null : <br />}
               <span class="dim">{t(`${relativeTime(g.at)}の値`, `as of ${relativeTime(g.at)}`)}</span>
-              {/* ★ Lines, per profile (shown only where the machine knows lines / `usage-limit`) */}
+              {/* ★ Caps, per profile (shown only where the machine knows caps / `usage-limit`). ★ A profile that cannot
+                  have one now (in no team) and has none gets no row: one quiet line for them instead (2026-12-01 / user:
+                  three greyed rows per login made the list busy) */}
               {g.profiles
-                .filter((p) => linesOf(p))
+                .filter(shown)
                 .map((p) => {
                   const key = editKey(p)
                   const line = lineOf(linesOf(p), p)
                   const drawable = canDraw(linesOf(p), p)
-                  // ⚠️ An editor opened on another line is not this one: closed when the PC's line changed under it (codex r5:
-                  //    after the team changed, saving an open draft wrote the previous team's line back)
-                  const open = editing?.key === key && editing.from === (lineText(line) ?? '')
+                  // ⚠️ An editor opened on another cap is not this one: closed when the PC's cap changed under it (codex r5:
+                  //    after the team changed, saving an open draft wrote the previous team's cap back)
+                  const open = editing?.key === key && editing.from === (lineText(line) ?? '') && drawable && linesOf(p)?.mark === editing.mark
                   return (
                     <span key={key} class="usageline">
                       <br />
+                      {/* ★ The buttons come first so "Set a cap" stays put when a cap is added (codex) */}
+                      {g.profiles.length > 1 ? <span class="dim">{`${p.machine}: ${p.account} — `}</span> : null}
+                      {/* ★ One button, the same name and place with or without a cap (user decision); "Clear" only with one */}
+                      {open ? null : (
+                        <>
+                          <button
+                            type="button"
+                            class="plain tiny"
+                            disabled={saving || !drawable}
+                            title={drawable ? undefined : t('いまは設定できません（チームに入っていないか、同じ名前のプロファイルがこの PC に2つあります）', 'Cannot be set now (not in a team, or two profiles on this PC have this name)')}
+                            onClick={() => {
+                              setLineError(undefined)
+                              setEditing({
+                                key,
+                                week: line?.week !== undefined ? String(line.week) : '',
+                                five: line?.five !== undefined ? String(line.five) : '',
+                                from: lineText(line) ?? '',
+                                ...(linesOf(p)?.mark !== undefined ? { mark: linesOf(p)!.mark } : {}),
+                              })
+                            }}
+                          >
+                            {t('上限設定', 'Set a cap')}
+                          </button>
+                          {line ? (
+                            <>
+                              {' '}
+                              <button type="button" class="plain tiny" disabled={saving} onClick={() => void saveLines(p, null, null, linesOf(p)?.mark)}>
+                                {t('解除', 'Clear')}
+                              </button>
+                            </>
+                          ) : null}{' '}
+                        </>
+                      )}
                       <span class="dim">
-                        {g.profiles.length > 1 ? `${p.machine}: ${p.account} — ` : ''}
-                        {t('線: ', 'Line: ')}
+                        {t('使う上限: ', 'Cap: ')}
                         {lineText(line) ?? t('なし', 'none')}
                       </span>{' '}
-                      {open ? null : (
-                        <button
-                          type="button"
-                          class="plain tiny"
-                          disabled={saving || (!drawable && !line)}
-                          title={drawable ? undefined : t('チームに入ると引けます', 'Available while it is in a team')}
-                          onClick={() => {
-                            setLineError(undefined)
-                            setEditing({
-                              key,
-                              week: line?.week !== undefined ? String(line.week) : '',
-                              five: line?.five !== undefined ? String(line.five) : '',
-                              from: lineText(line) ?? '',
-                            })
-                          }}
-                        >
-                          {line ? t('変える', 'Change') : t('線を引く', 'Draw a line')}
-                        </button>
-                      )}
-                      {!drawable && !line ? <span class="dim small"> {t('（チームに入ると引けます）', '(available while in a team)')}</span> : null}
                       {open ? (
                         <span class="lineedit">
                           {/* ★ Only the windows this login has (a plan without a 5-hour window shows no 5-hour choice) */}
@@ -307,7 +375,7 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
                             type="button"
                             class="plain tiny"
                             disabled={saving || (!drawable && (editing.week !== '' || editing.five !== ''))}
-                            onClick={() => void saveLines(p, editing.week ? Number(editing.week) : null, editing.five ? Number(editing.five) : null)}
+                            onClick={() => void saveLines(p, editing.week ? Number(editing.week) : null, editing.five ? Number(editing.five) : null, editing.mark)}
                           >
                             {t('保存', 'Save')}
                           </button>
@@ -320,6 +388,17 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
                     </span>
                   )
                 })}
+              {g.profiles.some((p) => linesOf(p) && !canDraw(linesOf(p), p) && !lineOf(linesOf(p), p)) ? (
+                <>
+                  <br />
+                  <span class="dim small">
+                    {t(
+                      '使う上限は、チームに入っているプロファイルにだけ設定できます（同じ名前のプロファイルが PC に2つあるものは除く）',
+                      'A cap can be set only for a profile in a team (not when two profiles on its PC share its name)',
+                    )}
+                  </span>
+                </>
+              ) : null}
             </span>
           </div>
         ))}

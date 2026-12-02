@@ -223,11 +223,11 @@ export function lineText(limits) {
     if (value === undefined) return undefined
     const w = win(minutes)
     const over = w !== undefined && typeof w.usedPercent === 'number' && Math.round(w.usedPercent) >= value
-    return `${windowName(minutes)} ${value}%${over ? t('（超えています）', ' (over)') : ''}`
+    return `${windowName(minutes)} ${value}%${over ? t('（達しています）', ' (reached)') : ''}`
   }
   const parts = [one(10080, line.week), one(300, line.five)].filter(Boolean)
   if (parts.length === 0) return ''
-  return t(` — 人が引いた線: ${parts.join('・')}`, ` — line drawn by the human: ${parts.join(', ')}`)
+  return t(` — 人が決めた使う上限: ${parts.join('・')}`, ` — cap set by the human: ${parts.join(', ')}`)
 }
 
 /** The tool's name as shown (`claude` / `codex` / `agy`) */

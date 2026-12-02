@@ -352,8 +352,8 @@ export class AgentTransport implements Transport {
     return this.get<UsageHistoryResponse>('/usage/history')
   }
 
-  setUsageLimit(tool: UsageLimit['tool'], account: string, week: number | null, five: number | null): Promise<UsageLimitResult> {
-    return this.post<UsageLimitResult>('/usage/limit', { tool, account, week, five })
+  setUsageLimit(tool: UsageLimit['tool'], account: string, week: number | null, five: number | null, since?: string, expect?: { week?: number; five?: number } | null): Promise<UsageLimitResult> {
+    return this.post<UsageLimitResult>('/usage/limit', { tool, account, week, five, ...(since !== undefined ? { since } : {}), ...(expect !== undefined ? { expect } : {}) })
   }
 
   pushStatus(): Promise<PushStatus> {

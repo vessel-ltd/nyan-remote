@@ -165,20 +165,22 @@ Every member is reached the same way, whatever its tool (Claude, Codex or agy):
    `nyan team list` and `nyan team disband <team id>` from a plain terminal, then start /nyan-team in another Claude,
    Codex or agy session on a login with room.
 
-## 3a. Over the line the user drew — move the next work quietly
+## 3a. At or over the cap the user set — move the next work quietly
 
-The user can draw a line on a profile from the phone (for example "week 80%") while it is in your team. It is the
+The user can set a cap on a profile from the phone (for example "week 80%") while it is in your team. It is the
 user's decision made in advance, so you do **not** ask again.
 
-1. **Notice it.** A report from nyan ends with a line like `(nyan: m1's profile Codex · .codex is at week 82% (line
-   80%), over the line the human drew …)`. `nyan team status` shows each profile's line (`line drawn by the human: week
-   80% (over)`). Readings have an age: a profile can go over its line in the middle of a turn.
-2. **Let the running turn finish.** Never stop a member because of a line. Just do not give that member new work.
-3. **Give its next work to a member under its line**, the same way as §3 steps 3 and 5–8: another tool first, then
+1. **Notice it.** A report from nyan ends with a line like `(nyan: m1's profile Codex · .codex is at week 82% (cap
+   80%), at or over the cap the human set …)`. `nyan team status` shows each profile's cap (`cap set by the human: week
+   80% (reached)`). Readings have an age: a profile can reach its cap in the middle of a turn.
+2. **Let the running turn finish.** Never stop a member because of a cap. Just do not give that member new work.
+3. **Give its next work to a member under its cap, or with no cap** (a cap is judged only on a window whose
+   reading `status` shows: a member with no limits line, or a cap on a window it shows no reading for, may be at its
+   cap unseen — prefer one whose reading for that window is shown), the same way as §3 steps 3 and 5–8: another tool first, then
    another login of the same tool (not marked same login), free and reachable; one self-contained brief; one writer
    per file. No AskUserQuestion is needed for this move. Tell the user afterwards in one line (who, why, to whom).
-4. **If no member has room**, tell the user once (who is over which line, and the reset times) and wait for them.
-5. **If your own profile is over its line** (`(nyan: your own profile as the lead … over the line the human drew …)`):
+4. **If no member has room**, tell the user once (who reached which cap, and the reset times) and wait for them.
+5. **If your own profile is at or over its cap** (`(nyan: your own profile as the lead … at or over the cap the human set …)`):
    start no new work and send no new instructions. Let the members' running turns finish and read their reports.
    Then give the user one summary to hand over the lead: for each open piece of work, the brief of §3 step 6, and
    which member holds it. Then stop. Whether and when to stop is your call (finish a step that is nearly done if

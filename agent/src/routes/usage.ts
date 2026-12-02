@@ -55,7 +55,23 @@ export async function usage(): Promise<UsageResponse> {
     usage: rows,
     limits: usageLimits(),
     drawable: rows.filter((u) => oneProfile(rows, u.tool, u.account) && mayDrawLimit(u.tool, u.account)).map((u) => ({ tool: u.tool, account: u.account })),
+    mark: limitMark(),
   }
+}
+
+/** The cap the phone showed: `null`, or whole percents per window. ⚠️ Anything else is refused */
+function expectOf(v: unknown): { week?: number; five?: number } | null | undefined {
+  if (v === undefined) return undefined
+  if (v === null) return null
+  if (typeof v !== 'object' || Array.isArray(v)) throw new HttpError(400, t('expect が不正です', '`expect` is not valid.'))
+  const o = v as Record<string, unknown>
+  const out: { week?: number; five?: number } = {}
+  for (const k of ['week', 'five'] as const) {
+    if (o[k] === undefined) continue
+    if (!isLimitPercent(o[k])) throw new HttpError(400, t('expect が不正です', '`expect` is not valid.'))
+    out[k] = o[k] as number
+  }
+  return out
 }
 
 interface LimitBody {
@@ -63,6 +79,10 @@ interface LimitBody {
   account?: unknown
   week?: unknown
   five?: unknown
+  /** ★ The mark the phone read with the cap it edits (`UsageResponse.mark`). Absent (an older phone) = now */
+  since?: unknown
+  /** ★ The cap the phone showed (`null` = none). Absent (an older phone) = not checked */
+  expect?: unknown
 }
 
 /** A line from the phone: a whole percent 1–100, or `null` / absent for no line. ⚠️ Anything else is refused */
@@ -91,7 +111,14 @@ export async function usageLimitRoute(
   const five = lineOf(body.five, 'five')
   const drawing = week !== undefined || five !== undefined
   // ★ Taken before the read below: a team that ends or loses a member meanwhile makes the phone ask again (codex r2–r3)
-  const since = limitMark()
+  // ★ The phone's mark when it read the usage it edited (codex: a profile that left and rejoined between two refreshes
+  //   looked the same to the phone, and an open draft landed on the new team). Without one (an older phone), the mark
+  //   now: a team change during the read below still refuses.
+  if (body.since !== undefined && (typeof body.since !== 'string' || body.since === '' || body.since.length > 64)) {
+    throw new HttpError(400, t('since が不正です', '`since` is not valid.'))
+  }
+  const since = typeof body.since === 'string' ? body.since : limitMark()
+  const expect = expectOf(body.expect)
   if (drawing && !mayDrawLimit(tool, account)) throw new HttpError(409, notInTeamText())
   if (drawing) {
     // ★ Only this tool is read (drawing a Claude line never waits on Codex / agy review)
@@ -100,10 +127,10 @@ export async function usageLimitRoute(
       throw new HttpError(404, t('このプロファイルはこの PC にありません', 'This PC has no such profile.'))
     }
     if (!oneProfile(rows, tool, account)) {
-      throw new HttpError(409, t('同じ名前のプロファイルがこの PC に2つあるので、線を引けません。', 'Two profiles on this PC have this name, so no line can be drawn.'))
+      throw new HttpError(409, t('同じ名前のプロファイルがこの PC に2つあるので、使う上限を設定できません。', 'Two profiles on this PC have this name, so no cap can be set.'))
     }
   }
-  const res = setUsageLimit(tool, account, { ...(week !== undefined ? { week } : {}), ...(five !== undefined ? { five } : {}) }, since)
+  const res = setUsageLimit(tool, account, { ...(week !== undefined ? { week } : {}), ...(five !== undefined ? { five } : {}) }, since, expect)
   if (!res.ok) throw new HttpError(409, res.reason === 'changed' ? teamChangedText() : notInTeamText())
   console.log(
     `[usage] limit ${tool} ${JSON.stringify(account.slice(0, 80))} week=${week ?? '-'} five=${five ?? '-'} by=${actorOf(ctx.identity)}`,

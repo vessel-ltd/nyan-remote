@@ -292,7 +292,7 @@ export interface Transport {
    * ★ Set one profile's usage limit lines (`POST /usage/limit`). `null` = no line for that window; both `null` clears it.
    * ⚠️ Only on agents with the `usage-limit` feature, and only for a profile in a team there (else 409)
    */
-  setUsageLimit(tool: UsageLimit['tool'], account: string, week: number | null, five: number | null): Promise<UsageLimitResult>
+  setUsageLimit(tool: UsageLimit['tool'], account: string, week: number | null, five: number | null, since?: string, expect?: { week?: number; five?: number } | null): Promise<UsageLimitResult>
 
   /** Push: VAPID public key and this device's subscription state */
   pushStatus(): Promise<PushStatus>

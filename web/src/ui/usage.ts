@@ -190,10 +190,12 @@ export function usageCacheText(stored: string | null, key: string, reading: Mach
 export interface MachineLines {
   limits: UsageLimit[]
   drawable: Array<Pick<UsageLimit, 'tool' | 'account'>>
+  /** ★ The PC's team-change mark with this answer (sent back with a cap or a clear) */
+  mark?: string
 }
 
 /** ★ Accept an answer's lines. ⚠️ Anything not the right shape is dropped */
-export function machineLines(res: { limits?: unknown; drawable?: unknown }): MachineLines {
+export function machineLines(res: { limits?: unknown; drawable?: unknown; mark?: unknown }): MachineLines {
   const isProfile = (x: unknown): x is Pick<UsageLimit, 'tool' | 'account'> =>
     isObj(x) && (x['tool'] === 'claude' || x['tool'] === 'codex' || x['tool'] === 'agy') && isStr(x['account'])
   const isPct = (x: unknown) => x === undefined || isLimitPercent(x)
@@ -205,7 +207,8 @@ export function machineLines(res: { limits?: unknown; drawable?: unknown }): Mac
       })
     : []
   const drawable = Array.isArray(res.drawable) ? res.drawable.filter(isProfile).map((d) => ({ tool: d.tool, account: d.account })) : []
-  return { limits, drawable }
+  const mark = typeof res.mark === 'string' && res.mark.length > 0 && res.mark.length <= 64 ? res.mark : undefined
+  return { limits, drawable, ...(mark !== undefined ? { mark } : {}) }
 }
 
 /** ★ A profile's line on its machine (absent = none) */
@@ -229,7 +232,7 @@ export function windowLines(w: UsageWindow, lines: ReadonlyArray<UsageLimit | un
   return { marks, over: lines.some((l) => overLines([w], l).length > 0) }
 }
 
-/** ★ The lines of a profile in words (`週 80% · 5時間 60%`), or `undefined` */
+/** ★ A profile's cap in words (`週 80% · 5時間 60%`), or `undefined` */
 export function lineText(l: UsageLimit | undefined): string | undefined {
   if (!l) return undefined
   const parts = [l.week !== undefined ? `${windowName(10080)} ${l.week}%` : undefined, l.five !== undefined ? `${windowName(300)} ${l.five}%` : undefined]

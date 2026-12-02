@@ -115,6 +115,9 @@ test('★ lines from an answer: wrong shapes are dropped; an older agent has non
     { limits: [{ tool: 'codex', account: '.codex', week: 80 }], drawable: [{ tool: 'agy', account: 'agy' }] },
   )
   assert.deepEqual(machineLines({}), { limits: [], drawable: [] })
+  // ★ The PC's mark is kept as is (opaque); anything else is dropped
+  assert.equal(machineLines({ mark: 'a1b2c3d4e5f6.3' }).mark, 'a1b2c3d4e5f6.3')
+  for (const bad of [3, '', null, 'x'.repeat(65)]) assert.equal(machineLines({ mark: bad }).mark, undefined, String(bad))
   assert.equal(lineText({ tool: 'codex', account: '.codex', week: 80, five: 60 }), '週 80% · 5時間 60%')
   assert.equal(lineText(undefined), undefined)
 })

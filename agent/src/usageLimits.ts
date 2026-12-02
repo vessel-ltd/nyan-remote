@@ -19,6 +19,7 @@
 // ⚠️ A profile is named by its label (`.codex`, `.claude-r`). Two watched homes or profiles with one label on a PC cannot
 //    be told apart ⇒ no line is drawn for such a label (`routes/usage.ts` / codex · agy review).
 
+import { randomBytes } from 'node:crypto'
 import { t } from '../../shared/i18n.ts'
 import type { ToolUsage, UsageLimit } from '../../shared/types.ts'
 import { allTeams, onTeamsShrunk, type Team } from './team.ts'
@@ -47,6 +48,8 @@ const keyOf = (tool: string, account: string) => `${tool}\0${account}`
  *   while the route read the usage got a line nobody drew for it). Asking again is all it costs.
  */
 let shrinks = 0
+/** ★ This agent run (a restart starts the count again: a mark from before it must never match / codex · agy r3) */
+const RUN = randomBytes(6).toString('hex')
 
 /** ★ Drop the lines of profiles in no team now (called whenever a team ends or loses a member) */
 export function pruneUsageLimits(): void {
@@ -55,9 +58,9 @@ export function pruneUsageLimits(): void {
 }
 onTeamsShrunk(pruneUsageLimits)
 
-/** ★ The mark to pass to `setUsageLimit` as `since` (taken when the phone's request comes) */
-export function limitMark(): number {
-  return shrinks
+/** ★ The mark to pass to `setUsageLimit` as `since`: this run and its count of team changes */
+export function limitMark(): string {
+  return `${RUN}.${shrinks}`
 }
 
 function current(tool: Tool, account: string): UsageLimit | undefined {
@@ -89,15 +92,28 @@ export function setUsageLimit(
   tool: Tool,
   account: string,
   lines: { week?: number; five?: number },
-  /** ★ `limitMark()` when the phone's request came: refused if a team ended or lost a member since */
-  since?: number,
+  /**
+   * ★ `limitMark()` when the phone read what it edits: refused if a team ended or lost a member since — for a clear
+   *   too (codex r3: a stale phone's Clear removed the cap another phone had set for the new team)
+   */
+  since?: string,
+  /**
+   * ★ The cap the phone showed (`null` = none): refused if the cap is not that one now (codex r5: a stale phone's Clear
+   *   removed the cap another phone had just changed on the same team). Absent (an older phone) = not checked
+   */
+  expect?: { week?: number; five?: number } | null,
 ): SetLimitResult {
   const k = keyOf(tool, account)
+  if (since !== undefined && since !== limitMark()) return { ok: false, reason: 'changed' }
+  if (expect !== undefined) {
+    const now = held.get(k)
+    const same = expect === null ? now === undefined : now !== undefined && now.week === expect.week && now.five === expect.five
+    if (!same) return { ok: false, reason: 'changed' }
+  }
   if (lines.week === undefined && lines.five === undefined) {
     held.delete(k)
     return { ok: true }
   }
-  if (since !== undefined && since !== shrinks) return { ok: false, reason: 'changed' }
   if (teamsOf(tool, account).length === 0) return { ok: false, reason: 'not-in-team' }
   const limit: UsageLimit = { tool, account, ...(lines.week !== undefined ? { week: lines.week } : {}), ...(lines.five !== undefined ? { five: lines.five } : {}) }
   held.set(k, limit)
@@ -106,12 +122,12 @@ export function setUsageLimit(
 
 /** The refusal shown on the phone */
 export function notInTeamText(): string {
-  return t('線はチームに入っているプロファイルにだけ引けます。', 'A line can be drawn only for a profile in a team.')
+  return t('使う上限は、チームに入っているプロファイルにだけ設定できます。', 'A cap can be set only for a profile in a team.')
 }
 
-/** The refusal when a team changed while the line was being drawn */
+/** The refusal when a team or the cap changed since the phone read it */
 export function teamChangedText(): string {
-  return t('いまチームが変わりました。もう一度引いてください。', 'A team changed just now. Draw the line again.')
+  return t('いま使う上限かチームが変わりました。表示を確かめて、もう一度操作してください。', 'The cap or a team changed just now. Check what is shown and try once more.')
 }
 
 /** Back to nothing (tests). `teams` replaces where the teams come from */

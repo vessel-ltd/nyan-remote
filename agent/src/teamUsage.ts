@@ -24,8 +24,8 @@ function overText(over: readonly OverLine[]): string {
   return over
     .map((o) =>
       o.window === 'week'
-        ? t(`週 ${Math.round(o.usedPercent)}%（線 ${o.line}%）`, `week ${Math.round(o.usedPercent)}% (line ${o.line}%)`)
-        : t(`5時間 ${Math.round(o.usedPercent)}%（線 ${o.line}%）`, `5 hours ${Math.round(o.usedPercent)}% (line ${o.line}%)`),
+        ? t(`週 ${Math.round(o.usedPercent)}%（使う上限 ${o.line}%）`, `week ${Math.round(o.usedPercent)}% (cap ${o.line}%)`)
+        : t(`5時間 ${Math.round(o.usedPercent)}%（使う上限 ${o.line}%）`, `5 hours ${Math.round(o.usedPercent)}% (cap ${o.line}%)`),
     )
     .join(t('・', ', '))
 }
@@ -49,8 +49,8 @@ function overOf(rows: readonly ToolUsage[], tool: ToolUsage['tool'], account: st
 export function memberOverText(member: Pick<TeamMember, 'name' | 'tool' | 'account'>, over: readonly OverLine[]): string | undefined {
   if (over.length === 0) return undefined
   return t(
-    `（nyan: ${member.name} のプロファイル ${toolLabel(member.tool)}・${member.account} は ${overText(over)} で、人が引いた線を超えています。次の仕事を別のメンバーに渡すかは、あなたが判断してください）`,
-    `(nyan: ${member.name}'s profile ${toolLabel(member.tool)} · ${member.account} is at ${overText(over)}, over the line the human drew. Whether to give its next work to another member is your call.)`,
+    `（nyan: ${member.name} のプロファイル ${toolLabel(member.tool)}・${member.account} は ${overText(over)} で、人が決めた使う上限に達しています。次の仕事を別のメンバーに渡すかは、あなたが判断してください）`,
+    `(nyan: ${member.name}'s profile ${toolLabel(member.tool)} · ${member.account} is at ${overText(over)}, at or over the cap the human set. Whether to give its next work to another member is your call.)`,
   )
 }
 
@@ -58,8 +58,8 @@ export function memberOverText(member: Pick<TeamMember, 'name' | 'tool' | 'accou
 export function leadOverText(tool: ToolUsage['tool'], account: string, over: readonly OverLine[]): string | undefined {
   if (over.length === 0) return undefined
   return t(
-    `（nyan: あなた（リーダー）のプロファイル ${toolLabel(tool)}・${account} は ${overText(over)} で、人が引いた線を超えています。区切りのよいところで止まるかは、あなたが判断してください）`,
-    `(nyan: your own profile as the lead, ${toolLabel(tool)} · ${account}, is at ${overText(over)}, over the line the human drew. Whether to stop at a good point is your call.)`,
+    `（nyan: あなた（リーダー）のプロファイル ${toolLabel(tool)}・${account} は ${overText(over)} で、人が決めた使う上限に達しています。区切りのよいところで止まるかは、あなたが判断してください）`,
+    `(nyan: your own profile as the lead, ${toolLabel(tool)} · ${account}, is at ${overText(over)}, at or over the cap the human set. Whether to stop at a good point is your call.)`,
   )
 }
 

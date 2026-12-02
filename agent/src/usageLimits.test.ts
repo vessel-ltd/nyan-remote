@@ -109,6 +109,7 @@ test('★ a line asked for before a team changed is refused; asked again, it is 
   const b = teams.make(['codex', '.codex'])
   assert.deepEqual(setUsageLimit('codex', '.codex', { week: 80 }, since), { ok: false, reason: 'changed' })
   assert.equal(usageLimitFor('codex', '.codex'), undefined)
+  assert.match(limitMark(), /^[0-9a-f]{12}\.\d+$/)
   // a profile that leaves and comes back to the same team meanwhile: refused too
   since = limitMark()
   pruneUsageLimits()
@@ -205,6 +206,26 @@ test('the endpoint: a reported profile in a team, valid lines only', async (t) =
     ok: true,
     limits: [{ tool: 'codex', account: '.codex', week: 80 }],
   })
+  // ★ The phone's mark: a cap edited on a reading from before a team changed is refused (codex)
+  const before = limitMark()
+  pruneUsageLimits()
+  assert.equal(await status(usageLimitRoute(bodyCtx({ tool: 'codex', account: '.codex', week: 70, since: before }), profiles)), 409)
+  assert.equal(await status(usageLimitRoute(bodyCtx({ tool: 'codex', account: '.codex', week: 70, since: limitMark() }), profiles)), 200)
+  // ★ Any other mark is refused: one from before a restart (another run) or made up; a non-string is a bad request
+  // (another run with the same count: only the run differs)
+  const sameCount = `000000000000.${limitMark().split('.')[1]}`
+  assert.equal(await status(usageLimitRoute(bodyCtx({ tool: 'codex', account: '.codex', week: 70, since: sameCount }), profiles)), 409)
+  assert.equal(await status(usageLimitRoute(bodyCtx({ tool: 'codex', account: '.codex', week: 70, since: '' }), profiles)), 400)
+  assert.equal(await status(usageLimitRoute(bodyCtx({ tool: 'codex', account: '.codex', week: 70, since: 5 }), profiles)), 400)
+  // ★ A clear with an old mark is refused too (it would remove a cap set for the new team)
+  assert.equal(await status(usageLimitRoute(bodyCtx({ tool: 'codex', account: '.codex', week: null, since: before }), profiles)), 409)
+  assert.deepEqual(usageLimitFor('codex', '.codex'), { tool: 'codex', account: '.codex', week: 70 })
+  // ★ The cap the phone showed must be the cap now (another phone changed it meanwhile / codex r5)
+  assert.equal(await status(usageLimitRoute(bodyCtx({ tool: 'codex', account: '.codex', week: null, expect: { week: 80 } }), profiles)), 409)
+  assert.deepEqual(usageLimitFor('codex', '.codex'), { tool: 'codex', account: '.codex', week: 70 })
+  assert.equal(await status(usageLimitRoute(bodyCtx({ tool: 'codex', account: '.codex', week: 60, expect: null }), profiles)), 409)
+  assert.equal(await status(usageLimitRoute(bodyCtx({ tool: 'codex', account: '.codex', week: 60, expect: { week: 70 } }), profiles)), 200)
+  assert.equal(await status(usageLimitRoute(bodyCtx({ tool: 'codex', account: '.codex', week: 60, expect: 'x' }), profiles)), 400)
   // ★ Clearing needs neither a report nor a team
   assert.deepEqual(await usageLimitRoute(bodyCtx({ tool: 'codex', account: '.codex', week: null }), async () => []), { ok: true, limits: [] })
 })

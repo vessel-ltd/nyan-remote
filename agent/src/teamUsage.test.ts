@@ -94,6 +94,9 @@ test('the wording names the member, its profile and both numbers', () => {
   assert.match(text, /82%/)
   assert.match(text, /61%/)
   assert.equal(memberOverText(member, []), undefined)
+  // the user's cap, said as "reached" (at the cap counts), never as the plan's limit
+  assert.match(text, /使う上限 80%|cap 80%/)
+  assert.match(text, /使う上限に達しています|at or over the cap the human set/)
 })
 
 // ★ The wiring (codex · agy review: the notes were tested, the callers were not — dropping `about` stayed green).

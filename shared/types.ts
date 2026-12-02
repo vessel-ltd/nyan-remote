@@ -460,6 +460,12 @@ export interface UsageResponse {
   limits?: UsageLimit[]
   /** ★ The profiles a line can be drawn for now (in a team on this PC). Others are greyed out on the phone */
   drawable?: Array<Pick<UsageLimit, 'tool' | 'account'>>
+  /**
+   * ★ The PC's team-change mark when this was read: the phone sends it back with a cap (`since`), and the PC refuses the
+   *   cap if a team ended or lost a member since (a draft opened before the team changed is not for the new team).
+   *   Opaque: compared as is (it names the agent's run, so a restart never matches an older one)
+   */
+  mark?: string
 }
 
 /** `POST /usage/limit`'s answer */

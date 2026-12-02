@@ -474,7 +474,14 @@ a.row:active {
 }
 
 /* ★ "Waiting for an answer" (the usage panel / 2026-12-01). Colors from the variables (both themes) */
-/* ★ Usage meter (2026-12-01): a bar per window, a tick at each profile's line. Colours from the variables only */
+/* ★ Usage: a divider between logins (2026-12-01 / user: the rows ran into each other) */
+.notice > .pushrow.usagerow + .pushrow.usagerow {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  margin-top: 10px;
+}
+
+/* ★ Usage meter (2026-12-01): a bar per window, a tick at each profile's cap. Colours from the variables only */
 .usagewin {
   display: flex;
   align-items: center;
