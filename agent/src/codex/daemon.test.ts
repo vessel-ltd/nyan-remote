@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { codexSessionPrefix, nextBackoff, POLL_MS, SEND_HOLD_MS, SETTLE_MS, startCodexDaemonLine, type CodexDaemonLine, type DaemonDeps, type DaemonHooks, type SocketLook } from './daemon.ts'
+import { codexSessionPrefix, LOADED_CONFIRM_MS, nextBackoff, POLL_MS, SEND_HOLD_MS, SETTLE_MS, startCodexDaemonLine, type CodexDaemonLine, type DaemonDeps, type DaemonHooks, type SocketLook } from './daemon.ts'
 import type { StatusChange } from './threads.ts'
 import type { WsClosed, WsUdsConnection } from './wsUds.ts'
 
@@ -190,12 +190,18 @@ interface World {
   sleeps: number[]
   socket: { look: SocketLook }
   clock: { now: number }
+  /** The waits before the second list of loaded threads (`LOADED_CONFIRM_MS`) */
+  confirms: number[]
+  /** `hold`: the waits stay pending until a test releases `waiting` */
+  confirmGate: { hold: boolean; waiting: Array<() => void> }
 }
 
 /** Virtual time: `sleep` advances the clock and yields once. The socket's age advances with the clock. */
 function world(look: SocketLook = { type: 'present', ageMs: 60_000, key: 'a' }): World {
   const daemon = new FakeDaemon()
   const sleeps: number[] = []
+  const confirms: number[] = []
+  const confirmGate: { hold: boolean; waiting: Array<() => void> } = { hold: false, waiting: [] }
   const socket = { look }
   const clock = { now: 1_000_000 }
   const deps: DaemonDeps = {
@@ -209,10 +215,19 @@ function world(look: SocketLook = { type: 'present', ageMs: 60_000, key: 'a' }):
         if (signal.aborted) return resolve()
         setImmediate(resolve)
       }),
+    // ★ Beside the line (the second list of loaded threads): does not move the virtual clock, so it never shifts the
+    //   timing of what a test measures. A test that must hold it sets `gate`.
+    confirmWait: (ms, signal) =>
+      new Promise<void>((resolve) => {
+        confirms.push(ms)
+        if (signal.aborted) return resolve()
+        if (confirmGate.hold) confirmGate.waiting.push(resolve)
+        else setImmediate(resolve)
+      }),
     now: () => clock.now,
     random: () => 1,
   }
-  return { deps, daemon, sleeps, socket, clock }
+  return { deps, daemon, sleeps, socket, clock, confirms, confirmGate }
 }
 
 async function until(cond: () => boolean, what: string): Promise<void> {
@@ -239,6 +254,8 @@ type TestHooks = {
   offerFileChange?: DaemonHooks['offerFileChange']
   closed?: string[]
   snapshots?: Array<{ prefix: string; loaded: string[] }>
+  /** `onLoadedConfirmed` (teams) */
+  confirmed?: Array<{ prefix: string; loaded: string[] }>
 }
 
 function start(w: World, hooks: TestHooks = {}) {
@@ -266,6 +283,9 @@ function startLine(w: World, hooks: TestHooks = {}, rpcTimeoutMs?: number, histo
       ...(hooks.closed ? { onClosed: (id: string) => hooks.closed!.push(id) } : {}),
       ...(hooks.snapshots
         ? { onLoadedSnapshot: (prefix: string, loaded: ReadonlySet<string>) => hooks.snapshots!.push({ prefix, loaded: [...loaded].sort() }) }
+        : {}),
+      ...(hooks.confirmed
+        ? { onLoadedConfirmed: (prefix: string, loaded: ReadonlySet<string>) => hooks.confirmed!.push({ prefix, loaded: [...loaded].sort() }) }
         : {}),
     },
   })
@@ -1648,6 +1668,89 @@ test('★ a complete list of loaded threads is told on every connect, so a threa
   await until(() => lists(u) >= 1, 'the list')
   for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r))
   assert.deepEqual(none, [])
+})
+
+test('★★ a restarted daemon: threads its TUIs re-attach after our first list do not end teams (measured 2026-12-02: the 0.173 auto-update ended a team whose Codex lead was alive)', async () => {
+  const w = world()
+  w.daemon.threads.set('t1', thread('t1'))
+  w.daemon.threads.set('t2', thread('t2'))
+  const snapshots: Array<{ prefix: string; loaded: string[] }> = []
+  const confirmed: Array<{ prefix: string; loaded: string[] }> = []
+  const line = start(w, { snapshots, confirmed })
+  await until(() => confirmed.length === 1, 'the later list')
+  assert.deepEqual(w.confirms, [LOADED_CONFIRM_MS], 'decided only after the wait')
+  assert.ok(LOADED_CONFIRM_MS > 120_000, 'longer than the TUI reconnect budget (120 s in codex 0.172)')
+  const prefix = line.sessionIdOf('')
+  const all = [line.sessionIdOf('t1'), line.sessionIdOf('t2')]
+  assert.deepEqual(confirmed[0], { prefix, loaded: all })
+
+  // The daemon restarts: it lists nothing until each TUI re-attaches its thread
+  w.confirmGate.hold = true
+  const saved = new Map(w.daemon.threads)
+  w.daemon.threads.clear()
+  w.daemon.drop()
+  await until(() => w.confirms.length === 2, 'the reconnect waits before deciding')
+  await until(() => snapshots.length === 2, 'the first list after the reconnect')
+  // ★ Auto-approve keeps deciding from the first list (codex review, high: kept wrongly, a reopened thread approves on an old grant)
+  assert.deepEqual(snapshots[1], { prefix, loaded: [] })
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
+  assert.equal(confirmed.length, 1, '⚠️ teams: nothing is decided from the first list after a connect')
+  for (const [k, v] of saved) w.daemon.threads.set(k, v)
+  for (const r of w.confirmGate.waiting.splice(0)) r()
+  await until(() => confirmed.length === 2, 'the later list')
+  assert.deepEqual(confirmed[1], { prefix, loaded: all })
+
+  // ⚠️ A line that dropped during the wait says nothing (only the next line's own later list does)
+  w.daemon.drop()
+  await until(() => w.confirms.length === 3, 'the next connect waits')
+  const stale = w.confirmGate.waiting.splice(0)
+  w.daemon.threads.delete('t1')
+  w.daemon.drop()
+  await until(() => w.confirms.length === 4, 'and the one after it')
+  for (const r of stale) r()
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
+  assert.equal(confirmed.length, 2, 'the dropped line told nothing')
+  for (const r of w.confirmGate.waiting.splice(0)) r()
+  await until(() => confirmed.length === 3, 'the live line tells')
+  assert.deepEqual(confirmed[2], { prefix, loaded: [line.sessionIdOf('t2')] }, 'a thread still absent after the wait is closed')
+  line.stop()
+  await line.done
+})
+
+test('★ the later list: a line that drops while it reads tells nothing; an incomplete one is tried again after the wait (codex review)', async () => {
+  const w = world()
+  w.daemon.threads.set('t1', thread('t1'))
+  const confirmed: Array<{ prefix: string; loaded: string[] }> = []
+  w.confirmGate.hold = true
+  const line = start(w, { confirmed })
+  await until(() => w.confirms.length === 1, 'the wait')
+  // The daemon now lists t2 (new to us, so it is read) and no longer t1; the read is held and the line drops meanwhile
+  w.daemon.threads.delete('t1')
+  w.daemon.threads.set('t2', thread('t2'))
+  let release: () => void = () => undefined
+  w.daemon.readGate = new Promise<void>((r) => (release = r))
+  for (const r of w.confirmGate.waiting.splice(0)) r()
+  await until(() => w.daemon.methods().filter((m) => m === 'thread/read').length >= 2, 'the read of t2')
+  w.daemon.drop()
+  release()
+  w.daemon.readGate = Promise.resolve()
+  for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r))
+  assert.deepEqual(confirmed, [], '⚠️ the dropped line ended nothing, though its last page came')
+
+  // ★ An incomplete later list: tried again after the same wait, on the same line
+  await until(() => w.confirms.length === 2, 'the reconnect waits')
+  w.daemon.stuckCursor = true
+  w.daemon.pageSize = 0
+  for (const r of w.confirmGate.waiting.splice(0)) r()
+  await until(() => w.confirms.length === 3, 'waits again after an incomplete list')
+  assert.deepEqual(confirmed, [])
+  w.daemon.stuckCursor = false
+  w.daemon.pageSize = 100
+  for (const r of w.confirmGate.waiting.splice(0)) r()
+  await until(() => confirmed.length === 1, 'then tells')
+  assert.deepEqual(confirmed[0], { prefix: line.sessionIdOf(''), loaded: [line.sessionIdOf('t2')] })
+  line.stop()
+  await line.done
 })
 
 // ── stop (turn/interrupt / 2026-11-15) ─────────────────────────────────────────────────────────────────────────

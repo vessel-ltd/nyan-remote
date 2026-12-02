@@ -2224,8 +2224,10 @@ export async function sweepTeamsNow(now = Date.now()): Promise<void> {
 }
 
 /**
- * ★ A Codex home's complete list of loaded threads (`onLoadedSnapshot`, after each (re)connect): its members that are
+ * ★ A Codex home's complete list of loaded threads (`onLoadedConfirmed`, after each (re)connect): its members that are
  *   not in it have closed while nobody listened ⇒ they leave their team. ⚠️ Only from a complete list, per home.
+ *   ⚠️⚠️ The list is a later one, `LOADED_CONFIRM_MS` after the connect (`daemon.ts`): a restarted daemon lists a TUI's
+ *   thread only once the TUI re-attaches it (2026-12-02: the first list ended a team whose Codex lead was alive).
  */
 export function codexSnapshot(prefix: string, loaded: ReadonlySet<string>): void {
   // ★ Last words still waiting for a lead of a team already gone, whose thread is not loaded: nobody to read them

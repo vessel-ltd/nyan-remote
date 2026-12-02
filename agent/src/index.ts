@@ -322,9 +322,10 @@ async function main(): Promise<void> {
             .catch(() => undefined)
         },
         // ★ Threads that closed while nobody listened (line down, agent off): their entries end too
+        // ★★ Teams: from the later list (`LOADED_CONFIRM_MS`): a restarted daemon lists a live TUI's thread only once
+        //    it re-attaches (2026-12-02: the first list ended a team whose Codex lead was alive)
+        onLoadedConfirmed: (prefix, loaded) => codexSnapshot(prefix, loaded),
         onLoadedSnapshot: (prefix, loaded) => {
-          // ★ Teams: Codex members that closed while nobody listened leave their team (`teamHooks.ts`)
-          codexSnapshot(prefix, loaded)
           void endCodexAutoApproveOutside(prefix, loaded)
             .then((r) => {
               if (r.ended > 0) broadcast({ type: 'sessions-changed', at: new Date().toISOString() })

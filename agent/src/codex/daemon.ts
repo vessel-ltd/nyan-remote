@@ -43,6 +43,14 @@ const BACKOFF_MAX_MS = 60_000
 /** The line must have stayed up this long for the backoff to start over */
 const SETTLED_MS = 30_000
 /**
+ * ★★ After a connect, a team ends a Codex lead or member only from a **later** complete list, taken this long after the
+ * connect (`onLoadedConfirmed`). Measured 2026-12-02 (0.172 → 0.173 auto-update): a restarted daemon lists no thread
+ * until the TUIs re-attach theirs (1–4 s after it was ready), and our first list fell in between — a team lost its live
+ * Codex lead, another two live members. ⚠️ A daemon restart is not a thread close. Longer than the TUI's own reconnect
+ * budget (120 s in codex 0.172's `tui/src/app/reconnect.rs` / codex review).
+ */
+export const LOADED_CONFIRM_MS = 150_000
+/**
  * After a `turn/start` was taken (or may have been), no second send goes to that thread until its status moves or
  * this long passes (codex review, high #3). Longer than an RPC timeout.
  */
@@ -88,6 +96,11 @@ export interface DaemonDeps {
   connect(path: string, onMessage: (text: string) => void): Promise<WsUdsConnection>
   /** Resolves after `ms`, or early when `signal` aborts */
   sleep(ms: number, signal: AbortSignal): Promise<void>
+  /**
+   * ★ The wait before the later list of loaded threads (`LOADED_CONFIRM_MS`); it runs beside the line, not in its
+   * loop. Absent ⇒ `sleep`. (Tests give one that does not move their virtual clock.)
+   */
+  confirmWait?(ms: number, signal: AbortSignal): Promise<void>
   now(): number
   /** 0 ≤ x < 1 */
   random(): number
@@ -153,6 +166,13 @@ export interface DaemonHooks {
    * ⚠️ Only from a complete list (a partial one would end threads that are open).
    */
   onLoadedSnapshot?: (prefix: string, loaded: ReadonlySet<string>) => void
+  /**
+   * ★★ The same, from a complete list taken `LOADED_CONFIRM_MS` after the connect on the same line (tried again, after
+   * the same wait, while that line lives and its list is incomplete). For what must not end a live thread: teams.
+   * ⚠️⚠️ Auto-approve stays on `onLoadedSnapshot` (codex review, high): ending it wrongly only sends an approval to the
+   * phone, keeping it wrongly lets a thread reopened within the wait approve on an old grant.
+   */
+  onLoadedConfirmed?: (prefix: string, loaded: ReadonlySet<string>) => void
   /** The line has connected (initialized) to the daemon — each time, reconnects included */
   onConnected?: () => void
   /** ★ A request of ours was accepted: its replay-stable origin (`origin.ts`), before any card (teams / r3 high #3) */
@@ -624,7 +644,15 @@ export function startCodexDaemonLine(opts: DaemonOptions): CodexDaemonLine {
     for (const t of early) rpc.receive(t)
 
     const live = rpc
-    void conn.closed.then((why) => live.fail(why.reason))
+    /**
+     * ★ Set before the pending calls fail (a list that failed with the line must not look like a live one's).
+     * (Kept though no test fails without it: today the loop clears `liveRpc` first, by microtask order alone.)
+     */
+    let over = false
+    void conn.closed.then((why) => {
+      over = true
+      live.fail(why.reason)
+    })
 
     const init: RpcResult = await live.call('initialize', {
       clientInfo: { name: opts.clientName, title: null, version: opts.clientVersion },
@@ -644,28 +672,38 @@ export function startCodexDaemonLine(opts: DaemonOptions): CodexDaemonLine {
     liveRpc = live
 
     // Snapshot. ⚠️ Notifications that arrive meanwhile are applied as they come; a thread read twice is the same row.
-    let cursor: string | null = null
-    let seen = 0
-    /** ★ The whole list was read (every page, under the bounds) */
-    let complete = false
-    /** The thread ids the list named (read or not) */
-    const listed = new Set<string>()
-    for (let page = 0; page < MAX_PAGES && seen < MAX_THREADS; page++) {
-      const res: RpcResult = await live.call('thread/loaded/list', cursor === null ? {} : { cursor })
-      if (!res.ok || !isObject(res.result) || !Array.isArray(res.result.data)) break
-      for (const id of res.result.data) {
-        if (typeof id !== 'string' || seen >= MAX_THREADS) continue
-        seen++
-        listed.add(id)
-        if (!book.has(id)) await readThread(live, id)
+    const listLoaded = async (): Promise<{ listed: Set<string>; complete: boolean }> => {
+      let cursor: string | null = null
+      let seen = 0
+      /** ★ The whole list was read (every page, under the bounds) */
+      let complete = false
+      /** The thread ids the list named (read or not) */
+      const listed = new Set<string>()
+      for (let page = 0; page < MAX_PAGES && seen < MAX_THREADS; page++) {
+        const res: RpcResult = await live.call('thread/loaded/list', cursor === null ? {} : { cursor })
+        if (!res.ok || !isObject(res.result) || !Array.isArray(res.result.data)) break
+        for (const id of res.result.data) {
+          if (typeof id !== 'string' || seen >= MAX_THREADS) continue
+          seen++
+          listed.add(id)
+          if (!book.has(id)) await readThread(live, id)
+        }
+        const next: unknown = res.result.nextCursor
+        if (typeof next !== 'string' || next === '') {
+          complete = seen < MAX_THREADS
+          break
+        }
+        if (next === cursor) break
+        cursor = next
       }
-      const next: unknown = res.result.nextCursor
-      if (typeof next !== 'string' || next === '') {
-        complete = seen < MAX_THREADS
-        break
-      }
-      if (next === cursor) break
-      cursor = next
+      return { listed, complete }
+    }
+    const { listed, complete } = await listLoaded()
+    /** The row ids of a list, with the threads that became rows meanwhile (the list may predate them) */
+    const loadedNow = (ids: ReadonlySet<string>): Set<string> => {
+      const loaded = new Set<string>([...ids].map((id) => idPrefix + id))
+      for (const r of book.rows(rowsCtx)) loaded.add(r.sessionId)
+      return loaded
     }
     // ★ File-change lookups of threads that stopped waiting (or closed) while the line was down: no status change will
     //   come for them on this connection (codex review 2026-11-16, round 2, medium). Pruned only from a complete
@@ -682,9 +720,27 @@ export function startCodexDaemonLine(opts: DaemonOptions): CodexDaemonLine {
         if (gone) forgetDiffs(threadId)
       }
       // ⚠️ The threads that became rows during the snapshot count as loaded too (the list may predate them)
-      const loaded = new Set<string>([...listed].map((id) => idPrefix + id))
-      for (const r of book.rows(rowsCtx)) loaded.add(r.sessionId)
-      hooks.onLoadedSnapshot?.(idPrefix, loaded)
+      hooks.onLoadedSnapshot?.(idPrefix, loadedNow(listed))
+    }
+    // ★★ Teams: from a later complete list on this same line (`LOADED_CONFIRM_MS`), not from the first.
+    //    ⚠️ Only while this line lives: a line that dropped or stopped says nothing — also when it went during the list
+    //    (codex review, high: the last page came, a read failed with the line, the list still looked complete).
+    //    ⚠️ An incomplete list is tried again after the same wait (codex review, medium: one timeout left a closed
+    //    lead's team on for as long as the line lived).
+    if (liveRpc === live && hooks.onLoadedConfirmed) {
+      const onConfirmed = hooks.onLoadedConfirmed
+      const lives = (): boolean => !over && !abort.signal.aborted && liveRpc === live
+      void (async () => {
+        while (lives()) {
+          await (deps.confirmWait ?? deps.sleep)(LOADED_CONFIRM_MS, abort.signal)
+          if (!lives()) return
+          const again = await listLoaded()
+          if (!lives()) return
+          if (!again.complete) continue
+          onConfirmed(idPrefix, loadedNow(again.listed))
+          return
+        }
+      })().catch(() => undefined)
     }
     hooks.onChange?.()
     // ★ A reconnect: a "needs you" that could not be sent while the line was down has no status change to carry it
