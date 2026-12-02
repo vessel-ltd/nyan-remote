@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { codexSessionPrefix, LOADED_CONFIRM_MS, nextBackoff, POLL_MS, SEND_HOLD_MS, SETTLE_MS, startCodexDaemonLine, type CodexDaemonLine, type DaemonDeps, type DaemonHooks, type SocketLook } from './daemon.ts'
+import { codexSessionPrefix, LIST_RETRY_MS, nextBackoff, POLL_MS, SEND_HOLD_MS, SETTLE_MS, startCodexDaemonLine, type CodexDaemonLine, type DaemonDeps, type DaemonHooks, type SocketLook } from './daemon.ts'
 import type { StatusChange } from './threads.ts'
 import type { WsClosed, WsUdsConnection } from './wsUds.ts'
 
@@ -190,18 +190,12 @@ interface World {
   sleeps: number[]
   socket: { look: SocketLook }
   clock: { now: number }
-  /** The waits before the second list of loaded threads (`LOADED_CONFIRM_MS`) */
-  confirms: number[]
-  /** `hold`: the waits stay pending until a test releases `waiting` */
-  confirmGate: { hold: boolean; waiting: Array<() => void> }
 }
 
 /** Virtual time: `sleep` advances the clock and yields once. The socket's age advances with the clock. */
 function world(look: SocketLook = { type: 'present', ageMs: 60_000, key: 'a' }): World {
   const daemon = new FakeDaemon()
   const sleeps: number[] = []
-  const confirms: number[] = []
-  const confirmGate: { hold: boolean; waiting: Array<() => void> } = { hold: false, waiting: [] }
   const socket = { look }
   const clock = { now: 1_000_000 }
   const deps: DaemonDeps = {
@@ -215,19 +209,10 @@ function world(look: SocketLook = { type: 'present', ageMs: 60_000, key: 'a' }):
         if (signal.aborted) return resolve()
         setImmediate(resolve)
       }),
-    // ★ Beside the line (the second list of loaded threads): does not move the virtual clock, so it never shifts the
-    //   timing of what a test measures. A test that must hold it sets `gate`.
-    confirmWait: (ms, signal) =>
-      new Promise<void>((resolve) => {
-        confirms.push(ms)
-        if (signal.aborted) return resolve()
-        if (confirmGate.hold) confirmGate.waiting.push(resolve)
-        else setImmediate(resolve)
-      }),
     now: () => clock.now,
     random: () => 1,
   }
-  return { deps, daemon, sleeps, socket, clock, confirms, confirmGate }
+  return { deps, daemon, sleeps, socket, clock }
 }
 
 async function until(cond: () => boolean, what: string): Promise<void> {
@@ -253,10 +238,11 @@ type TestHooks = {
   askQuestion?: DaemonHooks['askQuestion']
   offerFileChange?: DaemonHooks['offerFileChange']
   closed?: string[]
-  snapshots?: Array<{ prefix: string; loaded: string[] }>
-  /** `onLoadedConfirmed` (teams) */
-  confirmed?: Array<{ prefix: string; loaded: string[] }>
+  snapshots?: Snapshot[]
 }
+
+/** `onLoadedSnapshot`, as told */
+type Snapshot = { prefix: string; loaded: string[]; closed: string[] }
 
 function start(w: World, hooks: TestHooks = {}) {
   const line = startLine(w, hooks)
@@ -282,10 +268,10 @@ function startLine(w: World, hooks: TestHooks = {}, rpcTimeoutMs?: number, histo
       ...(hooks.offerFileChange ? { offerFileChange: hooks.offerFileChange } : {}),
       ...(hooks.closed ? { onClosed: (id: string) => hooks.closed!.push(id) } : {}),
       ...(hooks.snapshots
-        ? { onLoadedSnapshot: (prefix: string, loaded: ReadonlySet<string>) => hooks.snapshots!.push({ prefix, loaded: [...loaded].sort() }) }
-        : {}),
-      ...(hooks.confirmed
-        ? { onLoadedConfirmed: (prefix: string, loaded: ReadonlySet<string>) => hooks.confirmed!.push({ prefix, loaded: [...loaded].sort() }) }
+        ? {
+            onLoadedSnapshot: (prefix: string, loaded: ReadonlySet<string>, closed: ReadonlySet<string>) =>
+              hooks.snapshots!.push({ prefix, loaded: [...loaded].sort(), closed: [...closed].sort() }),
+          }
         : {}),
     },
   })
@@ -1089,7 +1075,10 @@ test('a cursor that does not advance ends the snapshot at once (not after the pa
   await until(() => w.daemon.methods().filter((m) => m === 'thread/loaded/list').length >= 2, 'two pages')
   await new Promise((r) => setImmediate(r))
   await new Promise((r) => setImmediate(r))
-  assert.equal(w.daemon.methods().filter((m) => m === 'thread/loaded/list').length, 2)
+  // ★ Each read stops after the second page; reads are tried again only after `LIST_RETRY_MS`
+  const pages = w.daemon.methods().filter((m) => m === 'thread/loaded/list').length
+  const reads = w.sleeps.filter((ms) => ms === LIST_RETRY_MS).length + 1
+  assert.ok(pages <= 2 * reads, `${pages} pages in ${reads} reads`)
   line.stop()
   await line.done
 })
@@ -1357,6 +1346,27 @@ test('★ a reconnect tells the notifier about threads that still wait (medium #
   w.daemon.drop()
   await until(() => lists(w) >= 2 && line.rows().length === 2, 'the reconnect')
   await until(() => changes.length === 1, 'the standing state')
+  const c = changes[0]!
+  assert.equal(c.type === 'changed' && c.thread.id, 't1')
+  assert.equal(c.type === 'changed' && c.to, 'waiting')
+  line.stop()
+  await line.done
+})
+
+test('★ a reconnect whose list is read again tells the threads that read brought back (codex review r7, medium)', async () => {
+  const w = world()
+  w.daemon.threads.set('t1', thread('t1'))
+  const changes: StatusChange[] = []
+  const line = start(w, { changes })
+  await until(() => line.rows().length === 1, 'the snapshot')
+  // t1 begins to wait while the line is down; the reconnect's first list stops half-way
+  w.daemon.threads.set('t1', thread('t1', { status: WAITING }))
+  w.daemon.stuckCursor = true
+  w.daemon.drop()
+  await until(() => lists(w) >= 3, 'the incomplete list')
+  assert.equal(changes.length, 0)
+  w.daemon.stuckCursor = false
+  await until(() => changes.length === 1, 'told after the list read again')
   const c = changes[0]!
   assert.equal(c.type === 'changed' && c.thread.id, 't1')
   assert.equal(c.type === 'changed' && c.to, 'waiting')
@@ -1648,107 +1658,181 @@ test('★ a complete list of loaded threads is told on every connect, so a threa
   const w = world()
   w.daemon.threads.set('t1', thread('t1'))
   w.daemon.threads.set('t2', thread('t2'))
-  const snapshots: Array<{ prefix: string; loaded: string[] }> = []
+  const snapshots: Snapshot[] = []
   const line = start(w, { snapshots })
   await until(() => snapshots.length === 1, 'the first snapshot')
   const prefix = line.sessionIdOf('')
-  assert.deepEqual(snapshots[0], { prefix, loaded: [line.sessionIdOf('t1'), line.sessionIdOf('t2')] })
+  assert.deepEqual(snapshots[0], { prefix, loaded: [line.sessionIdOf('t1'), line.sessionIdOf('t2')], closed: [] })
   // t1 closes while the line is down: no `thread/closed` reaches us, the next complete list says it
   w.daemon.drop()
   w.daemon.threads.delete('t1')
   await until(() => snapshots.length === 2, 'the snapshot after the reconnect')
-  assert.deepEqual(snapshots[1], { prefix, loaded: [line.sessionIdOf('t2')] })
+  assert.deepEqual(snapshots[1], { prefix, loaded: [line.sessionIdOf('t2')], closed: [line.sessionIdOf('t1')] })
 
   // ⚠️ An incomplete list says nothing (it would end threads that are open)
   const u = world()
   u.daemon.threads.set('t1', thread('t1'))
   u.daemon.stuckCursor = true
-  const none: Array<{ prefix: string; loaded: string[] }> = []
+  const none: Snapshot[] = []
   start(u, { snapshots: none })
   await until(() => lists(u) >= 1, 'the list')
   for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r))
   assert.deepEqual(none, [])
 })
 
-test('★★ a restarted daemon: threads its TUIs re-attach after our first list do not end teams (measured 2026-12-02: the 0.173 auto-update ended a team whose Codex lead was alive)', async () => {
+test('★★ closedHere: only threads seen loaded on this same daemon (2026-12-02: a restarted daemon lists a TUI\'s thread only once the TUI re-attaches it)', async () => {
   const w = world()
   w.daemon.threads.set('t1', thread('t1'))
   w.daemon.threads.set('t2', thread('t2'))
-  const snapshots: Array<{ prefix: string; loaded: string[] }> = []
-  const confirmed: Array<{ prefix: string; loaded: string[] }> = []
-  const line = start(w, { snapshots, confirmed })
-  await until(() => confirmed.length === 1, 'the later list')
-  assert.deepEqual(w.confirms, [LOADED_CONFIRM_MS], 'decided only after the wait')
-  assert.ok(LOADED_CONFIRM_MS > 120_000, 'longer than the TUI reconnect budget (120 s in codex 0.172)')
-  const prefix = line.sessionIdOf('')
-  const all = [line.sessionIdOf('t1'), line.sessionIdOf('t2')]
-  assert.deepEqual(confirmed[0], { prefix, loaded: all })
-
-  // The daemon restarts: it lists nothing until each TUI re-attaches its thread
-  w.confirmGate.hold = true
-  const saved = new Map(w.daemon.threads)
-  w.daemon.threads.clear()
-  w.daemon.drop()
-  await until(() => w.confirms.length === 2, 'the reconnect waits before deciding')
-  await until(() => snapshots.length === 2, 'the first list after the reconnect')
-  // ★ Auto-approve keeps deciding from the first list (codex review, high: kept wrongly, a reopened thread approves on an old grant)
-  assert.deepEqual(snapshots[1], { prefix, loaded: [] })
-  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
-  assert.equal(confirmed.length, 1, '⚠️ teams: nothing is decided from the first list after a connect')
-  for (const [k, v] of saved) w.daemon.threads.set(k, v)
-  for (const r of w.confirmGate.waiting.splice(0)) r()
-  await until(() => confirmed.length === 2, 'the later list')
-  assert.deepEqual(confirmed[1], { prefix, loaded: all })
-
-  // ⚠️ A line that dropped during the wait says nothing (only the next line's own later list does)
-  w.daemon.drop()
-  await until(() => w.confirms.length === 3, 'the next connect waits')
-  const stale = w.confirmGate.waiting.splice(0)
+  const snapshots: Snapshot[] = []
+  const line = start(w, { snapshots })
+  const id = (t: string): string => line.sessionIdOf(t)
+  await until(() => snapshots.length === 1, 'the first list')
   w.daemon.threads.delete('t1')
   w.daemon.drop()
-  await until(() => w.confirms.length === 4, 'and the one after it')
-  for (const r of stale) r()
-  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
-  assert.equal(confirmed.length, 2, 'the dropped line told nothing')
-  for (const r of w.confirmGate.waiting.splice(0)) r()
-  await until(() => confirmed.length === 3, 'the live line tells')
-  assert.deepEqual(confirmed[2], { prefix, loaded: [line.sessionIdOf('t2')] }, 'a thread still absent after the wait is closed')
+  await until(() => snapshots.length === 2, 'a reconnect to the same daemon')
+  assert.deepEqual(snapshots[1]!.closed, [id('t1')], 'seen here, gone now: closed')
+
+  // The daemon restarts (a new socket): it lists nothing until each TUI re-attaches its thread
+  w.daemon.threads.clear()
+  w.socket.look = { type: 'present', ageMs: 60_000, key: 'b' }
+  w.daemon.drop()
+  await until(() => snapshots.length === 3, 'the first list of the restarted daemon')
+  assert.deepEqual(snapshots[2], { prefix: id(''), loaded: [], closed: [] }, 't2 was never seen on this daemon')
+  // t2 is re-attached (seen), then closes while the line is down: closed
+  w.daemon.threads.set('t2', thread('t2'))
+  w.daemon.notify('thread/started', { thread: thread('t2') })
+  await until(() => line.rows().length === 1, 'the row')
+  w.daemon.threads.delete('t2')
+  w.daemon.drop()
+  await until(() => snapshots.length === 4, 'the next list')
+  assert.deepEqual(snapshots[3]!.closed, [id('t2')])
+  // ★ Told once (forgotten after)
+  w.daemon.drop()
+  await until(() => snapshots.length === 5, 'and the next')
+  assert.deepEqual(snapshots[4]!.closed, [])
+
+  // ⚠️ Another restart whose lists stay incomplete for a while: a thread re-attached meanwhile is seen here all the same
+  w.socket.look = { type: 'present', ageMs: 60_000, key: 'c' }
+  w.daemon.stuckCursor = true
+  const before = lists(w)
+  w.daemon.drop()
+  await until(() => lists(w) > before, 'the incomplete list')
+  w.daemon.threads.set('t3', thread('t3'))
+  w.daemon.notify('thread/started', { thread: thread('t3') })
+  await until(() => line.rows().length === 1, 't3 re-attached')
+  // t3 closes while the line is down; the next list is complete
+  w.daemon.threads.delete('t3')
+  w.daemon.stuckCursor = false
+  w.daemon.drop()
+  await until(() => snapshots.length === 6, 'a complete list of that daemon')
+  assert.deepEqual(snapshots[5], { prefix: id(''), loaded: [], closed: [id('t3')] })
   line.stop()
   await line.done
 })
 
-test('★ the later list: a line that drops while it reads tells nothing; an incomplete one is tried again after the wait (codex review)', async () => {
+test('★ a close of a thread seen loaded here but not a row (its read failed) is told (codex review r5, high)', async () => {
   const w = world()
-  w.daemon.threads.set('t1', thread('t1'))
-  const confirmed: Array<{ prefix: string; loaded: string[] }> = []
-  w.confirmGate.hold = true
-  const line = start(w, { confirmed })
-  await until(() => w.confirms.length === 1, 'the wait')
-  // The daemon now lists t2 (new to us, so it is read) and no longer t1; the read is held and the line drops meanwhile
-  w.daemon.threads.delete('t1')
-  w.daemon.threads.set('t2', thread('t2'))
+  const closed: string[] = []
+  const line = start(w, { closed })
+  await until(() => lists(w) >= 1, 'the list')
+  // A status for a thread we do not know: it is read, and the read finds nothing
+  w.daemon.notify('thread/status/changed', { threadId: 'tx', status: { type: 'idle' } })
+  await until(() => w.daemon.methods().includes('thread/read'), 'the read')
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r))
+  assert.equal(line.rows().length, 0)
+  w.daemon.notify('thread/closed', { threadId: 'tx' })
+  await until(() => closed.length === 1, 'the close')
+  assert.deepEqual(closed, [line.sessionIdOf('tx')])
+  // ⚠️ An id never seen here ends nothing
+  w.daemon.notify('thread/closed', { threadId: 'never' })
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r))
+  assert.deepEqual(closed, [line.sessionIdOf('tx')])
+  line.stop()
+  await line.done
+})
+
+test('★ a thread seen only after the list began is not told closed, though the list and the rows lack it (codex review r6, high: a lead re-attaching during the list)', async () => {
+  const w = world()
+  w.daemon.threads.set('t0', thread('t0'))
+  const snapshots: Snapshot[] = []
+  const line = start(w, { snapshots })
+  await until(() => snapshots.length === 1, 'the first list')
+  // The list's read of t0 is held; meanwhile a status for `lead` comes (its read finds nothing yet)
   let release: () => void = () => undefined
   w.daemon.readGate = new Promise<void>((r) => (release = r))
-  for (const r of w.confirmGate.waiting.splice(0)) r()
-  await until(() => w.daemon.methods().filter((m) => m === 'thread/read').length >= 2, 'the read of t2')
+  w.daemon.drop()
+  await until(() => w.daemon.methods().filter((m) => m === 'thread/read').length >= 2, 'the list reads t0 again')
+  w.daemon.notify('thread/status/changed', { threadId: 'lead', status: { type: 'idle' } })
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r))
+  release()
+  w.daemon.readGate = Promise.resolve()
+  await until(() => snapshots.length === 2, 'the list')
+  assert.deepEqual(snapshots[1]!.closed, [])
+  // ★ Seen before the next list began: now it is told (it never became loaded in a way the list shows)
+  w.daemon.drop()
+  await until(() => snapshots.length === 3, 'the next list')
+  assert.deepEqual(snapshots[2]!.closed, [line.sessionIdOf('lead')])
+  line.stop()
+  await line.done
+})
+
+test('★ unloaded (status notLoaded), seen loaded here, not a row: told closed (codex review r6, medium: archiving unloaded it this way)', async () => {
+  const w = world()
+  const closed: string[] = []
+  const line = start(w, { closed })
+  await until(() => lists(w) >= 1, 'the list')
+  w.daemon.notify('thread/status/changed', { threadId: 'tx', status: { type: 'idle' } })
+  await until(() => w.daemon.methods().includes('thread/read'), 'the read')
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r))
+  w.daemon.notify('thread/status/changed', { threadId: 'tx', status: { type: 'notLoaded' } })
+  await until(() => closed.length === 1, 'the close')
+  assert.deepEqual(closed, [line.sessionIdOf('tx')])
+  w.daemon.notify('thread/status/changed', { threadId: 'never', status: { type: 'notLoaded' } })
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r))
+  assert.equal(closed.length, 1, 'an id never seen here ends nothing')
+  line.stop()
+  await line.done
+})
+
+test('★★ an incomplete list is read again on the same line until it is complete (codex review 2026-12-02, high: a lead closed meanwhile kept its team for as long as the line lived)', async () => {
+  const w = world()
+  w.daemon.threads.set('t1', thread('t1'))
+  const snapshots: Snapshot[] = []
+  const line = start(w, { snapshots })
+  await until(() => snapshots.length === 1, 'the first list')
+  // The same daemon; t1 closed while the line was down; the reconnect's list stops half-way
+  w.daemon.threads.delete('t1')
+  w.daemon.stuckCursor = true
+  w.daemon.drop()
+  await until(() => lists(w) >= 3, 'the list, read again')
+  assert.equal(snapshots.length, 1, 'nothing from an incomplete list')
+  assert.ok(w.sleeps.includes(LIST_RETRY_MS))
+  const connects = w.daemon.methods().filter((m) => m === 'initialize').length
+  w.daemon.stuckCursor = false
+  await until(() => snapshots.length === 2, 'the complete one')
+  assert.deepEqual(snapshots[1], { prefix: line.sessionIdOf(''), loaded: [], closed: [line.sessionIdOf('t1')] })
+  assert.equal(w.daemon.methods().filter((m) => m === 'initialize').length, connects, 'on the same line')
+  line.stop()
+  await line.done
+})
+
+test('★ a line that drops while its list reads tells nothing, though the last page came (codex review, high)', async () => {
+  const w = world()
+  w.daemon.threads.set('t1', thread('t1'))
+  w.daemon.threads.set('t2', thread('t2'))
+  const snapshots: Snapshot[] = []
+  let release: () => void = () => undefined
+  w.daemon.readGate = new Promise<void>((r) => (release = r))
+  const line = start(w, { snapshots })
+  await until(() => w.daemon.methods().filter((m) => m === 'thread/read').length >= 1, 'the read of t1')
   w.daemon.drop()
   release()
   w.daemon.readGate = Promise.resolve()
-  for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r))
-  assert.deepEqual(confirmed, [], '⚠️ the dropped line ended nothing, though its last page came')
-
-  // ★ An incomplete later list: tried again after the same wait, on the same line
-  await until(() => w.confirms.length === 2, 'the reconnect waits')
-  w.daemon.stuckCursor = true
-  w.daemon.pageSize = 0
-  for (const r of w.confirmGate.waiting.splice(0)) r()
-  await until(() => w.confirms.length === 3, 'waits again after an incomplete list')
-  assert.deepEqual(confirmed, [])
-  w.daemon.stuckCursor = false
-  w.daemon.pageSize = 100
-  for (const r of w.confirmGate.waiting.splice(0)) r()
-  await until(() => confirmed.length === 1, 'then tells')
-  assert.deepEqual(confirmed[0], { prefix: line.sessionIdOf(''), loaded: [line.sessionIdOf('t2')] })
+  await until(() => snapshots.length === 1, 'the next line\'s list')
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
+  assert.equal(snapshots.length, 1, 'the dropped line told nothing')
+  assert.deepEqual(snapshots[0], { prefix: line.sessionIdOf(''), loaded: [line.sessionIdOf('t1'), line.sessionIdOf('t2')], closed: [] })
   line.stop()
   await line.done
 })

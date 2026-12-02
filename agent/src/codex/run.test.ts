@@ -97,6 +97,19 @@ test('look: absent, a real socket (through a symlink, with its age), and a non-s
       const direct = await lookAtSocket(real, now)
       assert.equal(direct.type === 'present' && direct.key, a.key, 'the symlink and the socket are the same socket')
     }
+    // ★★ A socket made again at the same path (a restarted daemon) is another socket, even if it gets the inode back
+    const before = await lookAtSocket(real, now)
+    await new Promise<void>((r) => server.close(() => r()))
+    const again = createServer()
+    await new Promise<void>((r) => again.listen(real, r))
+    try {
+      const after = await lookAtSocket(real, now)
+      assert.equal(after.type, 'present')
+      assert.notEqual(after.type === 'present' && after.key, before.type === 'present' && before.key)
+    } finally {
+      await new Promise<void>((r) => again.close(() => r()))
+    }
+    await new Promise<void>((r) => server.listen(real, r))
     // A clock that is behind the file never yields a negative age (which would read as "settled long ago" after a wrap)
     const early = await lookAtSocket(real, 0)
     assert.equal(early.type === 'present' && early.ageMs, 0)

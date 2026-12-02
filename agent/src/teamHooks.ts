@@ -568,6 +568,10 @@ export async function flushCodexLead(team: Team): Promise<void> {
     //    very array (codex review ② r3 #6 — assigned afterwards, the fresh one was overwritten)
     codexLeadQueues.set(team, fresh)
     for (const n of stale) n.onStale?.()
+    // ★ A Codex lead not loaded now (a reconnect, or away after a daemon restart until its TUI re-attaches it): what
+    //   waits for it waits, quietly (codex review r5, medium: tried and logged every sweep for as long as it was away).
+    //   A gone team's last words go with the next complete list that lacks the lead (`codexSnapshot`).
+    if (team.leader.tool === 'codex' && !codexLeadDeps.listed(team.leader.sessionId)) return
     // ★ As many as fit in one turn (the rest wait for the next idle moment)
     // ★ An agy lead that stopped (an error, a plan limit) takes nothing: typed in, the notice would start a turn that
     //   fails and be gone (agy review). It waits for the user's next turn there.
@@ -2224,25 +2228,34 @@ export async function sweepTeamsNow(now = Date.now()): Promise<void> {
 }
 
 /**
- * ★ A Codex home's complete list of loaded threads (`onLoadedConfirmed`, after each (re)connect): its members that are
- *   not in it have closed while nobody listened ⇒ they leave their team. ⚠️ Only from a complete list, per home.
- *   ⚠️⚠️ The list is a later one, `LOADED_CONFIRM_MS` after the connect (`daemon.ts`): a restarted daemon lists a TUI's
- *   thread only once the TUI re-attaches it (2026-12-02: the first list ended a team whose Codex lead was alive).
+ * ★ A Codex home's complete list of loaded threads (`onLoadedSnapshot`, after each (re)connect): its members that
+ *   closed while nobody listened leave their team; a lead that did ends its team. ⚠️ Only from a complete list, per home.
+ * ⚠️⚠️ Only what `closedHere` names: threads seen loaded on this same daemon that are not any more (`daemon.ts`).
+ *   A thread merely missing may only not be re-attached yet after a daemon restart (2026-12-02: the first list ended a
+ *   team whose Codex lead was alive; a TUI's background conversation comes back only when the user selects it). It
+ *   stays in its team, away, and what waits for it as a lead is kept, until it is loaded again.
+ *   ⚠️ Accepted (codex review): a thread closed for good while the daemon restarted keeps its team until the person
+ *   disbands it or takes the member out; a thread the person resumes after that is still in its team.
  */
-export function codexSnapshot(prefix: string, loaded: ReadonlySet<string>): void {
-  // ★ Last words still waiting for a lead of a team already gone, whose thread is not loaded: nobody to read them
-  for (const team of [...codexLeadQueues.keys()]) {
-    if (team.leader.tool === 'codex' && team.leader.sessionId.startsWith(prefix) && !loaded.has(team.leader.sessionId)) codexLeadQueues.delete(team)
-  }
+export function codexSnapshot(prefix: string, loaded: ReadonlySet<string>, closedHere: ReadonlySet<string>): void {
+  const ours = (id: string): boolean => id.startsWith(prefix)
+  const closed = (id: string): boolean => ours(id) && closedHere.has(id) && !loaded.has(id)
   for (const team of allTeamsNow()) {
     // ★ A Codex lead whose thread closed while nobody listened ends its team
-    if (team.leader.tool === 'codex' && team.leader.sessionId.startsWith(prefix) && !loaded.has(team.leader.sessionId)) {
+    if (team.leader.tool === 'codex' && closed(team.leader.sessionId)) {
       sessionEnded(team.leader.sessionId)
       continue
     }
     for (const m of [...team.members]) {
-      if (m.tool !== 'codex' || !m.sessionId.startsWith(prefix)) continue
-      if (!loaded.has(m.sessionId)) sessionEnded(m.sessionId)
+      if (m.tool === 'codex' && closed(m.sessionId)) sessionEnded(m.sessionId)
+    }
+  }
+  // ★ Last words still waiting for a lead of a team already gone, whose thread is not loaded: nobody to read them
+  //   (whatever the reason it is missing / codex review r4, medium). ⚠️ After the teams: a team this list
+  //   ends leaves its last words too (r6, medium)
+  for (const team of [...codexLeadQueues.keys()]) {
+    if (team.leader.tool === 'codex' && teamById(team.id) !== team && ours(team.leader.sessionId) && !loaded.has(team.leader.sessionId)) {
+      codexLeadQueues.delete(team)
     }
   }
 }

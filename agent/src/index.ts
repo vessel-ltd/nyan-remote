@@ -322,10 +322,15 @@ async function main(): Promise<void> {
             .catch(() => undefined)
         },
         // ★ Threads that closed while nobody listened (line down, agent off): their entries end too
-        // ★★ Teams: from the later list (`LOADED_CONFIRM_MS`): a restarted daemon lists a live TUI's thread only once
-        //    it re-attaches (2026-12-02: the first list ended a team whose Codex lead was alive)
-        onLoadedConfirmed: (prefix, loaded) => codexSnapshot(prefix, loaded),
-        onLoadedSnapshot: (prefix, loaded) => {
+        // ★★ Teams: only threads seen loaded on this same daemon that are not any more (`closedHere`); after a restart
+        //    a missing thread may only not be re-attached yet (2026-12-02: the first list ended a team whose Codex lead was alive)
+        onLoadedSnapshot: (prefix, loaded, closedHere) => {
+          // ⚠️ Never throws into the daemon line
+          try {
+            codexSnapshot(prefix, loaded, closedHere)
+          } catch (err) {
+            console.warn(`[team] ⚠️ could not reconcile the teams with a Codex list (${String(err)})`)
+          }
           void endCodexAutoApproveOutside(prefix, loaded)
             .then((r) => {
               if (r.ended > 0) broadcast({ type: 'sessions-changed', at: new Date().toISOString() })

@@ -118,12 +118,60 @@ test('★ not told: a lead not listed, a guard false, or a team that ended; what
 
 test('★ a complete snapshot without the lead\'s thread ends its team; one with it keeps it', () => {
   const team = codexTeam()
-  codexSnapshot(PREFIX, new Set([LEAD, MEMBER]))
+  codexSnapshot(PREFIX, new Set([LEAD, MEMBER]), new Set())
   assert.equal(teamById(team.id), team)
-  codexSnapshot('codex-ffffffffffffffff-', new Set())
+  codexSnapshot('codex-ffffffffffffffff-', new Set(), new Set([LEAD]))
   assert.equal(teamById(team.id), team, 'another home says nothing about it')
-  codexSnapshot(PREFIX, new Set([MEMBER]))
+  codexSnapshot(PREFIX, new Set([MEMBER]), new Set([LEAD]))
   assert.equal(teamById(team.id), undefined)
+})
+
+test('★★ a thread merely missing from a list (not re-attached yet after a daemon restart / 2026-12-02) keeps its team; one closed here ends it', async () => {
+  const team = codexTeam()
+  let listed = true
+  let sends = 0
+  setCodexLeadDepsForTest({ listed: () => listed, send: async () => (sends++, { ok: false, reason: 'busy' }) })
+  assert.equal(await tellLeader(team, 'report'), true)
+  await settle()
+  const before = sends
+  // The restarted daemon lists neither thread yet
+  listed = false
+  codexSnapshot(PREFIX, new Set(), new Set())
+  assert.equal(teamById(team.id), team, 'a restart is not a close')
+  assert.equal(team.members.length, 1)
+  await flushCodexLead(team)
+  assert.equal(sends, before, 'a lead not loaded is not tried (quietly kept)')
+  assert.deepEqual(codexLeadQueued(team), ['report'], 'what waits for the lead is kept for it')
+  // The lead closes (seen loaded on this daemon, not any more): the team ends
+  codexSnapshot(PREFIX, new Set([MEMBER]), new Set([LEAD]))
+  assert.equal(teamById(team.id), undefined)
+  // ★ A member that closed here leaves
+  const other = codexTeam()
+  codexSnapshot(PREFIX, new Set([LEAD]), new Set([MEMBER]))
+  assert.equal(teamById(other.id), undefined, 'its only member left, so the team ended with it')
+})
+
+test('★ a gone team\'s last words for a lead missing from a list are dropped; they wait quietly for a lead not loaded meanwhile (codex review r4–r5, medium)', async () => {
+  const team = codexTeam()
+  setCodexLeadDepsForTest({ listed: () => true, send: async () => ({ ok: false, reason: 'busy' }) })
+  assert.equal(await tellLeader(team, 'report'), true)
+  endTeam(team, 'disbanded')
+  codexSnapshot(PREFIX, new Set(), new Set())
+  assert.deepEqual(codexLeadQueued(team), [], 'at a list that lacks the lead, closed or not')
+  // ★ A team the list itself ends (its only member closed here) while its lead is missing: its last words go too (r6, medium)
+  const third = codexTeam()
+  assert.equal(await tellLeader(third, 'report'), true)
+  codexSnapshot(PREFIX, new Set(), new Set([MEMBER]))
+  assert.equal(teamById(third.id), undefined)
+  assert.deepEqual(codexLeadQueued(third), [])
+  const other = codexTeam()
+  let listed = true
+  setCodexLeadDepsForTest({ listed: () => listed, send: async () => ({ ok: false, reason: 'busy' }) })
+  assert.equal(await tellLeader(other, 'report'), true)
+  endTeam(other, 'disbanded')
+  listed = false
+  await flushCodexLead(other)
+  assert.deepEqual(codexLeadQueued(other), ['report'], 'a reconnect: kept, not tried (codex review ② r6 #3)')
 })
 
 test('★ the guard right before the bytes: a team ended during the send is not told', async () => {
@@ -246,7 +294,7 @@ test('★ a lead whose thread is confirmed closed gets nothing more: its gone te
     assert.deepEqual(codexLeadQueued(team), ['the team ended'])
     listed = false
     if (close === 'ended') sessionEnded(LEAD)
-    else codexSnapshot(PREFIX, new Set([MEMBER]))
+    else codexSnapshot(PREFIX, new Set([MEMBER]), new Set([LEAD]))
     assert.deepEqual(codexLeadQueued(team), [], close)
     resetTeamsForTest()
   }

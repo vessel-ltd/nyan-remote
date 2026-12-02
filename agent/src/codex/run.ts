@@ -76,9 +76,11 @@ export function codexHomes(
 export async function lookAtSocket(path: string, now: number = Date.now()): Promise<SocketLook> {
   try {
     // ★ `stat` follows the symlink: the age and identity are those of the **real** socket (it changes on a daemon restart)
-    const st = await stat(path)
+    // ★★ The identity holds the creation time in ns too: a restarted daemon's socket can get the freed inode number back,
+    //    and teams take "the same daemon" as "its missing threads were closed" (`onLoadedSnapshot`'s `sameDaemon`)
+    const st = await stat(path, { bigint: true })
     if (!st.isSocket()) return { type: 'absent' }
-    return { type: 'present', ageMs: Math.max(0, now - st.ctimeMs), key: `${st.dev}:${st.ino}` }
+    return { type: 'present', ageMs: Math.max(0, now - Number(st.ctimeMs)), key: `${st.dev}:${st.ino}:${st.ctimeNs}` }
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
     if (code === 'ENOENT' || code === 'ENOTDIR') return { type: 'absent' }
