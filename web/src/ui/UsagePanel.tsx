@@ -391,16 +391,17 @@ export function UsagePanel({ transports }: { transports: Transport[] }) {
             </span>
           </div>
         ))}
+        {/* ★ Once, as the last row of the card (2026-12-02: one per login repeated the same sentence four times with no
+            team; under the card it lost the card's quiet colour and size) */}
+        {groups.some((g) => g.profiles.some((p) => linesOf(p) && !canDraw(linesOf(p), p) && !lineOf(linesOf(p), p))) ? (
+          <div class="pushrow usagerow">
+            {t(
+              '使う上限は、チームに入っているプロファイルにだけ設定できます（同じ名前のプロファイルが PC に2つあるものは除く）',
+              'A cap can be set only for a profile in a team (not when two profiles on its PC share its name)',
+            )}
+          </div>
+        ) : null}
       </div>
-      {/* ★ Once, under the whole list (2026-12-02: one per login repeated the same sentence four times with no team) */}
-      {groups.some((g) => g.profiles.some((p) => linesOf(p) && !canDraw(linesOf(p), p) && !lineOf(linesOf(p), p))) ? (
-        <p class="dim small">
-          {t(
-            '使う上限は、チームに入っているプロファイルにだけ設定できます（同じ名前のプロファイルが PC に2つあるものは除く）',
-            'A cap can be set only for a profile in a team (not when two profiles on its PC share its name)',
-          )}
-        </p>
-      ) : null}
     </section>
   )
 }
