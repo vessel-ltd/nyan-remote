@@ -48,6 +48,7 @@ import { armStale, showStale, type StaleGate } from './staleNotice.ts'
 import { composerBusy, explainWait } from './status.ts'
 import { addedKeys, boundaryVisible, needsPermSignal, permArea, signalTarget } from './scroll.ts'
 import { accountLabel } from './agentText.ts'
+import { isTwoPanes } from './layout.ts'
 
 const PAGE = 60
 /** ★ How many older pages a reload looks through for a send still "sending" (`reconcileOlder`) */
@@ -439,9 +440,25 @@ export function Thread({
       // ⚠️ The default (content-box) does not fire on padding changes (hit in CLAUDE.md §5)
       ro.observe(el, { box: 'border-box' })
     }
+    // ★ Two panes: a window resize can rewrap the draft after `resize` has measured, and the composer grows
+    //   without this view rendering ⇒ watch the bottom spacer too, so the approval jump follows.
+    //   ⚠️ Not on the phone (its jump keeps the old timing: renders, scrolls and window resizes)
+    const pad = padRef.current
+    let padRo: ResizeObserver | undefined
+    if (pad && typeof ResizeObserver !== 'undefined') {
+      // ⚠️ Also on the resize that leaves two panes (the draft rewraps in the wider column)
+      let wasSplit = isTwoPanes()
+      padRo = new ResizeObserver(() => {
+        const now = isTwoPanes()
+        if (now || wasSplit) measure()
+        wasSplit = now
+      })
+      padRo.observe(pad, { box: 'border-box' })
+    }
     window.addEventListener('resize', measure)
     return () => {
       ro?.disconnect()
+      padRo?.disconnect()
       window.removeEventListener('resize', measure)
     }
   }, [])

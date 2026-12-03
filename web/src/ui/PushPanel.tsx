@@ -129,11 +129,16 @@ export interface PushSummary {
  * - `settings`: always show everything (test and stop live here too).
  * ⚠️⚠️ **Subscription sync runs in both placements** (hiding the display does not remove the component = sync does not stop in the list).
  */
+/** The registered count last seen by any panel (module level = outlives a rebuilt panel / two panes only) */
+let lastRegistered = 0
+let lastDevices = 0
+
 export function PushPanel({
   transports,
   mode,
   onOpenSettings,
   onSummary,
+  keepCount,
 }: {
   transports: Transport[]
   mode: 'list' | 'settings'
@@ -141,14 +146,18 @@ export function PushPanel({
   onOpenSettings?: () => void
   /** ★ Summary for the header badge (list only) */
   onSummary?: (s: PushSummary) => void
+  /** ★ Two panes: start from the last count seen instead of 0 (the list beside Settings must not flash "not set up") */
+  keepCount?: boolean
 }) {
   const supported =
     typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(
     supported ? Notification.permission : 'unsupported',
   )
-  const [registered, setRegistered] = useState(0)
-  const [devices, setDevices] = useState(0)
+  // ★ Two panes only: start from the last count seen (the list's panel is rebuilt when Settings closes; starting at 0
+  //   flashed "not set up" in the list and pushed its rows down until the check ended). The phone starts at 0 as before.
+  const [registered, setRegistered] = useState(() => (keepCount ? Math.min(lastRegistered, transports.length) : 0))
+  const [devices, setDevices] = useState(() => (keepCount ? lastDevices : 0))
   /**
    * ★★ **Show "subscribed but no notifications arrive"** (2026-08-21).
    *
@@ -191,7 +200,9 @@ export function PushPanel({
       }),
     )
     setRegistered(ok)
+    lastRegistered = ok
     setDevices(count)
+    lastDevices = count
     setFailure(worst)
   }
 
@@ -335,6 +346,7 @@ export function PushPanel({
         left = await stopAll(await listSubs(), targets(), pushDeps)
       })
       setRegistered(0)
+      lastRegistered = 0
       // ⚠️ Once stopped, clear the previous registration failure too (do not keep showing "could not register" after stopping)
       setSyncProblem(undefined)
       await refresh()
@@ -390,7 +402,7 @@ export function PushPanel({
   // ★ To the header badge (⚠️ calling on every render makes the parent re-render forever ⇒ only on change)
   useEffect(() => {
     onSummary?.({ kind, registered, total: transports.length })
-  }, [kind, registered, transports.length])
+  }, [kind, registered, transports.length, onSummary])
 
   // ★★ List: nothing when healthy. A one-line banner only for states needing action
   if (mode === 'list') {

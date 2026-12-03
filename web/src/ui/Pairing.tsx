@@ -34,6 +34,18 @@ type AddEndpoint = (e: {
 }) => void
 
 /**
+ * ★ Registrations still on their way (module level). In two panes the update banner's Reload stays on screen
+ *   while Settings is open: a reload mid-registration leaves the PC with the phone registered and no saved connection
+ */
+const pendingPairs = new Set<Promise<unknown>>()
+export function pairsPending(): boolean {
+  return pendingPairs.size > 0
+}
+export async function afterPairs(): Promise<void> {
+  while (pendingPairs.size > 0) await Promise.allSettled([...pendingPairs])
+}
+
+/**
  * Pairing of ③ device keys (ARCHITECTURE §14.1.2.16 / §14.1.2.17).
  *
  * ★★ On 2026-09-23 **only the screen layout** was rearranged (user decision / top of `ui/connections.ts`).
@@ -120,7 +132,9 @@ export function usePairing({
     setNote(undefined)
     setLastPaired(undefined)
     try {
-      const out = await runPairing(raw, deps)
+      const job = runPairing(raw, deps)
+      pendingPairs.add(job)
+      const out = await job.finally(() => pendingPairs.delete(job))
       setNote(pairText(out))
       if (out.kind === 'done' && out.paired) setLastPaired({ machine: out.machine, ...out.paired })
       await refresh()

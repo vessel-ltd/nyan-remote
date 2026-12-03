@@ -3,6 +3,7 @@ import './lang.ts'
 // ★★ Apply the theme before drawing too (no dark flash on light-mode devices / `theme.ts`)
 import './theme.ts'
 import { render } from 'preact'
+import type { JSX, Ref } from 'preact'
 import { whileVisible } from './visibility.ts'
 import { idbKeyStore, loadIdentity } from './identity.ts'
 import { runUnlink } from './ui/pairRun.ts'
@@ -43,6 +44,7 @@ import {
 } from './ui/history.ts'
 import { isConfirmedWait, type ConfirmedWait } from './ui/staleNotice.ts'
 import { isPollDue, notePoll, POLL_TICK_MS, type PollState } from './ui/pollPlan.ts'
+import { focusOpenView, followRoute, splitLayout, useRevealCurrentRow, useWide, watchDialogs, type CurrentRow, type OpenView } from './ui/layout.ts'
 import { PushPanel, type PushSummary } from './ui/PushPanel.tsx'
 import { pushBadge } from './ui/pushState.ts'
 import { SessionList } from './ui/SessionList.tsx'
@@ -274,6 +276,11 @@ function App() {
       })
     })()
   }, [endpoints.length])
+  /** ★ Two panes on a wide screen (`ui/layout.ts`). ⚠️ Below the breakpoint the screen is exactly the phone's */
+  const wide = useWide()
+  // ⚠️ History keeps the phone's rule in two panes too (user decision: Back closes the right pane = the bare list).
+  //    Stacking details like browser pages was tried and dropped: "← List" and "Save and reload" rely on
+  //    "one Back reaches the list" (codex review 2026-12-03, round 2)
   const route = useRoute()
 
   const [states, setStates] = useState<Record<string, EndpointState>>(() =>
@@ -710,6 +717,11 @@ function App() {
    *    would also skip the grace period (= the 2026-08-14 lie comes back).
    */
   const confirmedWait = useRef<ConfirmedWait | null>(null)
+  /**
+   * ★ Two panes (2026-12-03 / `ui/layout.ts`): the list on the left, this on the right.
+   * ⚠️ Not before there is a connection (the first-run guide is the whole screen, as before).
+   */
+  const split = splitLayout(wide, endpoints.length === 0 || Boolean(guide))
   const routeKey = `${route.kind}:${route.kind === 'session' ? route.id : ''}`
   useEffect(() => {
     if (route.kind !== 'session' || route.id !== confirmedWait.current?.sessionId) {
@@ -721,6 +733,32 @@ function App() {
     routeFirst.current = false
     if (openMissing.current && !first) void refreshRef.current?.()
   }, [routeKey])
+
+  /**
+   * ★ Two panes only: focus and scroll follow what opened on the right (`ui/layout.ts` / codex review 2026-12-03).
+   *   A row picked in the list moves focus to the right pane (else Tab walks the rest of the list first);
+   *   going back to the bare list returns focus to the row that was open. Settings and the bare list start at the top
+   *   (the page scroll was the long thread's). ⚠️ Nothing here runs on the phone.
+   */
+  const paneRef = useRef<HTMLElement>(null)
+  const sideRef = useRef<HTMLElement>(null)
+  const lastOpen = useRef<OpenView | undefined>(undefined)
+  const lastKey = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    // ⚠️ Only when the route moved: crossing the breakpoint alone must not scroll Settings back to the top
+    const moved = lastKey.current !== routeKey
+    lastKey.current = routeKey
+    if (split && moved) followRoute(route.kind, sideRef.current, paneRef.current, lastOpen.current)
+    // ★ Widened with a view open and focus on something that two panes hide ("← List") or that was rebuilt
+    //   (it fell to <body>): keep the keyboard in the open view, not at the top of the page
+    else if (split && route.kind !== 'list') {
+      const a = document.activeElement
+      if (!a || a === document.body || (a as HTMLElement).getClientRects().length === 0) paneRef.current?.focus({ preventScroll: true })
+    }
+    lastOpen.current = route.kind === 'session' ? { kind: 'session', id: route.id } : route.kind === 'endpoints' ? { kind: 'endpoints' } : undefined
+  }, [routeKey, split])
+  // ★ Two panes only: while a dialog is open on the right, the list on the left is inert and the dialog has focus
+  useEffect(() => (split ? watchDialogs(paneRef.current, sideRef.current) : undefined), [split])
 
   const rows = [...merged, ...syntheticRows]
   /**
@@ -734,8 +772,12 @@ function App() {
   //    has only "approval on the first turn", it looks like one machine and **which PC is unclear**
   const showMachine = showMachineFor(rows)
 
+  /** The thread or the settings (the right pane when split, the whole screen otherwise) */
+  let main: JSX.Element | null = null
+  /** ★ Two panes only: the row whose thread is open on the right */
+  let currentRow: CurrentRow | undefined
   if (route.kind === 'endpoints') {
-    return (
+    main = (
       <Endpoints
           transports={transports}
           onBack={goList}
@@ -745,11 +787,11 @@ function App() {
           unlink={unlinkEndpoint}
           forget={forgetEndpoint}
           accounts={Object.values(states).map((s) => ({ name: s.machine ?? s.endpoint.label, account: s.account }))}
+          onPushSummary={split ? setPushInfo : undefined}
         />
     )
-  }
-
-  if (route.kind === 'session') {
+  } else if (route.kind === 'session' && transports.length > 0) {
+    // ⚠️ No connection left (the last one unlinked, then Back to a thread): no thread to show, the list/guide instead
     const openSessionId = route.id
     // Pick the agent that owns the session (the mesh is symmetric, so there may be several / §7.2)
     // ⚠️⚠️ **The decision is `pickOwner` in `ui/history.ts`** (written in `.tsx` it can't be checked mechanically).
@@ -785,6 +827,8 @@ function App() {
       base ? [base] : [],
       autoApproveMarks.filter((m) => m.sessionId === openSessionId),
     )[0]
+    // ★ Two panes: the row marked on the left is the row shown here (the same session can be listed by two PCs)
+    if (split && session) currentRow = { sessionId: session.sessionId, machine: session.machine, account: session.account }
     /**
      * ★ Items waiting in **other threads** (orange = answerable approvals / gray = signals to go back to the PC).
      *   Rows for working through accumulated approvals without returning to the list (user request, 2026-08-18).
@@ -809,7 +853,7 @@ function App() {
             }),
           )
         : []
-    return (
+    main = (
       <Thread
         peerHosts={hosts}
         {...(leadPc ? { leadPc } : {})}
@@ -865,7 +909,12 @@ function App() {
     )
   }
 
-  return (
+  const current = currentRow
+  // ★ Two panes only: the open thread's row comes into view in the list once it exists, and stays there while the list
+  //   is still arriving, until the user moves the list (`useRevealCurrentRow`)
+  const currentKey = current ? `${current.machine}/${current.account}/${current.sessionId}` : ''
+  useRevealCurrentRow(sideRef, split, currentKey, routeKey)
+  const list = (
     <>
       <header class="top">
         <h1>nyan-remote</h1>
@@ -878,9 +927,10 @@ function App() {
             ⚠️ The URL (#/agents) stays (don't break bookmarks or links opened from notifications).
             ★ Notification state is just the small indicator beside it (nothing on the list when normal / `ui/pushState.ts`) */}
         <button
-          class="plain"
+          class="plain settingsbtn"
           title={t('設定（接続先・通知・表示）', 'Settings (connections, notifications, display)')}
           onClick={openSettings}
+          aria-current={split && route.kind === 'endpoints' ? 'page' : undefined}
         >
           {t('⚙ 設定', '⚙ Settings')}
           {pushInfo && pushBadge(pushInfo.kind, pushInfo.registered, pushInfo.total) ? (
@@ -907,7 +957,11 @@ function App() {
 
       {/* ★★ On the list, a one-line banner "only when there's trouble" (nothing when normal / `ui/pushState.ts`).
           ⚠️ The component stays mounted (subscription sync runs on the list too) */}
-      <PushPanel transports={transports} mode="list" onOpenSettings={openSettings} onSummary={setPushInfo} />
+      {/* ⚠️ Two panes: not while Settings (which has its own) is open beside it. Two at once drift apart, and this one
+          syncs on mount only — so, as on the phone, it remounts (and syncs) when Settings closes (agy review 2026-12-03) */}
+      {split && route.kind === 'endpoints' ? null : (
+        <PushPanel transports={transports} mode="list" onOpenSettings={openSettings} onSummary={setPushInfo} keepCount={split} />
+      )}
 
       {/* ★★ Update notice (app is old ⇒ reload / machine is old ⇒ nyan update on that PC / `ui/updates.ts`) */}
       <UpdateBanner machines={all.map((s) => ({ name: s.machine ?? s.endpoint.label, build: s.build }))} />
@@ -970,14 +1024,14 @@ function App() {
       {groups.attention.length > 0 ? (
         <section class="group">
           <h2>{t(`あなた待ち ${groups.attention.length}`, `Waiting for you ${groups.attention.length}`)}</h2>
-          <SessionList sessions={groups.attention} now={now} showMachine={showMachine} />
+          <SessionList sessions={groups.attention} now={now} showMachine={showMachine} current={current} />
         </section>
       ) : null}
 
       {groups.running.length > 0 ? (
         <section class="group">
           <h2>{t(`動作中 ${groups.running.length}`, `Running ${groups.running.length}`)}</h2>
-          <SessionList sessions={groups.running} now={now} showMachine={showMachine} />
+          <SessionList sessions={groups.running} now={now} showMachine={showMachine} current={current} />
         </section>
       ) : null}
 
@@ -1002,7 +1056,7 @@ function App() {
             <p class="notice">{t('読み込み中…', 'Loading…')}</p>
           ) : null}
           {showAll ? (
-            <SessionList sessions={groups.history} now={now} showMachine={showMachine} />
+            <SessionList sessions={groups.history} now={now} showMachine={showMachine} current={current} />
           ) : null}
         </section>
       ) : null}
@@ -1011,6 +1065,45 @@ function App() {
           ⚠️ Errors after reaching a machine show in the red line at the top (`errors`); unreachable machines lower the "🖥 n/m" count on the
           Settings button (details on the connections page) */}
     </>
+  )
+  /*
+   * ★★ One tree for both layouts, so crossing the breakpoint never rebuilds the open thread or settings
+   *    (a rebuilt composer forgets a send in flight and offers Send again / codex review 2026-12-03).
+   *    The thread or settings always sits in the same slot (`paneinner`); only the list moves.
+   * ⚠️⚠️ One column = the phone: the wrappers are `display: contents` (`.single`), so the boxes are laid out
+   *    exactly as when this returned the thread, the settings or the list directly.
+   */
+  return (
+    <div class={split ? 'split' : 'single'}>
+      {split ? (
+        <aside key="side" class="side" ref={sideRef} aria-label={t('セッション一覧', 'Sessions')} onClick={(e) => focusOpenView(e, paneRef.current)}>
+          {list}
+        </aside>
+      ) : null}
+      {/* ⚠️ A plain `div` that is a landmark only in two panes: on the phone the headers keep their old landmarks */}
+      <div
+        key="pane"
+        class="pane"
+        ref={paneRef as Ref<HTMLDivElement>}
+        role={split ? 'main' : undefined}
+        tabIndex={split ? -1 : undefined}
+        aria-label={
+          !split
+            ? undefined
+            : route.kind === 'endpoints'
+              ? t('設定', 'Settings')
+              : main
+                ? t('開いているセッション', 'Open session')
+                : t('開いている画面', 'Open view')
+        }
+        // ★ A session: its title as shown in the bar (the label above is the fallback while there is no bar)
+        aria-labelledby={split && route.kind === 'session' && main ? 'thread-title' : undefined}
+      >
+        <div class="paneinner">
+          {main ?? (split ? <p class="panehint">{t('左の一覧からセッションを選んでください。', 'Pick a session from the list on the left.')}</p> : list)}
+        </div>
+      </div>
+    </div>
   )
 }
 

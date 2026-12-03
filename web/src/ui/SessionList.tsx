@@ -1,4 +1,5 @@
 import type { SessionSummary } from '../../../shared/types.ts'
+import { isCurrentRow, type CurrentRow } from './layout.ts'
 import { teamChip } from './team.ts'
 import { ctxText, formatTokens, modelText } from './tokens.ts'
 import { sessionHash } from '../route.ts'
@@ -39,11 +40,14 @@ export function SessionList({
   sessions,
   now,
   showMachine,
+  current,
 }: {
   sessions: SessionSummary[]
   now: number
   /** Show the machine name only when 2+ machines are connected (redundant with 1) */
   showMachine?: boolean
+  /** ★ Two panes only (`ui/layout.ts`): the row open on the right. ⚠️ Absent on the phone = no mark */
+  current?: CurrentRow | undefined
 }) {
   return (
     <ul class="sessions">
@@ -52,7 +56,7 @@ export function SessionList({
         const ctx = formatTokens(s.contextTokens)
         return (
           <li key={`${s.machine}/${s.account}/${s.sessionId}`}>
-            <a class="row" href={sessionHash(s.sessionId)}>
+            <a class="row" href={sessionHash(s.sessionId)} aria-current={isCurrentRow(s, current) ? 'page' : undefined}>
               <span
                 class={`dot ${view?.cls ?? (s.live ? 'idle' : 'closed')}`}
                 aria-label={view?.label ?? t('終了', 'Ended')}

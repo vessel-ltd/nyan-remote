@@ -9,6 +9,7 @@
 //    For the PC, only Ctrl/⌘+Enter is accepted.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { isTwoPanes, WIDE_QUERY } from './layout.ts'
 
 import { commandLikeMessage, MAX_ATTACHMENTS, sendTooLong, type UploadFinishResult } from '../../../shared/types.ts'
 import { acceptAttr, type UploadControl } from './attach.ts'
@@ -32,8 +33,60 @@ const DRAFT_PREFIX = 'tmux-agent.draft.'
 /** Maximum height the input grows to (px). Keep in sync with the CSS max-height */
 const MAX_HEIGHT = 120
 
+/**
+ * ★ Sends still on their way, per session (module level = outlives the composer).
+ *   Switching threads rebuilds the composer (`key` in `main.tsx`); without this, coming back to the thread mid-send
+ *   restored the draft with Send enabled, so the same instruction could go twice (codex review 2026-12-03).
+ *   A rebuilt composer waits for that send instead, and clears the draft only if it is still the text that was sent.
+ */
+const inFlight = new Map<string, { done: Promise<unknown>; text: string; files: number }>()
+
+/** ★ Resolves when no send is on its way (a reload in the middle could send the same instruction twice) */
+export function sendsPending(): boolean {
+  return inFlight.size > 0
+}
+
+export async function afterSends(): Promise<void> {
+  while (inFlight.size > 0) await Promise.allSettled([...inFlight.values()].map((f) => f.done))
+}
+/**
+ * ★ Two panes only: how many finished attachments a composer dropped when its thread was switched away
+ *   (switching is one click there, and the text draft came back without its files). The rebuilt composer says so once.
+ *   ⚠️ The files themselves are not kept (they belong to that composer, that machine, and expire on the agent),
+ *   and the phone keeps its old behaviour (`isTwoPanes`).
+ */
+const droppedFiles = new Map<string, number>()
+/** ★ A send that failed after its composer was gone (the thread was left mid-send): the next composer of that session says it */
+const lostErrors = new Map<string, string>()
+
+function failedText(err: unknown, files: number): string {
+  const why = err instanceof Error ? err.message : String(err)
+  return files > 0 ? `${why} ${droppedText(files)}` : why
+}
+
+function droppedText(n: number): string {
+  return t(`添付していたファイル ${n} 個は外れました。送るならもう一度添付してください。`, `${n} attached file(s) were dropped. Attach them again before sending.`)
+}
+
 export function draftKey(sessionId: string): string {
   return `${DRAFT_PREFIX}${sessionId}`
+}
+
+function readDraft(sessionId: string): string {
+  try {
+    return localStorage.getItem(draftKey(sessionId)) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function saveDraft(sessionId: string, text: string): void {
+  try {
+    if (text) localStorage.setItem(draftKey(sessionId), text)
+    else localStorage.removeItem(draftKey(sessionId))
+  } catch {
+    // Typing still works even if storage is unwritable (private mode, etc.)
+  }
 }
 
 export function Composer({
@@ -101,11 +154,37 @@ export function Composer({
   /** `attachments`: ids of files already uploaded (only finished ones) */
   onSend: (text: string, attachments: string[]) => Promise<void>
 }) {
-  const [text, setText] = useState('')
-  const [sending, setSending] = useState(false)
+  // ★ From storage at once: the first save (an effect) must not delete the stored draft before it is read back
+  //   (a thread rebuilt right after opening — its owner PC found — would then open empty)
+  const [text, setText] = useState(() => readDraft(sessionId))
+  // ★ From the in-flight map at once: a composer rebuilt mid-send must not take a Send before its effect disables it
+  const [sending, setSending] = useState(() => inFlight.has(sessionId))
   const [files, setFiles] = useState<AttachItem[]>([])
+  const filesRef = useRef(files)
+  filesRef.current = files
+  const mounted = useRef(true)
+  useEffect(
+    () => () => {
+      mounted.current = false
+      // Uploads still on their way have no composer to land in any more: stop them (the agent drops what arrived)
+      for (const f of filesRef.current) if (f.state === 'uploading') f.control.cancelled = true
+    },
+    [],
+  )
   const fileSeq = useRef(0)
   const [error, setError] = useState<string>()
+  /** ★ Two panes only: "N attached file(s) were dropped" (`droppedFiles`). Its own state, gone when the window leaves two panes */
+  const [droppedNote, setDroppedNote] = useState<string>()
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return
+    const mq = matchMedia(WIDE_QUERY)
+    // The note belongs to two panes: the phone screen never shows it
+    const on = () => {
+      if (!mq.matches) setDroppedNote(undefined)
+    }
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [])
   const area = useRef<HTMLTextAreaElement | null>(null)
   const box = useRef<HTMLDivElement | null>(null)
 
@@ -173,7 +252,21 @@ export function Composer({
   useLayoutEffect(() => {
     const el = box.current
     if (!el || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(writePad)
+    // ★ A width change (rotation, the two-pane breakpoint) rewraps the draft: grow it again (a keystroke used to be needed)
+    let width = el.offsetWidth
+    let split = isTwoPanes()
+    const ro = new ResizeObserver(() => {
+      // Grow first, so the measurement below already has the rewrapped height.
+      // ⚠️ Only in two panes, or when leaving them (the box gains the list's width). A phone rotation keeps its old
+      //    behaviour (the height changes on the next keystroke)
+      const changed = el.offsetWidth !== width
+      const now = isTwoPanes()
+      // ⚠️ Remembered at every width (a narrow stop in between must not hide the next wide change)
+      width = el.offsetWidth
+      if (changed && (now || split)) grow()
+      split = now
+      writePad()
+    })
     ro.observe(el, { box: 'border-box' })
     return () => ro.disconnect()
   }, [])
@@ -182,22 +275,56 @@ export function Composer({
 
   // Read/write the draft (per session)
   useEffect(() => {
-    try {
-      setText(localStorage.getItem(draftKey(sessionId)) ?? '')
-    } catch {
-      setText('')
-    }
+    setText(readDraft(sessionId))
     setError(undefined)
+    const dropped = droppedFiles.get(sessionId)
+    droppedFiles.delete(sessionId)
+    // ⚠️ Said in two panes only (left there, then the window was made narrow: the phone screen stays as it was)
+    setDroppedNote(dropped && isTwoPanes() ? droppedText(dropped) : undefined)
+    const lost = lostErrors.get(sessionId)
+    if (lost !== undefined) {
+      lostErrors.delete(sessionId)
+      setError(lost)
+    }
+    const keep = () => {
+      // ⚠️ Not while a send is on its way: those files are being sent with it
+      // Failed ones too: their chip was the only sign the draft goes without them
+      const ready = filesRef.current.length
+      if (ready > 0 && !inFlight.has(sessionId) && isTwoPanes()) droppedFiles.set(sessionId, ready)
+    }
+    // ★ A send from an earlier composer of this session is still on its way: wait for it (no second Send)
+    const pending = inFlight.get(sessionId)
+    if (!pending) {
+      // ⚠️ It may have settled between the first render (which started disabled) and this effect
+      setSending(false)
+      return keep
+    }
+    let alive = true
+    setSending(true)
+    pending.done.then(
+      () => {
+        if (alive) setText((now) => (now === pending.text ? '' : now))
+      },
+      // ⚠️ The composer that sent it is gone: say it here, or the failure is silent
+      (err: unknown) => {
+        // The files went with the failed send and are not here any more: say so, or a retry goes without them
+        if (!alive) return
+        setError(failedText(err, pending.files))
+        // Said here: the sending composer (gone) left it for the next one too
+        lostErrors.delete(sessionId)
+      },
+    ).finally(() => {
+      if (alive) setSending(false)
+    })
+    return () => {
+      alive = false
+      keep()
+    }
   }, [sessionId])
 
-  useEffect(() => {
-    try {
-      if (text) localStorage.setItem(draftKey(sessionId), text)
-      else localStorage.removeItem(draftKey(sessionId))
-    } catch {
-      // Typing still works even if storage is unwritable (private mode, etc.)
-    }
-  }, [text, sessionId])
+  // ★ The draft is written where it changes, not by an effect on `text`: by the input handler (each edit) and by the
+  //   send (cleared when it went through). ⚠️ An effect also ran on mount and after sends settled, and in a composer
+  //   rebuilt mid-send it could write a sent text back or delete a newer one (codex rounds 20–27)
 
   // Grow the height with the input (capped)
   const grow = () => {
@@ -253,23 +380,35 @@ export function Composer({
   }
 
   const send = async () => {
-    if (!canSend) return
+    // ⚠️ The map too: the previous composer's send of this session may still be on its way
+    if (!canSend || inFlight.has(sessionId)) return
     setSending(true)
     setError(undefined)
+    setDroppedNote(undefined)
+    const sent = text
+    let done: Promise<unknown> | undefined
     try {
       const ids = ready.map((f) => f.id as string)
-      await onSend(text.trim() === '' && ids.length > 0 ? t('添付したファイルを見てください。', 'Please look at the attached files.') : text, ids)
+      done = onSend(text.trim() === '' && ids.length > 0 ? t('添付したファイルを見てください。', 'Please look at the attached files.') : text, ids)
+      inFlight.set(sessionId, { done, text: sent, files: ids.length })
+      await done
       setFiles([])
       setText('')
+      setDroppedNote(undefined)
       try {
-        localStorage.removeItem(draftKey(sessionId))
+        // Still on screen: the box was just emptied, so is the draft (as before: text typed during the send goes too).
+        // ⚠️ Gone: only the text that was sent (a newer draft typed in a rebuilt composer stays)
+        if (mounted.current || (localStorage.getItem(draftKey(sessionId)) ?? '') === sent) localStorage.removeItem(draftKey(sessionId))
       } catch {
         // The send succeeded even if the draft can't be removed
       }
     } catch (err) {
       // ⚠️ **Don't clear the input** on failure (retyping is the worst experience)
-      setError(err instanceof Error ? err.message : String(err))
+      if (mounted.current) setError(err instanceof Error ? err.message : String(err))
+      // The thread was left mid-send: the next composer of this session says it (with the files it no longer has)
+      else lostErrors.set(sessionId, failedText(err, ready.length))
     } finally {
+      if (done && inFlight.get(sessionId)?.done === done) inFlight.delete(sessionId)
       setSending(false)
     }
   }
@@ -278,7 +417,7 @@ export function Composer({
     <div class="composer" ref={box}>
       {/* ⚠️ The reason sending is unavailable goes **in the placeholder**. A separate line would say it twice
              and occupy the bottom of the screen the whole time you read the history */}
-      {error ? <p class="notice bad composererr">{error}</p> : null}
+      {error ?? droppedNote ? <p class="notice bad composererr">{error ?? droppedNote}</p> : null}
       {/* ★★ Cat and status (where the CLI shows `✢ Cooking…`).
              ⚠️ This line coming and going changes the input's height, but **`--pad-h` is measured and published above**,
                 so no formula needs recounting (a hard-coded value hides the text and approval buttons).
@@ -344,7 +483,11 @@ export function Composer({
               ? t('動いていないので送れません', 'Not running, can’t send')
               : t('指示を送る…', 'Send an instruction…')
           }
-          onInput={(e) => setText((e.currentTarget as HTMLTextAreaElement).value)}
+          onInput={(e) => {
+            const v = (e.currentTarget as HTMLTextAreaElement).value
+            setText(v)
+            saveDraft(sessionId, v)
+          }}
           onKeyDown={(e) => {
             // ⚠️ Plain Enter does not send (a mis-send on a phone cannot be undone)
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {

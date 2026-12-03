@@ -2325,3 +2325,189 @@ input.urlinput {
   background: #000;
   object-fit: cover;
 }
+
+/* ---- Two panes on a wide screen (2026-12-03 / `ui/layout.ts`) ----
+   ★ The list is a fixed box on the left that scrolls by itself; the right pane (thread / settings) scrolls with the page,
+     so the thread's sticky bar, fixed input box, floating buttons and approval jumps work exactly as on the phone.
+   ⚠️⚠️ Every rule here is keyed on `.split` (only the wide tree has it). Below the breakpoint the phone screen is unchanged:
+      don't move these rules out of `.split`, and don't add a media query that also hits the phone.
+   ⚠️ Fixed elements are positioned against the viewport, so `%` below is the window width (that is what the formulas need). */
+:root {
+  /* Left list width: about a phone's width, so list rows look the same as on the phone */
+  --side-w: 380px;
+  /* Right column: long lines are hard to read on a big monitor */
+  --pane-w: 900px;
+}
+
+/* ⚠️⚠️ One column (the phone): the wrappers make no boxes, so the screen is laid out as before they existed.
+   They are there so that crossing the breakpoint keeps the open thread mounted (`main.tsx`). Nothing else may go on `.single`. */
+.single,
+.single > .pane,
+.single > .pane > .paneinner {
+  display: contents;
+}
+
+#app:has(> .split) {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* The right column doesn't shift sideways when the page scrollbar comes and goes (list ↔ a long thread) */
+html:has(.split) {
+  scrollbar-gutter: stable;
+}
+
+.split > .side {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--side-w);
+  overflow-y: auto;
+  /* Wheel at the end of the list doesn't scroll the thread behind (vertical only: a horizontal trackpad swipe stays Back) */
+  overscroll-behavior-y: contain;
+  padding: max(12px, env(safe-area-inset-top)) 12px max(24px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+  box-sizing: border-box;
+  /* Rows focused by the keyboard or Back scroll out from under the sticky heading (measured in `ui/layout.ts`) */
+  --side-head: 0px;
+  scroll-padding-top: calc(var(--side-head) + 8px);
+}
+
+.split > .pane {
+  margin-left: var(--side-w);
+  min-width: 0;
+}
+
+/* ⚠️ Same padding as `#app`: `.threadbar` cancels exactly that with negative margins */
+.split > .pane > .paneinner {
+  max-width: var(--pane-w);
+  margin: 0 auto;
+  padding: max(12px, env(safe-area-inset-top)) 12px max(24px, env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+
+/* Focus lands here when a row is picked (`followRoute`); the pane itself needs no ring */
+.split > .pane:focus {
+  outline: none;
+}
+
+/* Focus moved to the right pane from the keyboard (a row picked with Enter): an accent line down its left edge.
+   ⚠️ Not an outline: the pane is as tall as the page, so most of an outline would be off screen */
+.split > .pane:focus-visible > .paneinner {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* The list is always on the left: no "← List" */
+.split .backbtn {
+  display: none;
+}
+
+.split .panehint {
+  margin: 30vh 0 0;
+  text-align: center;
+  color: var(--dim);
+}
+
+/* Keyboard focus on a row stays visible (the list box clips outside outlines) */
+.split a.row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The list's heading (Refresh, Settings) stays at the top while the list scrolls under it */
+.split > .side > header.top {
+  position: sticky;
+  /* ⚠️ Negative on purpose: the sticky edge is the list box's padding edge, and the heading covers that padding too
+     (measured: with `top: 0` rows showed through a 12px gap above it) */
+  top: calc(-1 * max(12px, env(safe-area-inset-top)));
+  z-index: 2;
+  margin: calc(-1 * max(12px, env(safe-area-inset-top))) -12px 0 calc(-1 * max(12px, env(safe-area-inset-left)));
+  padding: calc(max(12px, env(safe-area-inset-top)) + 4px) 16px 12px calc(max(12px, env(safe-area-inset-left)) + 4px);
+  background: var(--bg);
+}
+/* The list box's scroll-padding is for rows. The heading's own buttons sit inside it while sticky, so without this
+   focusing Refresh or Settings (Tab, a click) scrolled the list up by ~270px (measured in Chromium) */
+.split > .side > header.top * {
+  scroll-margin-top: calc(-1 * (var(--side-head) + 8px));
+}
+
+/* The update banner's Reload while it waits for a send: `aria-disabled` (stays focusable), drawn like a disabled one */
+.split button.plain[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* A dialog above the failed-answers bar (`.lostbar`): the trap keeps the keyboard in the dialog, so the bar's Dismiss
+   could not be reached and the bar could cover the dialog's first controls. It shows again when the dialog closes */
+.split .confirmwrap {
+  z-index: 60;
+}
+
+/* Settings open on the right */
+.split .settingsbtn[aria-current='page'] {
+  /* The border marks it; the text keeps its colour (the accent on the light theme is 4.36:1, under 4.5:1) */
+  border-color: var(--accent);
+}
+
+/* The row open on the right */
+.split a.row[aria-current='page'] {
+  background: var(--panel-2);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+@media (hover: hover) {
+  .split a.row:hover {
+    background: var(--panel-2);
+  }
+}
+
+/* Input box: only under the right pane, its contents in the right column */
+.split .composer {
+  left: var(--side-w);
+  padding-left: max(10px, calc((100% - var(--side-w) - var(--pane-w)) / 2 + 12px));
+  padding-right: max(10px, env(safe-area-inset-right), calc((100% - var(--side-w) - var(--pane-w)) / 2 + 12px));
+}
+
+/* Windows Contrast Themes drop shadows: the open row and the keyboard-focused pane keep a system-colour mark */
+@media (forced-colors: active) {
+  .split a.row[aria-current='page'] {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+  .split .settingsbtn[aria-current='page'] {
+    outline: 3px solid Highlight;
+    outline-offset: 1px;
+  }
+  .split .settingsbtn[aria-current='page']:focus-visible {
+    outline: 5px double CanvasText;
+    outline-offset: 1px;
+  }
+  /* Focused as well as open: a second, distinct mark (the selection alone must not look focused) */
+  .split a.row[aria-current='page']:focus-visible {
+    outline: 5px double CanvasText;
+    outline-offset: -5px;
+  }
+  .split > .pane:focus-visible > .paneinner {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+}
+
+/* A short, wide window: the ⋯ menu scrolls inside instead of running off the bottom */
+.split .tbmenu {
+  max-height: calc(100vh - var(--bar-h, 56px) - 12px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.split .tbmenu > * {
+  flex-shrink: 0;
+}
+
+/* Floating buttons: at the right edge of the right column */
+.split button.jump {
+  right: max(14px, env(safe-area-inset-right), calc((100% - var(--side-w) - var(--pane-w)) / 2 + 12px));
+}

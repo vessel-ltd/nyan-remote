@@ -19,12 +19,14 @@ import { machineSummary, routeHint, routeParts, openAddByDefault, transportIndex
 import { t } from '../../../shared/i18n.ts'
 import { chooseLang, savedLangChoice, type LangChoice } from '../lang.ts'
 import { asThemeChoice, chooseTheme, savedThemeChoice } from '../theme.ts'
-import { MachineDevices, Pairing, usePairing } from './Pairing.tsx'
+import { MachineDevices, Pairing, pairsPending, usePairing } from './Pairing.tsx'
 import { UsagePanel } from './UsagePanel.tsx'
 import { UsageHistoryPanel } from './UsageHistoryPanel.tsx'
-import { PushPanel } from './PushPanel.tsx'
+import { PushPanel, type PushSummary } from './PushPanel.tsx'
 import { type UnlinkOutcome, unlinkText } from './pairRun.ts'
 import { staleTwinText } from './pairing.ts'
+import { sendsPending } from './Composer.tsx'
+import { isTwoPanes, useWide } from './layout.ts'
 
 /**
  * ★ **The raw text stored** in `localStorage` (⚠️ not parsed or formatted / codex round 5, low #1).
@@ -58,6 +60,52 @@ interface Probe {
  * ⚠️ Reachability is checked here (in the browser). The agent doesn't probe peers because
  *    MagicDNS can't be resolved from WSL (see the comment in agent/src/tailscale.ts).
  */
+/** ★ Unlinks still on their way, by connection id (module level = outlives the Settings view) */
+const pendingUnlinks = new Map<string, Promise<UnlinkOutcome>>()
+/**
+ * ★ The outcome of an unlink that finished after its Settings view was left, not shown yet.
+ *   ⚠️ A failed revocation tells how to clean up the PC (`npm run devices`): it must not be lost with the view.
+ *   ★ Kept in this tab's sessionStorage too: a reload (the update banner) must not wipe it before it is read.
+ */
+const UNREAD_UNLINK_KEY = 'tmux-agent.unread-unlink'
+/** ⚠️ By connection id: two unlinks can finish while away, and one's outcome must not replace the other's */
+let unreadMemory: Record<string, string> = {}
+function readUnread(): Record<string, string> {
+  try {
+    const raw = sessionStorage.getItem(UNREAD_UNLINK_KEY)
+    if (raw === null) return unreadMemory
+    const v: unknown = JSON.parse(raw)
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) return unreadMemory
+    return Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string'))
+  } catch {
+    return unreadMemory
+  }
+}
+function writeUnread(all: Record<string, string>): void {
+  unreadMemory = all
+  try {
+    if (Object.keys(all).length === 0) sessionStorage.removeItem(UNREAD_UNLINK_KEY)
+    else sessionStorage.setItem(UNREAD_UNLINK_KEY, JSON.stringify(all))
+  } catch {
+    // Memory only (private mode, etc.)
+  }
+}
+function setUnread(id: string, text: string | undefined): void {
+  const all = { ...readUnread() }
+  if (text === undefined) delete all[id]
+  else all[id] = text
+  writeUnread(all)
+}
+
+/** ★ Resolves when no unlink is on its way (a reload in the middle would keep the revoked connection in storage) */
+export function unlinksPending(): boolean {
+  return pendingUnlinks.size > 0
+}
+
+export async function afterUnlinks(): Promise<void> {
+  while (pendingUnlinks.size > 0) await Promise.allSettled([...pendingUnlinks.values()])
+}
+
 export function Endpoints({
   transports,
   onBack,
@@ -67,6 +115,7 @@ export function Endpoints({
   unlink,
   forget,
   accounts,
+  onPushSummary,
 }: {
   transports: Transport[]
   onBack: () => void
@@ -97,16 +146,68 @@ export function Endpoints({
   forget: (e: AgentEndpoint) => void
   /** ★ Account status per machine (`account` in `/health` / billing / `ui/plan.ts`). ⚠️ Optional (list not fetched yet) */
   accounts?: readonly { name: string; account: unknown }[]
+  /** ★ Two panes: the Settings button beside this view shows the notification state, so report it (the list's panel is not mounted then) */
+  onPushSummary?: (s: PushSummary) => void
 }) {
   const [list, setList] = useState<AgentEndpoint[]>(loadEndpoints)
   const [candidates, setCandidates] = useState<PeerCandidate[]>([])
   const [probes, setProbes] = useState<Record<string, Probe>>({})
   const [manual, setManual] = useState('')
-  const [msg, setMsg] = useState<string>()
+  // `unlink`: the line holds an unlink's outcome started in this view (two panes show those on their own lines instead)
+  const [line, setLine] = useState<{ text: string; unlink: boolean }>()
+  const setMsg = (text: string | undefined) => setLine(text === undefined ? undefined : { text, unlink: false })
   const [dirty, setDirty] = useState(false)
   /** ★ Unlink confirmation (two taps. ⚠️ because the cost is "re-pairing") */
   const [confirmUnlink, setConfirmUnlink] = useState<string>()
   const [unlinking, setUnlinking] = useState(false)
+  /**
+   * ★ An unlink started by an earlier Settings view is still on its way (leaving Settings rebuilds it; two panes make
+   *   that one click). Wait for it here too: "Save" stays off, and the connection leaves this list when it ends —
+   *   otherwise saving would write the revoked connection back (codex review 2026-12-03).
+   */
+  const mounted = useRef(true)
+  /**
+   * Unlink outcomes on their own lines, so other notices can't replace them, one per connection (a later one must not
+   * hide a failed one): those started in an earlier Settings view, and (`here`) those started in this one in two panes.
+   * Narrow, the `here` ones are not drawn: the old single line (`line`) shows the newest message, as before.
+   */
+  const [unlinkNotes, setUnlinkNotes] = useState<readonly { text: string; here: boolean }[]>([])
+  const addUnlinkNote = (text: string, here: boolean) => setUnlinkNotes((n) => [...n, { text, here }])
+  /** "Save and reload" refused while something is on its way (two panes only, so shown only while wide) */
+  const [waitNote, setWaitNote] = useState<string>()
+  const wide = useWide()
+  useEffect(() => {
+    mounted.current = true
+    // An unlink that ended between reading the list and now already left storage: drop it from this copy too
+    const stored = new Set(loadEndpoints().map((x) => x.id))
+    setList((l) => l.filter((x) => stored.has(x.id)))
+    const unread = Object.values(readUnread())
+    if (unread.length > 0) {
+      setUnlinkNotes(unread.map((text) => ({ text, here: false })))
+      writeUnread({})
+    }
+    let alive = true
+    if (pendingUnlinks.size > 0) setUnlinking(true)
+    for (const [id, job] of pendingUnlinks) {
+      void job
+        .then(
+          (out) => {
+            if (!alive) return
+            setList((l) => l.filter((x) => x.id !== id))
+            addUnlinkNote(unlinkText(out), false)
+            setUnread(id, undefined)
+          },
+          () => undefined,
+        )
+        .finally(() => {
+          if (alive) setUnlinking([...pendingUnlinks.keys()].some((k) => k !== id))
+        })
+    }
+    return () => {
+      alive = false
+      mounted.current = false
+    }
+  }, [])
   /** ★ Theme choice (⚠️ saving is in `theme.ts`; this only drives the select) */
   const [theme, setTheme] = useState(savedThemeChoice)
   /** ★ Whether an agent is on our own origin (⚠️ `undefined` while unknown = not shown) */
@@ -224,16 +325,42 @@ export function Endpoints({
     setConfirmUnlink(undefined)
     setUnlinking(true)
     try {
-      const out = await unlink(e)
+      const job = unlink(e).then((out) => {
+        setUnread(e.id, unlinkText(out))
+        return out
+      })
+      pendingUnlinks.set(e.id, job)
+      const out = await job.finally(() => pendingUnlinks.delete(e.id))
+      // The view was left meanwhile: the next Settings view shows the outcome (`readUnread`)
+      if (!mounted.current) return
       // ⚠️ Storage (localStorage) is cleared by `runUnlink`'s `forget`, so only the view is updated here
       setList((l) => l.filter((x) => x.id !== e.id))
-      setMsg(unlinkText(out))
+      // ★ Two panes: on its own line, so "Save and reload"'s send-wait message cannot replace the cleanup instructions
+      //   (the phone keeps the old line)
+      // Both: narrow shows the phone's one line (the newest message replaces the last), wide shows every outcome on
+      // its own line. Decided when drawn, so resizing with Settings open switches between the two
+      addUnlinkNote(unlinkText(out), true)
+      setLine({ text: unlinkText(out), unlink: true })
+      setUnread(e.id, undefined)
     } finally {
       setUnlinking(false)
     }
   }
 
   const apply = () => {
+    // ⚠️ Not in the middle of a send: the reload would drop its reply and leave the draft (sent twice on retry).
+    //    No waiting either (a wait would save the list as it was at the click): one more click once it has gone
+    // ⚠️ Two panes only (the phone saves and reloads as before)
+    setWaitNote(undefined)
+    if (isTwoPanes() && sendsPending()) {
+      setWaitNote(t('送信中のメッセージがあります。届いてからもう一度「保存して再読み込み」を押してください。', 'A message is still being sent. Press "Save and reload" again once it has gone.'))
+      return
+    }
+    // ⚠️ Two panes too: a registration in progress (the PC would keep the phone with no connection saved here)
+    if (isTwoPanes() && pairsPending()) {
+      setWaitNote(t('登録の途中です。終わってからもう一度「保存して再読み込み」を押してください。', 'A pairing is still in progress. Press "Save and reload" again once it has finished.'))
+      return
+    }
     saveEndpoints(list)
     // transports are created at startup, so reload to make sure changes apply.
     // ⚠️ Go down to the list without pushing history, then reload (reason in route.ts)
@@ -261,7 +388,7 @@ export function Endpoints({
   return (
     <>
       <header class="top">
-        <button class="plain" onClick={onBack}>
+        <button class="plain backbtn" onClick={onBack}>
           {t('← 一覧', '← List')}
         </button>
         {/* ★ 2026-09-24: "Connections" → "Settings" (connections, notifications, display, version and diagnostics) */}
@@ -281,7 +408,15 @@ export function Endpoints({
       {/* ⚠️ Things like broken machine-side records go **at the top** (collapsed, nobody notices / recovery is urgent) */}
       {pairing.trouble ? <p class="notice">⚠️ {pairing.trouble}</p> : null}
       {/* ★★ Messages (e.g. unlink results). ⚠️⚠️ Never put them where they can be hidden (the unlink result would vanish / 2026-09-21) */}
-      {msg ? <p class="notice">{msg}</p> : null}
+      {line && !(wide && line.unlink) ? <p class="notice">{line.text}</p> : null}
+      {waitNote && wide ? <p class="notice">{waitNote}</p> : null}
+      {unlinkNotes
+        .filter((n) => wide || !n.here)
+        .map((n, i) => (
+          <p key={i} class="notice">
+            {n.text}
+          </p>
+        ))}
 
       <section class="group">
         <h2>
@@ -483,7 +618,7 @@ export function Endpoints({
       ) : null}
 
       {/* ★★ Notifications (2026-09-24 / the list shows a banner only when something is wrong; test and stop live here / `ui/pushState.ts`) */}
-      <PushPanel transports={transports} mode="settings" />
+      <PushPanel transports={transports} mode="settings" onSummary={onPushSummary} keepCount={onPushSummary !== undefined} />
 
       {/* ★ Plan limits per account, Claude and Codex (2026-11-17 / `ui/usage.ts`) */}
       <UsagePanel transports={transports} />

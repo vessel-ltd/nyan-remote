@@ -10,6 +10,10 @@ import { t } from '../../../shared/i18n.ts'
 import { fetchLatestRelease } from '../transport/index.ts'
 import { whileVisible } from '../visibility.ts'
 import { dismissRecord, isSnoozed, planUpdates, releaseChecker, UPDATE_DISMISSED_KEY, type MachineBuild } from './updates.ts'
+import { afterUnlinks, unlinksPending } from './Endpoints.tsx'
+import { afterSends, sendsPending } from './Composer.tsx'
+import { isTwoPanes } from './layout.ts'
+import { afterPairs, pairsPending } from './Pairing.tsx'
 
 const CHECK_EVERY_MS = 30 * 60 * 1000
 
@@ -29,6 +33,26 @@ export function UpdateBanner({ machines }: { machines: readonly MachineBuild[] }
   const [dismissed, setDismissed] = useState<string | null>(readDismissed)
   // ★ "Now" for re-checking whether 24 hours have passed (advanced on every check, even if left open)
   const [now, setNow] = useState(Date.now)
+  /** ★ Reload held back while a send or an unlink is on its way (both are cut by a reload) */
+  const [holding, setHolding] = useState(false)
+  const reload = async () => {
+    // Still waiting (the button stays focusable, `aria-disabled`, so the keyboard is not dropped to the page)
+    if (holding) return
+    // ⚠️ Two panes only: the phone reloads at once, as before (a send there is cut by a reload too, as it always was)
+    if (!isTwoPanes() || (!sendsPending() && !unlinksPending() && !pairsPending())) {
+      location.reload()
+      return
+    }
+    // ⚠️ Wait, then leave the reload to one more click: the outcome (a send error, how to clean up after a failed
+    //    revocation) must stay on screen, not be wiped by a reload right after it
+    setHolding(true)
+    while (sendsPending() || unlinksPending() || pairsPending()) {
+      await afterSends()
+      await afterUnlinks()
+      await afterPairs()
+    }
+    setHolding(false)
+  }
   useEffect(() => {
     let alive = true
     const check = () =>
@@ -63,8 +87,8 @@ export function UpdateBanner({ machines }: { machines: readonly MachineBuild[] }
         {plan.app ? (
           <span class="body">
             {t('⬆ アプリの新しい版があります', '⬆ A new version of the app is available')}{' '}
-            <button class="plain tiny" onClick={() => location.reload()}>
-              {t('再読み込み', 'Reload')}
+            <button class="plain tiny" onClick={() => void reload()} aria-disabled={holding ? 'true' : undefined}>
+              {holding ? t('送信・解除・登録の完了を待っています…', 'Waiting for a send, unlink or pairing to finish…') : t('再読み込み', 'Reload')}
             </button>
           </span>
         ) : null}

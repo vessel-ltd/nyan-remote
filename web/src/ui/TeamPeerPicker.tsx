@@ -23,9 +23,16 @@ export function TeamPeerPicker({
   const host = hosts.find((h) => h.endpointId === hostId)
   if (!host) {
     return (
-      <div class="confirmwrap" role="dialog" aria-modal="true" onClick={onCancel}>
+      <div
+        class="confirmwrap"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('ほかの PC のメンバーを足す', 'Add members on another PC')}
+        aria-describedby="peerpick-gone"
+        onClick={onCancel}
+      >
         <div class="confirmbox" onClick={(e) => e.stopPropagation()}>
-          <p class="confirmbody">{t('その PC はいま選べません（繋がっていないか、空いているセッションがありません）', 'That PC cannot be picked now (not connected, or no free session).')}</p>
+          <p class="confirmbody" id="peerpick-gone">{t('その PC はいま選べません（繋がっていないか、空いているセッションがありません）', 'That PC cannot be picked now (not connected, or no free session).')}</p>
           <div class="confirmbtns">
             <button class="plain" onClick={onCancel}>
               {t('閉じる', 'Close')}

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { SessionSummary } from '../../../shared/types.ts'
 import type { ThreadAlert } from './alerts.ts'
 import { statusView } from './status.ts'
 import { t } from '../../../shared/i18n.ts'
+import { isTwoPanes } from './layout.ts'
 
 /**
  * The bar that sticks to the top of the thread (2026-08-18).
@@ -139,6 +140,18 @@ export function ThreadBar({
    * ⚠️ In exchange, `pointerdown` arrives before an item's `click`. **Doing nothing inside the bar**
    *    prevents an item press from not responding (the menu vanishing first and the click being lost).
    */
+  // ★ Two panes only: the menu closed (Escape, "To top") and took the focused item with it: back to ⋯
+  //   (a dialog opened from an item then takes focus from ⋯, and gives it back to ⋯ when it closes: `watchDialogs`)
+  // ⚠️ A layout effect: it must run inside the commit, before the right pane's fallback for removed controls
+  //    (a microtask, `watchDialogs`) would take the focus to the pane
+  const wasOpen = useRef(false)
+  useLayoutEffect(() => {
+    const closed = wasOpen.current && !open
+    wasOpen.current = open
+    const at = document.activeElement
+    if (closed && (at === null || at === document.body) && isTwoPanes()) toggleRef.current?.focus({ preventScroll: true })
+  }, [open])
+
   useEffect(() => {
     if (!open) return
     const onDown = (e: Event) => {
@@ -162,10 +175,13 @@ export function ThreadBar({
   return (
     <header class="threadbar" ref={barRef}>
       <div class="tbrow">
-        <button class="tbbtn" onClick={onBack} aria-label={t('一覧へ戻る', 'Back to list')}>
+        <button class="tbbtn backbtn" onClick={onBack} aria-label={t('一覧へ戻る', 'Back to list')}>
           ←
         </button>
-        <span class="tbtitle">{title}</span>
+        {/* The id names the right pane in two panes (main.tsx) */}
+        <span class="tbtitle" id="thread-title">
+          {title}
+        </span>
         {view ? (
           <>
             <span class={`dot ${view.cls}`} aria-hidden="true" />
