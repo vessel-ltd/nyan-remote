@@ -325,6 +325,8 @@ function link(g: PeerGrant): Promise<{ wire: Wire; close(reason?: string): void 
       base: g.relay,
       agentPublicKey: g.key,
       identity: await agentKeyAsDevice(),
+      // ★ Counted as one of this account's PCs, not a phone, when the relay can tell (2026-12-03 / docs/TEAM.md §12.2)
+      peer: true,
       onDown: () => {
         if (links.get(g.fp) === opened) links.delete(g.fp)
       },

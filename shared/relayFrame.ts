@@ -270,6 +270,12 @@ export function relayUrl(
      * would otherwise steal the slot from each other on every poll).
      */
     takeover?: boolean
+    /**
+     * ★★ A team line between two PCs asks to be counted as one of this account's PCs, not a phone (`k=1` / 2026-12-03 /
+     *   docs/TEAM.md §12.2). Only a request: our relay checks that the proven key is a machine of the room's account.
+     *   ⚠️ Old and self-hosted relays ignore it (the line takes a phone slot, as before).
+     */
+    peer?: boolean
   } = {},
 ): string {
   const u = new URL(base)
@@ -285,6 +291,7 @@ export function relayUrl(
   if (o.proof && side === 'device') {
     u.searchParams.set('p', '1')
     if (o.takeover) u.searchParams.set('f', '1')
+    if (o.peer) u.searchParams.set('k', '1')
   }
   return u.toString()
 }

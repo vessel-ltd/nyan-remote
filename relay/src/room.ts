@@ -192,6 +192,25 @@ export interface Tag {
   /** ★ `device`: the phone asked to move its free slot here (`f=1` / passed to the ledger with its proof) */
   dtake?: boolean
   /**
+   * ★★ `device`: the wire asked to be counted as one of this account's PCs, not a phone (`k=1` / a team line / 2026-12-03 /
+   *   docs/TEAM.md §12.2). Only a request: it counts as a PC once the ledger says its proven key is a machine of the room's
+   *   account (`peer`); otherwise it is an ordinary phone.
+   */
+  dpeer?: boolean
+  /**
+   * ★★ `device`: a PC of this account (the room's ticket's `acct`), counted apart from the phones (2026-12-03).
+   *   ⚠️ Only while the room is Plus with a ticket of that account (`#enforce` closes it otherwise; it reconnects as a phone).
+   */
+  peer?: string
+  /** ★ `device`: the account a `k=1` wire was checked under (`#tryPeer`, while its key proof runs; '' = not checked) */
+  dtried?: string
+  /**
+   * ★★ `device`: a `k=1` wire admitted as a **phone**, and the account it was checked under ('' = none: the room was not Plus).
+   *   ⚠️ When the room's Plus account becomes another one (a ticket arrived after it connected / codex 2026-12-03 round 2),
+   *   `#enforce` closes it so it reconnects and is checked under the room's account now (else a PC kept a phone slot).
+   */
+  asked?: string
+  /**
    * ★★ `device`: admitted on the free tier (this phone's free slot is this room / `phoneLedger.ts`).
    * ⚠️ In a room without a ticket every admitted phone must carry it (`#enforce` evicts the others so they reconnect and claim).
    */
@@ -239,8 +258,10 @@ export interface Tag {
   /**
    * ★★ agent: only the needed parts of the verified ticket (2026-09-24 / docs/BILLING.md). `exp` is in ms.
    * ⚠️ Once expired, same as absent (`#deviceLimit`).
+   * ⚠️ `maxMachines` since 2026-12-03 (PC lines / `#peerLimit`): a tag written before has none ⇒ no PC lines until the agent's
+   *    next ticket (at most a day; every line counts as a phone meanwhile, as before).
    */
-  lic?: { acct: string; mid: string; plan: string; maxDevices: number; exp: number }
+  lic?: { acct: string; mid: string; plan: string; maxDevices: number; exp: number; maxMachines?: number }
   /**
    * ★★ agent: tickets currently being checked against the ledger (`<acct> <mid>` / 2026-09-24 / codex rounds 26-28), and
    *   those removed in the meantime (`claimRevoked`). ⚠️ A returning "may pass" is not used if it was removed in the meantime.
@@ -304,6 +325,12 @@ export interface RoomIo {
    */
   claimPhone(dkey: string, agentKey: string, licensed: boolean, takeover: boolean, connId: number): Promise<PhoneClaimResult>
   /**
+   * ★★ Is `key` a machine of account `acct` right now? (`isMachineInUse` in `ledger.ts` / a team line / 2026-12-03)
+   * ⚠️ Never throws (false when the ledger cannot be reached = the wire counts as a phone, as before)
+   * @param max the room's ticket's `maxMachines` (only the `max` oldest registrations are machines in use)
+   */
+  isAccountMachine(acct: string, key: string, max: number): Promise<boolean>
+  /**
    * ★★ **Someone else's relay** (`SELF_HOSTED=1` in `wrangler.selfhost.jsonc` / 2026-09-25): no plans at all.
    *   Tickets are never asked for (so no agent, old or new, sends one) and every room takes `MAX_DEVICES` phones.
    *   ⚠️ Without it, a signed-in agent's ticket put our Free plan's 2-phone limit on the user's own relay (codex).
@@ -358,9 +385,17 @@ export class Room {
     })
   }
 
-  /** ★ Number of accepted wires (⚠️ wires with no deadline tag = connected before this version are counted too) */
+  /**
+   * ★ Number of accepted **phones** (⚠️ wires with no deadline tag = connected before this version are counted too).
+   *   ⚠️ A PC of the room's account (`peer`) is not a phone (counted by `#peerCount` / 2026-12-03).
+   */
   #admittedCount(): number {
-    return this.#devices().filter((d) => d.tag.until === undefined || d.tag.admitted === true).length
+    return this.#devices().filter((d) => (d.tag.until === undefined || d.tag.admitted === true) && d.tag.peer === undefined).length
+  }
+
+  /** ★ Wires counted as PCs of this account (2026-12-03). ⚠️ `except` = the wire asking */
+  #peerCount(except?: RoomSocket): number {
+    return this.#devices().filter((d) => d.socket !== except && d.tag.peer !== undefined).length
   }
 
   /** ★ Evict a phone wire that has not been accepted yet (⚠️ set the mark first = closing wires are not counted) */
@@ -425,8 +460,23 @@ export class Room {
    *     phone's one free machine is counted as if the room had no ticket.
    */
   #paid(): boolean {
+    return this.#paidLicense() !== undefined
+  }
+
+  /** ★ The room's ticket while it is a valid **Plus** ticket (`#paid`) */
+  #paidLicense(): NonNullable<Tag['lic']> | undefined {
     const lic = this.#agent()?.tag()?.lic
-    return lic !== undefined && lic.exp > this.#io.now() && lic.plan === 'plus'
+    return lic !== undefined && lic.exp > this.#io.now() && lic.plan === 'plus' ? lic : undefined
+  }
+
+  /**
+   * ★★ How many wires of this account's PCs a Plus room carries **apart from its phones** (a team line / 2026-12-03).
+   *   The account's machine count: the other PCs, plus one for a line being replaced (a team line is redialled while the old
+   *   one finishes its requests / docs/TEAM.md §12.6). ⚠️ Never above `MAX_DEVICES`. 0 outside Plus (every wire is a phone).
+   */
+  #peerLimit(): number {
+    const lic = this.#paidLicense()
+    return lic?.maxMachines !== undefined ? Math.min(lic.maxMachines, MAX_DEVICES) : 0
   }
 
   /**
@@ -458,9 +508,22 @@ export class Room {
       agent.setTag(rest)
       if (tag.licensing) this.#licenseResult(agent, 'expired')
     }
+    // ★★ PCs of the room's account (2026-12-03): only while the room is Plus with that account's ticket, and at most
+    //   `#peerLimit` (oldest kept). The others are closed and reconnect (counted as phones from then on).
+    const paid = this.#paidLicense()
+    const peers = this.#devices().filter((d) => d.tag.peer !== undefined).sort((a, b) => a.connId - b.connId)
+    for (const d of peers.filter((d) => d.tag.peer !== paid?.acct)) this.#evict(d, REASON.planChanged, CLOSE.planChanged)
+    const kept = peers.filter((d) => d.tag.peer === paid?.acct)
+    for (const d of kept.slice(this.#peerLimit())) this.#evict(d, REASON.planChanged, CLOSE.planChanged)
+    // ★ A `k=1` line admitted as a phone under another account (or before the room was Plus): reconnect to be checked now
+    if (paid) {
+      for (const d of this.#devices()) {
+        if (d.tag.asked !== undefined && d.tag.asked !== paid.acct) this.#evict(d, REASON.planChanged, CLOSE.planChanged)
+      }
+    }
     const limit = this.#deviceLimit()
     let admitted = this.#devices()
-      .filter((d) => d.tag.until === undefined || d.tag.admitted === true)
+      .filter((d) => (d.tag.until === undefined || d.tag.admitted === true) && d.tag.peer === undefined)
       .sort((a, b) => a.connId - b.connId)
     if (!this.#io.selfHosted() && !this.#paid()) {
       for (const d of admitted.filter((d) => d.tag.free !== true)) this.#evict(d, REASON.planChanged, CLOSE.planChanged)
@@ -533,8 +596,12 @@ export class Room {
     socket.send(encodeChallenge({ relayPublicRaw: c.publicRaw, nonce: c.nonce }))
   }
 
-  /** A phone is trying to connect */
-  admitDevice(): Admit {
+  /**
+   * A phone is trying to connect
+   * @param peer it asked to be counted as a PC of this account (`k=1` / 2026-12-03): in a Plus room the phone limit is not
+   *   applied here but after its key proof (`#tryPeer`), since a full room must still take this account's PCs
+   */
+  admitDevice(peer = false): Admit {
     // ★ Phone side. ⚠️ If there is no agent, **return the reason right away** (the UI does not wait)
     if (!this.#agent()) return { ok: false, status: 503, text: REASON.noAgent }
     const now = this.#io.now()
@@ -543,7 +610,7 @@ export class Room {
     for (const d of this.#devices()) {
       const until = d.tag.until
       if (until === undefined || d.tag.admitted === true) {
-        admitted += 1
+        if (d.tag.peer === undefined) admitted += 1
       } else if (until <= now) {
         // ⚠️⚠️ Collect expired ones first (without this, they could squat silently)
         this.#evict(d, REASON.notAdmitted)
@@ -552,7 +619,7 @@ export class Room {
       }
     }
     const limit = this.#deviceLimit()
-    if (admitted >= limit) {
+    if (admitted >= limit && !(peer && this.#paid())) {
       return { ok: false, status: 429, text: deviceLimitReason(limit), close: CLOSE.tooMany }
     }
     if (pending.length >= MAX_PENDING_DEVICES) {
@@ -576,8 +643,9 @@ export class Room {
    *    compare with, so a Plus room let an unproven wire name a registered phone's public key and hold the slots (F1 again).
    * @param proving the phone announced `p=1`
    * @param takeover the phone announced `f=1` (move its free slot here / only meaningful with `proving`)
+   * @param peer it asked to be counted as a PC of this account (`k=1` / only meaningful with `proving` / 2026-12-03)
    */
-  async startDevice(socket: RoomSocket, bind: RelayBinding, proving = false, takeover = false): Promise<number> {
+  async startDevice(socket: RoomSocket, bind: RelayBinding, proving = false, takeover = false, peer = false): Promise<number> {
     const agent = this.#agent()
     const tag = agent?.tag()
     const last = tag?.lastConnId ?? 0
@@ -600,7 +668,12 @@ export class Room {
     // ⚠️ The wire may already be gone (evicted to make room while the key was made)
     const now = socket.tag()
     if (!now || now.evicted === true) return connId
-    socket.setTag({ ...now, dpending: { nonce: c.nonce, jwk: c.jwk, until, bind }, ...(takeover ? { dtake: true } : {}) })
+    socket.setTag({
+      ...now,
+      dpending: { nonce: c.nonce, jwk: c.jwk, until, bind },
+      ...(takeover ? { dtake: true } : {}),
+      ...(peer ? { dpeer: true } : {}),
+    })
     socket.send(encodeDeviceChallenge({ relayPublicRaw: c.publicRaw, nonce: c.nonce }))
     return connId
   }
@@ -792,6 +865,22 @@ export class Room {
     const { dtake: _once, ...withKey } = afterProof
     const take = afterProof.dtake === true
     socket.setTag({ ...withKey, dkey })
+    // ★★ A wire that asked to be one of this account's PCs (a team line / 2026-12-03): admitted apart from the phones when the
+    //   ledger agrees, otherwise it goes on as an ordinary phone (below)
+    // ★ The account it was tried under (codex 2026-12-03 round 1: a Plus ticket arriving while the phone ledger answers must
+    //   get the PC check too, below)
+    const peerTriedUnder = this.#paidLicense()?.acct
+    if (withKey.dpeer === true) {
+      if ((await this.#tryPeer(socket, dkey)) === 'done') return
+      // ⚠️⚠️ Not a PC and the room is full of phones: refused **now**, before the phone ledger is asked (codex round 1: `k=1`
+      //    must not turn a full room's cheap refusal at the door into a ledger call per dial)
+      const now = socket.tag()
+      if (!now || now.evicted === true || now.dpending === undefined) return
+      if (this.#admittedCount() >= this.#deviceLimit()) {
+        this.#evict({ socket, tag: now }, deviceLimitReason(this.#deviceLimit()), CLOSE.tooMany)
+        return
+      }
+    }
     // ★★ Ask the ledger under the room's plan **as of the request**. The answer can go stale while it travels (codex 2026-09-27):
     //   the ticket arrives or goes, or another wire of this phone releases this room. ⇒ If the world changed, ask **once more**
     //   under the current state (a stale answer must neither grant a slot the ledger no longer holds nor refuse a room that is
@@ -827,6 +916,22 @@ export class Room {
     }
     const after = socket.tag()
     if (!after || after.evicted === true || after.dpending === undefined) return
+    // ★ The room became Plus (or changed account) while the phone ledger answered: the PC check under the ticket it has now.
+    //   ⚠️ Not a PC after all ⇒ on as a phone (if the ticket left meanwhile, `#enforce` closes the unmarked wire before it carries)
+    if (after.dpeer === true && licensed && this.#paidLicense()?.acct !== peerTriedUnder && (await this.#tryPeer(socket, dkey)) === 'done') return
+    this.#admitPhone(socket, dkey, claimed, licensed)
+  }
+
+  /** ★ The end of `#checkDeviceProof` once the phone ledger answered (⚠️ the tag is read again: there may have been an await) */
+  #admitPhone(socket: RoomSocket, dkey: string, claimed: PhoneClaimResult, licensed: boolean): void {
+    const after = socket.tag()
+    if (!after || after.evicted === true || after.dpending === undefined) return
+    // ⚠️ The plan moved during the PC check that followed the phone ledger (codex round 2): the ledger's answer is for the
+    //    other plan ⇒ reconnect (same as the loop's second change), never announced without the mark the room needs
+    if (this.#paid() !== licensed) {
+      this.#evict({ socket, tag: after }, REASON.planChanged, CLOSE.planChanged)
+      return
+    }
     if (claimed === 'machine-limit') {
       this.#evict({ socket, tag: after }, REASON.freeUsed, CLOSE.freeUsed)
       return
@@ -841,15 +946,68 @@ export class Room {
       this.#evict({ socket, tag: after }, REASON.noAgent, CLOSE.noAgent)
       return
     }
-    const { dpending: _p, dproof: _q, dstale: _s, held, ...rest } = after
-    // ★★ The held message is the handshake's first message: it must name the proven key (before the agent hears of this phone)
+    // ★ A wire that asked to be a PC skipped the phone limit at the door (`admitDevice`); as a phone it takes it here
+    if (after.dpeer === true && this.#admittedCount() >= this.#deviceLimit()) {
+      this.#evict({ socket, tag: after }, deviceLimitReason(this.#deviceLimit()), CLOSE.tooMany)
+      return
+    }
+    this.#announce(socket, after, dkey, licensed ? {} : { free: true })
+  }
+
+  /**
+   * ★ The last step of a key proof: tell the agent `opened`, then forward the one held message.
+   *   ★★ The held message is the handshake's first message: it must name the proven key (before the agent hears of this wire).
+   * @param mark what the wire is admitted as (`free` = on the phone's free slot / `peer` = a PC of the room's account)
+   */
+  #announce(socket: RoomSocket, after: Tag, dkey: string, mark: { free?: true; peer?: string }): void {
+    const { dpending: _p, dproof: _q, dstale: _s, dpeer, dtried, held, ...rest } = after
     if (held !== undefined && !namesKey(new Uint8Array(held), dkey)) {
       this.#evict({ socket, tag: after }, REASON.keyMismatch, CLOSE.badProof)
       return
     }
-    socket.setTag({ ...rest, dkey, ...(licensed ? {} : { free: true }), ...(held !== undefined ? { dbound: true } : {}) })
+    // ⚠️ Not checked (no PC place left, a ticket tag from before `maxMachines`) ⇒ the account it was decided under is the room's
+    //    now: '' would read as "before the ticket" and `#enforce` would close it at once (codex round 2)
+    const asked = dpeer === true && mark.peer === undefined ? { asked: dtried ?? this.#paidLicense()?.acct ?? '' } : {}
+    socket.setTag({ ...rest, dkey, ...mark, ...asked, ...(held !== undefined ? { dbound: true } : {}) })
     this.#toAgent({ type: RELAY_FRAME.opened, connId: rest.connId as number })
     if (held !== undefined) this.#toAgent({ type: RELAY_FRAME.data, connId: rest.connId as number, payload: new Uint8Array(held) })
+  }
+
+  /**
+   * ★★ Admit a wire as one of this account's PCs, apart from the phones (a team line between two PCs / 2026-12-03 /
+   *   docs/TEAM.md §12.2). Before this, the line took one of the room's phone slots, so a room full of phones and browser tabs
+   *   refused the team.
+   *   ⚠️⚠️ Not on the wire's word (`k=1` is only a request, or any phone could step outside the limit): its key is proven
+   *      (`#checkDeviceProof`) and must be a machine of **the room's account** in that account's ledger (`isMachineInUse`:
+   *      registered by its own room's ticket, within the plan's machines, not logged out). ⇒ Only this account's own machines,
+   *      at most `#peerLimit` wires.
+   *   ⚠️ Only in a Plus room (`#paidLicense`): Free has one machine, and a room without a ticket has no account.
+   *   ★ The free-tier ledger is not asked (a machine key is no phone's key; a Plus room is outside the free tier anyway).
+   * ⚠️ The world may change while the ledger answers (the ticket goes, other PCs fill the limit, the wire is evicted) ⇒ read
+   *    it again after the await; anything short of a clear yes goes on as a phone.
+   * @returns `done` = admitted or closed; `phone` = go on as an ordinary phone
+   */
+  async #tryPeer(socket: RoomSocket, dkey: string, again = true): Promise<'done' | 'phone'> {
+    const lic = this.#paidLicense()
+    // ★ Not worth a ledger call when the PC places are taken already (the limit itself is the check after the await)
+    if (!lic || this.#peerCount(socket) >= this.#peerLimit()) return 'phone'
+    const yes = await this.#io.isAccountMachine(lic.acct, dkey, lic.maxMachines ?? 0)
+    const now = socket.tag()
+    if (!now || now.evicted === true || now.dpending === undefined) return 'done'
+    socket.setTag({ ...now, dtried: lic.acct })
+    // ★ The room's Plus account changed while the ledger answered: ask once more under the one it has now (codex round 2:
+    //   a full room refused a PC of the new account before any later check could run)
+    const current = this.#paidLicense()
+    if (again && current && current.acct !== lic.acct) return await this.#tryPeer(socket, dkey, false)
+    // ⚠️⚠️ The limit and the account are read **after** the await: lines checked at once resume one by one, so each sees the
+    //    ones admitted before it; a "yes" for an account whose ticket left the room meanwhile does not count
+    if (!yes || this.#paidLicense()?.acct !== lic.acct || this.#peerCount(socket) >= this.#peerLimit()) return 'phone'
+    if (!this.#agent()) {
+      this.#evict({ socket, tag: now }, REASON.noAgent, CLOSE.noAgent)
+      return 'done'
+    }
+    this.#announce(socket, { ...now, dtried: lic.acct }, dkey, { peer: lic.acct })
+    return 'done'
   }
 
   /**
@@ -1036,7 +1194,7 @@ export class Room {
       this.#enforce()
       return
     }
-    socket.setTag({ ...base, ticketApplied: gen, lic: { acct: l.acct, mid: l.mid, plan: l.plan, maxDevices: l.maxDevices, exp: l.exp * 1000 } })
+    socket.setTag({ ...base, ticketApplied: gen, lic: { acct: l.acct, mid: l.mid, plan: l.plan, maxDevices: l.maxDevices, maxMachines: l.maxMachines, exp: l.exp * 1000 } })
     this.#licenseResult(socket, 'ok')
     // ★ If the ticket lowers the limit (Plus → Free), close the excess wires here
     this.#enforce()
@@ -1075,7 +1233,9 @@ export class Room {
     if (target && target.tag.until !== undefined && target.tag.admitted !== true) {
       // ⚠️⚠️ **Check the limit at the moment of promotion too** (codex round 18, medium #2): checking only on accept,
       //    with 7 accepted, the 4 in the waiting room got replies at once and it became **11** (reproduced).
-      if (this.#admittedCount() >= this.#deviceLimit()) {
+      // ★ A PC of this account is not a phone (2026-12-03). ⚠️ Its own condition (the room is Plus with that account's ticket,
+      //   within `#peerLimit`) is `#enforce`'s, which looks at every PC line, admitted or not, and runs before anything is carried
+      if (target.tag.peer === undefined && this.#admittedCount() >= this.#deviceLimit()) {
         this.#evict(target, deviceLimitReason(this.#deviceLimit()), CLOSE.tooMany)
         return
       }

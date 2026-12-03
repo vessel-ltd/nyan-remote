@@ -282,3 +282,11 @@ test('★★ f=1 (move the free slot here / 2026-09-27) rides only with p=1 on t
   assert.equal(new URL(relayUrl('wss://r.example', 'device', 'KEY', { takeover: true })).searchParams.get('f'), null, 'f without p')
   assert.equal(new URL(relayUrl('wss://r.example', 'agent', 'KEY', { proof: true, takeover: true, control: true })).searchParams.get('f'), null)
 })
+
+test('★★ k=1 (a team line asks to be counted as a PC / 2026-12-03) rides only with p=1 on the device side', () => {
+  const d = new URL(relayUrl('wss://r.example', 'device', 'KEY', { proof: true, peer: true }))
+  assert.equal(d.searchParams.get('k'), '1')
+  assert.equal(d.searchParams.get('p'), '1')
+  assert.equal(new URL(relayUrl('wss://r.example', 'device', 'KEY', { peer: true })).searchParams.get('k'), null, 'k without p')
+  assert.equal(new URL(relayUrl('wss://r.example', 'agent', 'KEY', { proof: true, peer: true, control: true })).searchParams.get('k'), null)
+})

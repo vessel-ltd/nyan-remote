@@ -302,9 +302,15 @@ export async function connectRelayCarrier(o: {
   openLine?: (url: string) => CarrierLine
   /** ★ Ask the relay to move this phone's free slot to this machine (`f=1` / pairing and the "use this machine for free" button) */
   takeover?: boolean
+  /** ★ An agent's team line: ask to be counted as one of this account's PCs, not a phone (`k=1` / 2026-12-03 / `teamPeer.ts`) */
+  peer?: boolean
 }): Promise<{ wire: Wire; close(reason?: string): void }> {
   // ★ `p=1` = this phone answers the relay's key proof (2026-09-27). ⚠️ Old and self-hosted relays ignore it
-  const url = relayUrl(o.base, 'device', o.agentPublicKey, { proof: true, ...(o.takeover ? { takeover: true } : {}) })
+  const url = relayUrl(o.base, 'device', o.agentPublicKey, {
+    proof: true,
+    ...(o.takeover ? { takeover: true } : {}),
+    ...(o.peer ? { peer: true } : {}),
+  })
   const ws = (o.openLine ?? realLine)(url)
 
   // ★★ Buffer anything sent before open (⚠️ the handshake's first message may be ready before `open`)

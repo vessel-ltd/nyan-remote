@@ -89,9 +89,7 @@ export function claimMachine(prev: Ledger, key: string, max: number, now: number
   if (mid in ledger.revoked) return { ok: false, reason: 'revoked', ledger, count }
   const found = ledger.machines[key]
   if (found) {
-    const rank = Object.entries(ledger.machines)
-      .sort(([ka, a], [kb, b]) => a.first - b.first || (ka < kb ? -1 : 1))
-      .findIndex(([k]) => k === key)
+    const rank = rankOf(ledger, key)
     if (rank >= max) return { ok: false, reason: 'machine-limit', ledger, count }
     if (!(mid in found.mids) && Object.keys(found.mids).length >= MIDS_MAX) return { ok: false, reason: 'machine-limit', ledger, count }
     ledger.machines[key] = { first: found.first, last: now, mids: { ...found.mids, [mid]: now } }
@@ -100,6 +98,29 @@ export function claimMachine(prev: Ledger, key: string, max: number, now: number
   if (count >= max || count >= LEDGER_MAX) return { ok: false, reason: 'machine-limit', ledger, count }
   ledger.machines[key] = { first: now, last: now, mids: { [mid]: now } }
   return { ok: true, ledger, count: count + 1 }
+}
+
+/** ★ Place of `key` among the registrations, oldest first (-1 = not registered / the `max` oldest pass) */
+function rankOf(ledger: Ledger, key: string): number {
+  return Object.entries(ledger.machines)
+    .sort(([ka, a], [kb, b]) => a.first - b.first || (ka < kb ? -1 : 1))
+    .findIndex(([k]) => k === key)
+}
+
+/**
+ * ★★ Is `key` one of this account's machines right now? (2026-12-03 / a team line between two PCs / docs/TEAM.md §12.2)
+ *   The relay asks this when a wire that proved `key` asks to be counted as a PC, not a phone, in a room of this account.
+ *   True only for what `claimMachine` would let through now: registered, within the `max` oldest, and holding at least one
+ *   passphrase that is not removed (⚠️ a logged-out machine is no longer one: its numbers are in `revoked` from step ① on).
+ *   ⚠️ Read only: a team line does not keep a machine alive in the ledger (only its own room's ticket does).
+ */
+export function isMachineInUse(prev: Ledger, key: string, max: number, now: number): boolean {
+  const ledger = pruneLedger(prev, now)
+  const found = ledger.machines[key]
+  if (!found) return false
+  if (!Object.keys(found.mids).some((m) => !(m in ledger.revoked))) return false
+  const rank = rankOf(ledger, key)
+  return rank >= 0 && rank < max
 }
 
 /**

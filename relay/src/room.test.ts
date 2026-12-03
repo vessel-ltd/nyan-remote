@@ -52,7 +52,7 @@ import {
   REASON,
   deviceLimitReason,
 } from './room.ts'
-import { claimMachine, revokeCredential, type Ledger } from './ledger.ts'
+import { claimMachine, isMachineInUse, revokeCredential, type Ledger } from './ledger.ts'
 import { claimRoom, type PhoneLedger } from './phoneLedger.ts'
 import type { LicenseCheck } from '../../shared/license.ts'
 
@@ -84,6 +84,10 @@ function rig(
     rooms?: Map<string, Room>
     /** ★ Challenges are made only after this resolves (= wires accepted together all wait inside `newChallenge`) */
     challengeGate?: Promise<void>
+    /** ★ What happens while the account ledger answers "is this key a machine of the account?" (a team line / 2026-12-03) */
+    duringMachineCheck?: () => Promise<void>
+    /** ⚠️ The account ledger cannot be reached for that question */
+    machineCheckDown?: boolean
   } = {},
 ) {
   const all: { side: 'agent' | 'device'; socket: Fake }[] = []
@@ -93,6 +97,7 @@ function rig(
   const phones = o.phones ?? new Map<string, PhoneLedger>()
   const rooms = o.rooms ?? new Map<string, Room>()
   let phoneCalls = 0
+  let machineChecks = 0
   const room = new Room({
     sockets: (side) => all.filter((s) => s.side === side).map((s) => s.socket),
     newChallenge: async () => {
@@ -142,6 +147,13 @@ function rig(
       await o.duringPhoneClaimAsync?.(phoneCalls)
       return r.ok ? 'ok' : 'machine-limit'
     },
+    isAccountMachine: async (acct, key, max) => {
+      machineChecks += 1
+      // ★ The ledger answers from its state **now**, the answer may travel slowly (the hook holds it)
+      const yes = !o.machineCheckDown && isMachineInUse(ledgers.get(acct) ?? { machines: {}, revoked: {} }, key, max, now)
+      await o.duringMachineCheck?.()
+      return yes
+    },
     selfHosted: () => o.selfHosted ?? false,
   })
   const open = (side: 'agent' | 'device'): Fake => {
@@ -173,6 +185,13 @@ function rig(
     },
     now: () => now,
     phones,
+    /** ★ Register a machine in an account's ledger (= its own room took a ticket of that account) */
+    registerMachine: (acct: string, key: string, max: number, mid: string) => {
+      const r = claimMachine(ledgers.get(acct) ?? { machines: {}, revoked: {} }, key, max, now, mid)
+      ledgers.set(acct, r.ledger)
+      return r.ok
+    },
+    machineChecks: () => machineChecks,
     /** ★ Removed on the account page (ledger → room order = same as the Accounts DO in `worker.ts`) */
     release: (acct: string, key: string, mid: string) => {
       const r = revokeCredential(ledgers.get(acct) ?? { machines: {}, revoked: {} }, key, mid, false, now)
@@ -218,10 +237,10 @@ async function pendingAgent(r: ReturnType<typeof rig>, key: string): Promise<Fak
  * ★ A phone connects (⚠️ by default a current app = it announces the key proof; `{ old: true }` = an app from before 2026-09-27).
  *   On our relay the wire then holds a challenge in `socket.sent` and nothing has reached the agent yet (see `prove`).
  */
-async function joinDevice(r: ReturnType<typeof rig>, o: { old?: boolean; takeover?: boolean } = {}): Promise<{ socket: Fake; connId: number }> {
-  assert.equal(r.room.admitDevice().ok, true, 'the phone is not accepted')
+async function joinDevice(r: ReturnType<typeof rig>, o: { old?: boolean; takeover?: boolean; peer?: boolean } = {}): Promise<{ socket: Fake; connId: number }> {
+  assert.equal(r.room.admitDevice(o.peer === true).ok, true, 'the phone is not accepted')
   const socket = r.open('device')
-  return { socket, connId: await r.room.startDevice(socket, DEV_BIND, o.old !== true, o.takeover === true) }
+  return { socket, connId: await r.room.startDevice(socket, DEV_BIND, o.old !== true, o.takeover === true, o.peer === true) }
 }
 
 /** ★ Answer the relay's challenge with a real proof for `identity` (⚠️ `naming` = claim to be another key: the impostor case) */
@@ -246,7 +265,7 @@ async function initFor(identity: KeyPair): Promise<Uint8Array> {
  * ★ A phone that connected and proved its key (a fresh phone unless `identity` is given). `takeover` = it asked to move its free slot here.
  *   ★ Like the real app, the handshake's first message crossed the challenge (held, then forwarded after `opened`).
  */
-async function freePhone(r: ReturnType<typeof rig>, identity?: KeyPair, o: { takeover?: boolean } = {}): Promise<{ socket: Fake; connId: number; identity: KeyPair }> {
+async function freePhone(r: ReturnType<typeof rig>, identity?: KeyPair, o: { takeover?: boolean; peer?: boolean } = {}): Promise<{ socket: Fake; connId: number; identity: KeyPair }> {
   const id = identity ?? (await generateDeviceKey())
   const d = await joinDevice(r, o)
   const challenge = d.socket.sent.shift() as Uint8Array
@@ -1915,4 +1934,337 @@ test('★★★ the phone challenge is v2; a phone proof bound to another host o
     await r_onMessage(r, d.socket, bytes)
     assert.equal(d.socket.closed?.code, CLOSE.badProof, `⚠️⚠️ a phone proof bound elsewhere passed: ${JSON.stringify(ctx)}`)
   }
+})
+
+// ─── ★★ A team line between two PCs is not a phone (2026-12-03 / docs/TEAM.md §12.2) ───────────────────────
+//   Mutations named here: counting a PC line as a phone again / taking `k=1` on its word (no ledger check) / accepting a key of
+//   another account, a logged-out machine or a room that is not Plus / no limit on PC lines (or a limit raced by two checks) /
+//   a PC line kept after the room lost its Plus ticket.
+
+const keyOf = async (id: KeyPair): Promise<string> => toBase64Url(await exportPublicKey(id.publicKey))
+
+/** ★ A Plus room of `PLUS.acct` with `phones` phones admitted (the room's own key is registered by its ticket) */
+async function plusRoom(phones: number, o: Parameters<typeof rig>[0] = {}, lic: LicenseCheck = LIC_PLUS) {
+  // ⚠️ The same object (a test may set a hook on it after the room is up)
+  const r = rig(Object.assign(o, { licenses: { PLUS: lic } }))
+  const agent = await becomeAgent(r, await generateDeviceKey(), { licensing: true })
+  await sendLicense(r, agent, 'PLUS')
+  assert.equal(agent.tag()?.lic?.plan, 'plus')
+  const admitted: Fake[] = []
+  for (let i = 0; i < phones; i++) {
+    const p = await freePhone(r)
+    await agentReplies(r, agent, p.connId)
+    admitted.push(p.socket)
+  }
+  return { r, agent, phones: admitted }
+}
+
+/** ★ Another PC of `acct` (its own room registered it in the account ledger) */
+async function pcOf(r: ReturnType<typeof rig>, acct: string, mid = 'm_pcA000001'): Promise<KeyPair> {
+  const id = await generateDeviceKey()
+  assert.equal(r.registerMachine(acct, await keyOf(id), 5, mid), true)
+  return id
+}
+
+/** ★ A team line dials (`k=1` unless `peer: false`), its handshake crossing the challenge like the real carrier. ⚠️ Not asserted open */
+async function dialPc(r: ReturnType<typeof rig>, id: KeyPair, o: { peer?: boolean } = {}): Promise<{ socket: Fake; connId: number; init: Uint8Array }> {
+  const d = await joinDevice(r, { peer: o.peer !== false })
+  const challenge = d.socket.sent.shift() as Uint8Array
+  const init = await initFor(id)
+  await r_onMessage(r, d.socket, init)
+  d.socket.sent.unshift(challenge)
+  await prove(r, d, id)
+  return { ...d, init }
+}
+
+test('★★ a full Plus room still takes a PC of its own account, apart from the phones', async () => {
+  const { r, agent, phones } = await plusRoom(5)
+  assert.equal(r.room.admitDevice().ok, false, 'the room should be full of phones')
+  const pc = await pcOf(r, PLUS.acct)
+  const line = await dialPc(r, pc)
+  assert.equal(line.socket.closed, undefined, `⚠️⚠️ the PC line was refused: ${line.socket.closed?.reason ?? ''}`)
+  assert.equal(line.socket.tag()?.peer, PLUS.acct)
+  assert.ok(openedIds(agent).includes(line.connId), 'the agent was not told about the PC line')
+  // ★ Its handshake (held while it proved its key) reached the agent, and the agent's reply reaches it
+  const handshake = agent.sent.flatMap((b) => {
+    const f = decodeRelayFrame(b)
+    return f.ok && f.value.type === RELAY_FRAME.data && f.value.connId === line.connId ? [f.value.payload] : []
+  })
+  assert.deepEqual(handshake, [line.init], 'the PC line\'s handshake did not reach the agent')
+  line.socket.sent.length = 0
+  await agentReplies(r, agent, line.connId)
+  assert.deepEqual(line.socket.sent, [new Uint8Array([7])], 'the agent\'s reply did not reach the PC line')
+  assert.equal(line.socket.closed, undefined, '⚠️⚠️ the PC line was counted as a phone when the agent replied')
+  for (const p of phones) assert.equal(p.closed, undefined, '⚠️⚠️ a phone was closed for the PC line')
+  // ★ Still five phones, not six; and the free-tier ledger never heard of the machine key
+  assert.equal(r.room.admitDevice().ok, false, '⚠️⚠️ the PC line freed a phone slot')
+  assert.equal(r.phones.has(await keyOf(pc)), false)
+})
+
+test('★★ a PC line counts as a phone without k=1 (an old agent), and k=1 alone proves nothing', async () => {
+  // An old agent: no k=1 ⇒ as before 2026-12-03 (refused at the door of a full room, takes a slot in a room with room)
+  const full = await plusRoom(5)
+  assert.equal(full.r.room.admitDevice(false).ok, false)
+  const roomy = await plusRoom(4)
+  const old = await dialPc(roomy.r, await pcOf(roomy.r, PLUS.acct), { peer: false })
+  assert.equal(old.socket.tag()?.peer, undefined)
+  await agentReplies(roomy.r, roomy.agent, old.connId)
+  assert.equal(roomy.r.room.admitDevice().ok, false, 'the old line should take the fifth slot')
+  // ⚠️⚠️ k=1 from a key that is not a machine of the account: a phone, refused with the device limit in a full room
+  const stranger = await dialPc(full.r, await generateDeviceKey())
+  assert.deepEqual(stranger.socket.closed, { code: CLOSE.tooMany, reason: deviceLimitReason(5) }, '⚠️⚠️ k=1 on its word stepped outside the limit')
+  assert.equal(openedIds(full.agent).includes(stranger.connId), false)
+  // ⚠️⚠️ A machine of **another** account
+  const other = await dialPc(full.r, await pcOf(full.r, 'acct_other_01'))
+  assert.equal(other.socket.closed?.code, CLOSE.tooMany, '⚠️⚠️ a machine of another account was taken as this account\'s PC')
+})
+
+test('★★ k=1 from a non-machine in a room with room left is just a phone (counted)', async () => {
+  const { r, agent } = await plusRoom(4)
+  const line = await dialPc(r, await generateDeviceKey())
+  assert.equal(line.socket.closed, undefined)
+  assert.equal(line.socket.tag()?.peer, undefined)
+  await agentReplies(r, agent, line.connId)
+  assert.equal(r.room.admitDevice().ok, false, '⚠️ it should count as the fifth phone')
+})
+
+test('★★ a logged-out machine is not a PC of the account any more', async () => {
+  const { r } = await plusRoom(5)
+  const pc = await pcOf(r, PLUS.acct, 'm_pcgone0001')
+  r.release(PLUS.acct, await keyOf(pc), 'm_pcgone0001')
+  const line = await dialPc(r, pc)
+  assert.equal(line.socket.closed?.code, CLOSE.tooMany, '⚠️⚠️ a logged-out machine was still taken as a PC')
+})
+
+test('★★ only a Plus room counts PCs apart (a Free ticket: the machine line is a phone)', async () => {
+  const r = rig({ licenses: { FREE: LIC_FREE } })
+  const agent = await becomeAgent(r, await generateDeviceKey(), { licensing: true })
+  await sendLicense(r, agent, 'FREE')
+  for (let i = 0; i < 2; i++) await agentReplies(r, agent, (await freePhone(r)).connId)
+  r.registerMachine(LIC_FREE.ok ? LIC_FREE.license.acct : '', await keyOf(await generateDeviceKey()), 5, 'm_pcfree0001')
+  assert.equal(r.room.admitDevice(true).ok, false, '⚠️⚠️ k=1 skipped the phone limit outside Plus')
+  // ★ With room left, a machine of the account is still a phone there (on the phone's free slot, `free` not `peer`)
+  const roomy = rig({ licenses: { FREE: LIC_FREE } })
+  const ra = await becomeAgent(roomy, await generateDeviceKey(), { licensing: true })
+  await sendLicense(roomy, ra, 'FREE')
+  const acct = LIC_FREE.ok ? LIC_FREE.license.acct : ''
+  const pc = await pcOf(roomy, acct, 'm_pcfree0002')
+  const line = await dialPc(roomy, pc)
+  assert.equal(line.socket.closed, undefined)
+  assert.equal(line.socket.tag()?.peer, undefined, '⚠️⚠️ a PC line counted apart in a Free room')
+  assert.equal(roomy.machineChecks(), 0, '⚠️ asked the account ledger outside Plus')
+})
+
+test('★★ k=1 in a full Plus room that is not a PC: refused before the phone ledger is asked', async () => {
+  const { r } = await plusRoom(5)
+  const stranger = await generateDeviceKey()
+  const line = await dialPc(r, stranger)
+  assert.equal(line.socket.closed?.code, CLOSE.tooMany)
+  assert.equal(r.phones.has(await keyOf(stranger)), false, '⚠️⚠️ k=1 turned a refusal at the door into a phone ledger call')
+})
+
+test('★★ a Plus ticket arriving while the phone ledger answers: the PC check runs under it', async () => {
+  const opts: Parameters<typeof rig>[0] = { licenses: { PLUS: LIC_PLUS } }
+  const r = rig(opts)
+  const agent = await becomeAgent(r, await generateDeviceKey(), { licensing: true })
+  const pc = await pcOf(r, PLUS.acct)
+  let sent = false
+  opts.duringPhoneClaimAsync = async () => {
+    if (sent) return
+    sent = true
+    await sendLicense(r, agent, 'PLUS')
+  }
+  const line = await dialPc(r, pc)
+  assert.equal(agent.tag()?.lic?.plan, 'plus')
+  assert.equal(line.socket.closed, undefined)
+  assert.equal(line.socket.tag()?.peer, PLUS.acct, '⚠️⚠️ a PC of the account stayed a phone after the Plus ticket came')
+  assert.equal(r.machineChecks(), 1)
+})
+
+test('★★ a PC line is closed when the room stops being Plus (it reconnects as a phone)', async () => {
+  const { r, agent } = await plusRoom(1)
+  const line = await dialPc(r, await pcOf(r, PLUS.acct))
+  await agentReplies(r, agent, line.connId)
+  assert.equal(line.socket.tag()?.peer, PLUS.acct)
+  r.release(PLUS.acct, agent.tag()?.key ?? '', PLUS.mid)
+  assert.equal(line.socket.closed?.code, CLOSE.planChanged, '⚠️⚠️ the PC line outlived the Plus ticket')
+})
+
+test('★★ PC lines are limited by the account\'s machine count (the next one is a phone)', async () => {
+  const { r, agent } = await plusRoom(0)
+  const pc = await pcOf(r, PLUS.acct)
+  for (let i = 0; i < PLUS.maxMachines; i++) {
+    const line = await dialPc(r, pc)
+    assert.equal(line.socket.tag()?.peer, PLUS.acct, `line ${i + 1} should be a PC line`)
+    await agentReplies(r, agent, line.connId)
+  }
+  const asked = r.machineChecks()
+  const extra = await dialPc(r, pc)
+  assert.equal(extra.socket.closed, undefined)
+  assert.equal(extra.socket.tag()?.peer, undefined, '⚠️⚠️ no limit on PC lines')
+  assert.equal(r.machineChecks(), asked, '⚠️ asked the account ledger with every PC place taken')
+})
+
+test('★★ the room\'s ticket replaced by another account\'s Plus while the ledger answers: not this account\'s PC', async () => {
+  const opts: Parameters<typeof rig>[0] = {}
+  const { r, agent } = await plusRoom(0, opts)
+  const pc = await pcOf(r, PLUS.acct)
+  // ★ The room's machine logs in to another Plus account (its agent sends that ticket)
+  opts.licenses = { ...opts.licenses, OTHER: { ok: true, license: { ...PLUS, acct: 'acct_other_01', mid: 'm_other00001' } } }
+  opts.duringMachineCheck = async () => sendLicense(r, agent, 'OTHER')
+  const line = await dialPc(r, pc)
+  assert.equal(agent.tag()?.lic?.acct, 'acct_other_01')
+  assert.equal(line.socket.tag()?.peer, undefined, '⚠️⚠️ a PC of the old account was admitted under the new account\'s ticket')
+})
+
+test('★★ PC lines checked at once cannot take more PC places than there are', async () => {
+  const gates: (() => void)[] = []
+  let hold = false
+  const opts: Parameters<typeof rig>[0] = { duringMachineCheck: () => (hold ? new Promise<void>((ok) => gates.push(ok)) : Promise.resolve()) }
+  // ★ A Plus ticket for 2 machines: the room itself and one PC ⇒ 2 PC places
+  const two: LicenseCheck = { ok: true, license: { ...PLUS, maxMachines: 2 } }
+  const { r, agent } = await plusRoom(0, opts, two)
+  const pc = await pcOf(r, PLUS.acct)
+  hold = true
+  const lines: { socket: Fake; connId: number }[] = []
+  for (let i = 0; i < 3; i++) lines.push(await joinDevice(r, { peer: true }))
+  const proofs = lines.map(async (d) => {
+    const challenge = d.socket.sent.shift() as Uint8Array
+    await r_onMessage(r, d.socket, await initFor(pc))
+    d.socket.sent.unshift(challenge)
+    await prove(r, d, pc)
+  })
+  // ★ All three are waiting for the ledger before any answer comes back
+  for (let i = 0; i < 200 && gates.length < 3; i++) await new Promise((ok) => setImmediate(ok))
+  assert.equal(gates.length, 3, 'the three checks did not overlap')
+  for (const ok of gates) ok()
+  await Promise.all(proofs)
+  const asPc = lines.filter((d) => d.socket.tag()?.peer === PLUS.acct)
+  assert.equal(asPc.length, 2, `⚠️⚠️ ${asPc.length} PC lines for 2 places`)
+  for (const d of lines) assert.equal(d.socket.closed, undefined)
+  assert.equal(openedIds(agent).length, 3)
+})
+
+test('★★ a PC line is carried only while its account\'s Plus ticket is in the room (promotion and enforcement)', async () => {
+  const opts: Parameters<typeof rig>[0] = {}
+  const { r, agent } = await plusRoom(0, opts)
+  const line = await dialPc(r, await pcOf(r, PLUS.acct))
+  assert.equal(line.socket.tag()?.peer, PLUS.acct)
+  // ★ Before the agent replies, the room's machine moves to another Plus account: the reply must not admit the old account's PC
+  opts.licenses = { ...opts.licenses, OTHER: { ok: true, license: { ...PLUS, acct: 'acct_other_02', mid: 'm_other00002' } } }
+  await sendLicense(r, agent, 'OTHER')
+  await agentReplies(r, agent, line.connId)
+  assert.equal(line.socket.closed?.code, CLOSE.planChanged, '⚠️⚠️ a PC of another account was carried')
+})
+
+test('★★ a smaller machine count closes the PC lines over it (oldest kept)', async () => {
+  const opts: Parameters<typeof rig>[0] = {}
+  const { r, agent } = await plusRoom(0, opts)
+  const pc = await pcOf(r, PLUS.acct)
+  const lines: { socket: Fake; connId: number }[] = []
+  for (let i = 0; i < 3; i++) {
+    const d = await dialPc(r, pc)
+    await agentReplies(r, agent, d.connId)
+    lines.push(d)
+  }
+  opts.licenses = { ...opts.licenses, SMALL: { ok: true, license: { ...PLUS, maxMachines: 2 } } }
+  await sendLicense(r, agent, 'SMALL')
+  assert.deepEqual(lines.map((d) => d.socket.closed?.code), [undefined, undefined, CLOSE.planChanged], '⚠️⚠️ PC lines over the limit kept')
+})
+
+test('★★ the ticket going while the ledger answers: the line goes on as a phone', async () => {
+  const opts: Parameters<typeof rig>[0] = {}
+  const { r, agent } = await plusRoom(0, opts)
+  const pc = await pcOf(r, PLUS.acct)
+  opts.duringMachineCheck = async () => r.release(PLUS.acct, agent.tag()?.key ?? '', PLUS.mid)
+  const line = await dialPc(r, pc)
+  assert.equal(line.socket.tag()?.peer, undefined, '⚠️⚠️ a stale "yes" admitted a PC line in a room that is no longer Plus')
+  assert.equal(line.socket.closed, undefined)
+  assert.equal(line.socket.tag()?.free, true, 'it should be on the free tier now (the room has no ticket)')
+})
+
+test('★★ the account ledger down: the line is a phone (as before)', async () => {
+  const { r } = await plusRoom(5, { machineCheckDown: true })
+  const line = await dialPc(r, await pcOf(r, PLUS.acct))
+  assert.equal(line.socket.closed?.code, CLOSE.tooMany)
+  assert.equal(r.machineChecks(), 1)
+})
+
+test('★★ a PC line admitted as a phone before the room\'s Plus ticket came is closed when it comes (it reconnects as a PC)', async () => {
+  const opts: Parameters<typeof rig>[0] = { licenses: { PLUS: LIC_PLUS } }
+  const r = rig(opts)
+  const agent = await becomeAgent(r, await generateDeviceKey(), { licensing: true })
+  const pc = await pcOf(r, PLUS.acct)
+  const early = await dialPc(r, pc)
+  await agentReplies(r, agent, early.connId)
+  assert.equal(early.socket.tag()?.peer, undefined)
+  assert.equal(early.socket.tag()?.asked, '')
+  const phone = await freePhone(r)
+  await agentReplies(r, agent, phone.connId)
+  await sendLicense(r, agent, 'PLUS')
+  assert.equal(early.socket.closed?.code, CLOSE.planChanged, '⚠️⚠️ a PC kept a phone slot after the Plus ticket came')
+  assert.equal(phone.socket.closed, undefined, '⚠️⚠️ an ordinary phone was closed')
+  const again = await dialPc(r, pc)
+  assert.equal(again.socket.tag()?.peer, PLUS.acct)
+  // ★ The daily renewal of the same account closes nothing
+  const stranger = await dialPc(r, await generateDeviceKey())
+  await agentReplies(r, agent, stranger.connId)
+  assert.equal(stranger.socket.tag()?.asked, PLUS.acct)
+  await sendLicense(r, agent, 'PLUS')
+  assert.equal(stranger.socket.closed, undefined, '⚠️ a renewal of the same account closed a phone that had asked')
+  assert.equal(again.socket.closed, undefined)
+})
+
+test('★★ the ticket leaving during the PC check after the phone ledger: closed to reconnect, never announced', async () => {
+  const opts: Parameters<typeof rig>[0] = { licenses: { PLUS: LIC_PLUS } }
+  const r = rig(opts)
+  const agent = await becomeAgent(r, await generateDeviceKey(), { licensing: true })
+  const pc = await pcOf(r, PLUS.acct)
+  let step = 0
+  opts.duringPhoneClaimAsync = async () => {
+    if (step++ === 0) await sendLicense(r, agent, 'PLUS')
+  }
+  opts.duringMachineCheck = async () => r.release(PLUS.acct, agent.tag()?.key ?? '', PLUS.mid)
+  agent.sent.length = 0
+  const line = await dialPc(r, pc)
+  assert.equal(line.socket.closed?.code, CLOSE.planChanged)
+  assert.deepEqual(openedIds(agent), [], '⚠️ announced a line the room no longer had the plan for')
+})
+
+test('★★ a k=1 line that was not checked (PC places taken, old ticket tag) is a phone that stays', async () => {
+  // PC places taken: two lines of a 1-machine-more account fill them, the third is a phone and must not be closed
+  const two: LicenseCheck = { ok: true, license: { ...PLUS, maxMachines: 2 } }
+  const { r, agent } = await plusRoom(0, {}, two)
+  const pc = await pcOf(r, PLUS.acct)
+  for (let i = 0; i < 2; i++) await agentReplies(r, agent, (await dialPc(r, pc)).connId)
+  const third = await dialPc(r, pc)
+  await agentReplies(r, agent, third.connId)
+  assert.equal(third.socket.closed, undefined, `⚠️⚠️ the unchecked line was closed: ${third.socket.closed?.reason ?? ''}`)
+  assert.equal(third.socket.tag()?.asked, PLUS.acct)
+  // A ticket tag written before `maxMachines` (an old hibernated tag): every line is a phone, and stays
+  const old = await plusRoom(0)
+  const { maxMachines: _m, ...lic } = old.agent.tag()?.lic ?? { acct: '', mid: '', plan: '', maxDevices: 0, exp: 0 }
+  old.agent.setTag({ ...(old.agent.tag() as Tag), lic })
+  const line = await dialPc(old.r, await pcOf(old.r, PLUS.acct))
+  await agentReplies(old.r, old.agent, line.connId)
+  assert.equal(line.socket.closed, undefined, '⚠️⚠️ a line in a room with an old ticket tag was closed')
+  assert.equal(line.socket.tag()?.peer, undefined)
+})
+
+test('★★ the room switching Plus accounts while a full room checks a PC: checked again under the new account', async () => {
+  const opts: Parameters<typeof rig>[0] = {}
+  const { r, agent } = await plusRoom(5, opts)
+  const pcB = await pcOf(r, 'acct_other_03')
+  opts.licenses = { ...opts.licenses, OTHER: { ok: true, license: { ...PLUS, acct: 'acct_other_03', mid: 'm_other00003' } } }
+  let switched = false
+  opts.duringMachineCheck = async () => {
+    if (switched) return
+    switched = true
+    await sendLicense(r, agent, 'OTHER')
+  }
+  const line = await dialPc(r, pcB)
+  assert.equal(agent.tag()?.lic?.acct, 'acct_other_03')
+  assert.equal(line.socket.closed, undefined, `⚠️⚠️ refused: ${line.socket.closed?.reason ?? ''}`)
+  assert.equal(line.socket.tag()?.peer, 'acct_other_03')
+  assert.equal(r.machineChecks(), 2)
 })

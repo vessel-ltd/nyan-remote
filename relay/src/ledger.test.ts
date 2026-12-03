@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
-import { claimMachine, LEDGER_MAX, ledgerSweepAt, releaseCredential, MACHINE_IDLE_MS, pruneLedger, readLedger, REVOKED_KEEP_MS, revokeCredential, type Ledger } from './ledger.ts'
+import { claimMachine, isMachineInUse, LEDGER_MAX, markRevoked, ledgerSweepAt, releaseCredential, MACHINE_IDLE_MS, pruneLedger, readLedger, REVOKED_KEEP_MS, revokeCredential, type Ledger } from './ledger.ts'
 
 const T = 1_800_000_000_000
 const empty = (): Ledger => ({ machines: {}, revoked: {} })
@@ -196,4 +196,36 @@ test('★★ ACC-3: the Accounts and Phones DOs set an alarm on every write and 
     assert.match(cfg, /"compatibility_flags":\s*\[[^\]]*"delete_all_deletes_alarm"/, `⚠️⚠️ ${name}: deleteAll() keeps the alarm without this flag`)
   }
   assert.match(keep, /const wrote = storage\.put\(name, value\)\s*const armed = storage\.setAlarm\(sweepAt\)\s*await Promise\.all\(\[wrote, armed\]\)/, '⚠️⚠️ an await between the write and the alarm (they must commit together)')
+})
+
+test('★★ isMachineInUse (a team line between two PCs / 2026-12-03): only what claimMachine would let through now, read only', () => {
+  let l = empty()
+  for (const k of ['A', 'B', 'C']) {
+    const r = claimMachine(l, k, 5, T, `m_${k}`)
+    assert.ok(r.ok)
+    l = r.ledger
+  }
+  assert.equal(isMachineInUse(l, 'B', 5, T + 1), true)
+  assert.equal(isMachineInUse(l, 'Z', 5, T + 1), false, 'an unknown key')
+  // ⚠️ Only the `max` oldest are machines in use (a plan that came down)
+  assert.equal(isMachineInUse(l, 'C', 2, T + 1), false)
+  assert.equal(isMachineInUse(l, 'B', 2, T + 1), true)
+  // ⚠️⚠️ Logged out: its number is revoked from step ① on, before the slot is freed (`markRevoked` → room → `dropMid`)
+  const marked = markRevoked(l, 'm_B', T + 2)
+  assert.ok(marked.ok)
+  assert.ok('m_B' in (marked.ledger.machines['B']?.mids ?? {}), 'step ① keeps the number on the slot')
+  assert.equal(isMachineInUse(marked.ledger, 'B', 5, T + 3), false, '⚠️⚠️ a logged-out machine still counted')
+  // ★ Another passphrase of the same machine still in use: it is a machine
+  const two = claimMachine(l, 'B', 5, T + 1, 'm_B2')
+  assert.ok(two.ok)
+  const half = markRevoked(two.ledger, 'm_B', T + 2)
+  assert.ok(half.ok)
+  assert.equal(isMachineInUse(half.ledger, 'B', 5, T + 3), true)
+  assert.equal(isMachineInUse(release(l, 'B', T + 2, 'm_B'), 'B', 5, T + 3), false)
+  // ⚠️ Unused for 30 days: gone
+  assert.equal(isMachineInUse(l, 'A', 5, T + MACHINE_IDLE_MS + 1), false)
+  // ★ Read only: the times did not move
+  const before = JSON.stringify(l)
+  isMachineInUse(l, 'A', 5, T + 99)
+  assert.equal(JSON.stringify(l), before)
 })

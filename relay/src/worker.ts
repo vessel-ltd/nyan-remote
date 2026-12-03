@@ -23,7 +23,7 @@ import { RELAY_PING, RELAY_PONG, RELAY_V } from '../../shared/relayFrame.ts'
 import { relayBinding } from '../../shared/relayAuth.ts'
 import { CHALLENGE_NONCE_BYTES, KEY_RE, Room, type ClaimResult, type PhoneClaimResult, type RoomSocket, type Tag } from './room.ts'
 import { importLicensePublicKey, LICENSE_PUBLIC_KEY, verifyLicense, type LicenseCheck } from '../../shared/license.ts'
-import { claimMachine, ledgerSweepAt, pruneLedger, readLedger, releaseCredential, type Ledger } from './ledger.ts'
+import { claimMachine, isMachineInUse, ledgerSweepAt, pruneLedger, readLedger, releaseCredential, type Ledger } from './ledger.ts'
 import { claimRoom, phoneSweepAt, prunePhoneLedger, readPhoneLedger } from './phoneLedger.ts'
 
 export interface Env {
@@ -108,6 +108,11 @@ export class Accounts extends DurableObject<Env> {
     )
   }
 
+  /** ★ Is `key` one of this account's machines now? (a team line asking to be counted as a PC / `isMachineInUse`). ⚠️ Read only */
+  async isMachine(key: string, max: number): Promise<boolean> {
+    return isMachineInUse(await this.#read(), key, max, Date.now())
+  }
+
   async list(): Promise<Ledger> {
     return await this.#read()
   }
@@ -189,6 +194,14 @@ export class Rendezvous extends DurableObject<Env> {
         return 'unavailable'
       }
     },
+    isAccountMachine: async (acct, key, max) => {
+      try {
+        return await this.env.ACCOUNTS.getByName(acct).isMachine(key, max)
+      } catch {
+        // ⚠️ Cannot reach the ledger ⇒ the wire counts as a phone (as before 2026-12-03)
+        return false
+      }
+    },
     selfHosted: () => this.env.SELF_HOSTED === '1',
   })
 
@@ -234,16 +247,26 @@ export class Rendezvous extends DurableObject<Env> {
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
     const side = url.pathname.endsWith('/agent') ? 'agent' : 'device'
-    const admit = side === 'agent' ? this.#room.admitAgent() : this.#room.admitDevice()
+    // ★ `k=1` = a team line asks to be counted as one of this account's PCs, not a phone (2026-12-03 / `room.ts` `#tryPeer`)
+    const peer = url.searchParams.get('k') === '1'
+    const admit = side === 'agent' ? this.#room.admitAgent() : this.#room.admitDevice(peer)
     if (!admit.ok) {
       // ★ A refusal the phone should read (the device limit): accept, then close with the code and reason (2026-12-01).
       //   ⚠️ Accepted with the hibernation API (a plain `accept()` would keep the DO awake while the close handshake waits /
       //      codex), under its own tag `refused`: never in `getWebSockets('device')` (not counted or routed), carries no tag
-      //      (`onClose` ignores it), and anything it sends before seeing the close is ignored (`webSocketMessage`).
-      if (side === 'device' && admit.close !== undefined) {
+      //      (`onClose` ignores it).
+      // ★★ Closed **when its first message arrives**, not here (2026-12-02 / measured with `wrangler dev` and seen in production):
+      //   closed before the peer has sent anything, the close frame goes out but the connection stays up for about 10 seconds.
+      //   A Node dialer (the agent's team line) reports a close only once the connection ends, so its 10-second handshake
+      //   timer fired first and the lead's log said "timed out" instead of "device limit". Every app and agent sends its
+      //   handshake's first message right after `open`, so this closes within a round trip. The code and reason ride in
+      //   the tags (they survive hibernation).
+      // ⚠️ A silent client is never closed by us, and a closed one stays listed until its peer answers the close (codex):
+      //    closing old ones cannot make room. ⇒ With `MAX_REFUSED` listed, the next refusal is a plain 429 (no reason shown,
+      //    as before 2026-12-01) instead of one more socket.
+      if (side === 'device' && admit.close !== undefined && this.ctx.getWebSockets(REFUSED_TAG).length < MAX_REFUSED) {
         const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket]
-        this.ctx.acceptWebSocket(server, [REFUSED_TAG])
-        server.close(admit.close, admit.text)
+        this.ctx.acceptWebSocket(server, [REFUSED_TAG, `${REFUSED_CODE}${admit.close}`, `${REFUSED_WHY}${admit.text}`])
         return new Response(null, { status: 101, webSocket: client })
       }
       return new Response(admit.text, { status: admit.status })
@@ -264,14 +287,17 @@ export class Rendezvous extends DurableObject<Env> {
       await this.#room.startAgent(this.#wrap(server), bind.room, bind.host, control, licensing)
     } else {
       // ★ `p=1` = the phone answers the key proof; `f=1` = it asks to move its free slot here (2026-09-27 / `relayUrl` in `shared/relayFrame.ts`)
-      await this.#room.startDevice(this.#wrap(server), bind, url.searchParams.get('p') === '1', url.searchParams.get('f') === '1')
+      await this.#room.startDevice(this.#wrap(server), bind, url.searchParams.get('p') === '1', url.searchParams.get('f') === '1', peer)
     }
     return new Response(null, { status: 101, webSocket: client })
   }
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    // ★ A wire refused at the device limit may still send its first message before it reads the close
-    if (this.ctx.getTags(ws).includes(REFUSED_TAG)) return
+    // ★ A wire refused at the device limit: its first message is the moment to tell it why (see `fetch`)
+    if (this.ctx.getTags(ws).includes(REFUSED_TAG)) {
+      closeRefused(this.ctx, ws)
+      return
+    }
     await this.#room.onMessage(this.#wrap(ws), message)
   }
 
@@ -295,6 +321,23 @@ export class Rendezvous extends DurableObject<Env> {
 
 /** ★ The hibernation tag of a phone accepted only to be told why it is refused (the device limit / `fetch`) */
 const REFUSED_TAG = 'refused'
+/** ★ Tag prefixes carrying the close code and reason of a refused wire */
+const REFUSED_CODE = 'code:'
+const REFUSED_WHY = 'why:'
+/** ⚠️ Refused wires listed per room at most (a client that never sends is never closed; a closed one stays listed until it answers) */
+const MAX_REFUSED = 8
+
+/** ★ Close a refused wire with its code and reason (⚠️ once: a second close on a closed wire throws) */
+function closeRefused(ctx: DurableObjectState, ws: WebSocket): void {
+  const tags = ctx.getTags(ws)
+  const code = Number(tags.find((t) => t.startsWith(REFUSED_CODE))?.slice(REFUSED_CODE.length))
+  const why = tags.find((t) => t.startsWith(REFUSED_WHY))?.slice(REFUSED_WHY.length) ?? ''
+  try {
+    ws.close(Number.isInteger(code) && code >= 4000 && code <= 4999 ? code : 1008, why)
+  } catch {
+    // ⚠️ Already closing (its first message came twice) = nothing to do
+  }
+}
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
