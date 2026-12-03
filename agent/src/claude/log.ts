@@ -337,10 +337,23 @@ export function toEntries(rec: Rec): LogEntry[] {
     if (!a || typeof a !== 'object') return []
     const at2 = a as Rec
     if (at2['type'] !== 'queued_command') return []
-    // ⚠️ Things typed on the PC and queued are **not shown here** (a matching user record appears separately)
-    if (!isPeerOrigin(at2['origin'])) return []
     const prompt = at2['prompt']
     if (typeof prompt !== 'string' || !prompt.trim()) return []
+    // ★★ Typed input (the PC's keyboard, or our keystrokes from the phone) delivered **mid-turn** (2026-12-03).
+    //    ⚠️⚠️ It used to be dropped here on the belief that "a matching user record appears separately". Measured over
+    //    14 days of transcripts: 112 such attachments (`origin.kind: 'human'`), all right after a tool result, and
+    //    **none had a user record of its own** (the 3 lookalikes were the same text sent again, each its own delivery).
+    //    ⇒ the message was missing from the thread, and a send from the phone stayed "Can't confirm it arrived"
+    //    until the thread was reopened. A send that waits for the end of the turn becomes an ordinary user record
+    //    (that case always worked).
+    //    ★ Same shape as typed input (no `via`), so the keystroke route's pending bubble matches it (web pending.ts).
+    //    ⚠️ Only `human`: other kinds (`task-notification`, …) are automatic injections, not someone's message;
+    //    no origin at all (older CLIs) stays hidden as before.
+    const origin = at2['origin']
+    if (origin && typeof origin === 'object' && (origin as Rec)['kind'] === 'human') {
+      return [{ kind: 'user', at, ...clipUserText(prompt, TEXT_MAX) }]
+    }
+    if (!isPeerOrigin(origin)) return []
     return [
       {
         kind: 'user',

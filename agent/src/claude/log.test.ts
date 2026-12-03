@@ -617,8 +617,34 @@ test('★★ toEntries: interruptions while busy (queued_command) are shown too'
   assert.equal(e[0]?.kind === 'user' ? e[0].via : undefined, 'inbox')
 })
 
+test('★★ toEntries: typed input delivered mid-turn (origin human) is shown as typed input', () => {
+  // ⚠️ Measured (CLI 2.1.3xx): a message typed (PC keyboard or our keystrokes) while a turn runs tools is
+  //    recorded only as this attachment, with no user record of its own ⇒ dropping it lost the message
+  //    and left the phone's pending bubble at "Can't confirm it arrived"
+  const e = toEntries({
+    type: 'attachment',
+    timestamp: '2026-12-02T13:21:23.332Z',
+    attachment: {
+      type: 'queued_command',
+      prompt: 'ちなみにこれは応答中に打った文  ',
+      commandMode: 'prompt',
+      origin: { kind: 'human' },
+      humanTurn: true,
+    },
+  })
+  assert.deepEqual(e, [{ kind: 'user', at: '2026-12-02T13:21:23.332Z', text: 'ちなみにこれは応答中に打った文' }])
+  // Automatic injections are not someone's message
+  assert.deepEqual(
+    toEntries({
+      type: 'attachment',
+      attachment: { type: 'queued_command', prompt: '<task-notification>…', origin: { kind: 'task-notification' } },
+    }),
+    [],
+  )
+})
+
 test('★ toEntries: input queued on the PC is not labeled "from the phone"', () => {
-  // Non-peer senders pass through as before (shown via the user record)
+  // No origin (older CLIs): hidden as before
   assert.deepEqual(
     toEntries({
       type: 'attachment',
