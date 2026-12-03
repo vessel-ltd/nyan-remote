@@ -63,7 +63,7 @@ import { homedir } from 'node:os'
 import { readdir, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { sessions } from './sessions.ts'
-import { readLogSlice } from '../claude/log.ts'
+import { readLogSlice, toTeamEntries } from '../claude/log.ts'
 import { usage } from './usage.ts'
 import { broadcast } from '../events.ts'
 
@@ -1176,7 +1176,7 @@ export async function readMember(team: Team, member: TeamMember, n: number, maxB
     if (paths[0]) {
       let before: number | undefined
       for (let page = 0; page < READ_PAGES_MAX; page++) {
-        const got = await readLogSlice(paths[0], 100, before)
+        const got = await readLogSlice(paths[0], 100, before, toTeamEntries)
         entries = [...got.entries, ...entries]
         if (entries.filter(said).length >= n || got.cursor === null) break
         if (before !== undefined && got.cursor >= before) {

@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { senderName } from './inbox.ts'
-import { formatAskUserQuestion, LOG_PAGE_BUDGET_BYTES, SINCE_READ_BYTES, readableInput, readLogSince, readLogSlice, toEntries , stripPeerFrame, peerFrom } from './log.ts'
+import { formatAskUserQuestion, LOG_PAGE_BUDGET_BYTES, SINCE_READ_BYTES, readableInput, readLogSince, readLogSlice, toEntries , stripPeerFrame, peerFrom, toTeamEntries } from './log.ts'
+import { readFileSync } from 'node:fs'
 
 test('toEntries: user text', () => {
   const out = toEntries({
@@ -641,6 +642,71 @@ test('★★ toEntries: typed input delivered mid-turn (origin human) is shown a
     }),
     [],
   )
+})
+
+test('★★ toEntries: a user record the CLI wrote itself is one folded line, not "You"', () => {
+  // ⚠️ Measured (2026-12-03): a background task's notice arrives as a user record with
+  //    origin.kind 'task-notification' and was drawn as "You" with the raw tags
+  const raw =
+    '<task-notification>\n<task-id>bwsxm9auk</task-id>\n<status>completed</status>\n' +
+    '<summary>Background command "Wait 30 seconds" completed (exit code 0)</summary>\n</task-notification>'
+  const e = toEntries({
+    type: 'user',
+    timestamp: '2026-12-03T12:16:40.000Z',
+    origin: { kind: 'task-notification', producer: 'session-task' },
+    promptSource: 'system',
+    message: { role: 'user', content: raw },
+  })
+  assert.equal(e.length, 1)
+  const m = e[0]!
+  assert.equal(m.kind, 'meta')
+  if (m.kind !== 'meta') return
+  assert.equal(m.at, '2026-12-03T12:16:40.000Z')
+  assert.match(m.label, /Background task|バックグラウンドの作業/)
+  // The first line (what the folded row shows) says what happened; the raw text stays readable when opened
+  assert.equal(m.summary.split('\n')[0], 'Background command "Wait 30 seconds" completed (exit code 0)')
+  assert.ok(m.summary.includes('<task-id>bwsxm9auk</task-id>'))
+  // Auto-resume after a usage limit: folded too
+  const r = toEntries({
+    type: 'user',
+    origin: { kind: 'auto-continuation' },
+    isMeta: true,
+    message: { content: 'Your claude.ai usage limit has reset. Continue the task.' },
+  })
+  assert.equal(r.length, 1)
+  assert.equal(r[0]!.kind, 'meta')
+  // ⚠️ A person's message is still "You", whatever its body: origin human, no origin (older CLIs),
+  //    `channel` (sent through Telegram / Discord / iMessage) and kinds we do not know yet (codex, medium)
+  for (const origin of [{ kind: 'human' }, undefined, { kind: 'channel' }, { kind: 'some-new-kind' }]) {
+    assert.deepEqual(toEntries({ type: 'user', origin, message: { content: raw } }), [
+      { kind: 'user', at: undefined, text: raw },
+    ])
+  }
+})
+
+test('★★ toTeamEntries: what the lead\'s AI reads (`nyan team read`) does not change — notices stay USER lines', () => {
+  // ⚠️ User decision (2026-12-03): folding the CLI's own notices is a phone-screen change only
+  const raw = '<task-notification>\n<status>completed</status>\n<summary>Background command "x" completed (exit code 0)</summary>\n</task-notification>'
+  for (const kind of ['task-notification', 'auto-continuation']) {
+    const rec = { type: 'user', timestamp: '2026-12-03T12:16:40.000Z', origin: { kind }, message: { content: raw } }
+    assert.deepEqual(toTeamEntries(rec), [{ kind: 'user', at: '2026-12-03T12:16:40.000Z', text: raw }], kind)
+    assert.equal(toEntries(rec)[0]!.kind, 'meta', kind)
+  }
+  // Everything else is the same as the phone's
+  const human = { type: 'user', origin: { kind: 'human' }, message: { content: 'やって' } }
+  assert.deepEqual(toTeamEntries(human), toEntries(human))
+})
+
+test('★★ team.ts: every transcript read names its converter (never the phone\'s default `toEntries`)', () => {
+  // ⚠️ Dropping the 4th argument would silently fold notices out of what the lead's AI reads
+  const code = readFileSync(new URL('../routes/team.ts', import.meta.url), 'utf8')
+    .split('\n')
+    .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
+    .join('\n')
+  // ⚠️ Each reader by its own converter (codex round 3, low: a check that accepted either one passed a swap,
+  //    and `readLogSlice (` with a space slipped past)
+  const calls = [...code.matchAll(/readLogSlice\s*\(([^)]*)\)/g)].map((m) => m[1]!.replace(/\s+/g, ' ').trim())
+  assert.deepEqual(calls.sort(), ['path, 100, before, agyEntries', 'paths[0], 100, before, toTeamEntries'])
 })
 
 test('★ toEntries: input queued on the PC is not labeled "from the phone"', () => {

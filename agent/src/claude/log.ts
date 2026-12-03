@@ -134,6 +134,32 @@ export function localCommandMeta(
   return undefined
 }
 
+/**
+ * ★★ A `user` record the **CLI wrote by itself** (2026-12-03): its `origin.kind` names a sender that is neither
+ *    a person (`human`) nor another session (`peer`). Measured over the last 150 transcripts:
+ *    `task-notification` (a background task finished, ~4,100) and `auto-continuation` ("usage limit has reset,
+ *    continue", 25). Both were drawn as "You" with the raw `<task-notification>` tags.
+ * ⇒ Fold into one `meta` line (like compaction): the chip says what it is, the first line says what happened.
+ * ⚠️ Decided by `origin` (set by the CLI; a person cannot type it), **never by the body**: a real instruction
+ *    starting with `<task-notification>` once vanished (see the `queue-operation` note in `toEntries`).
+ * ⚠️⚠️ **Only the kinds listed here** (codex 2026-12-03, medium): other non-human kinds can still be a person
+ *    (`channel` = a message sent through Telegram / Discord / iMessage). An unknown kind stays "You", as before.
+ * ⚠️ No origin (older CLIs) stays as it was.
+ */
+export function automaticNotice(kind: unknown, text: string): { label: string; body: string } | undefined {
+  if (kind === 'task-notification') {
+    const summaries = [...text.matchAll(/<summary>([\s\S]*?)<\/summary>/g)]
+      .map((m) => (m[1] ?? '').trim())
+      .filter(Boolean)
+    return {
+      label: t('バックグラウンドの作業', 'Background task'),
+      body: summaries.length ? `${summaries.join('\n')}\n\n${text}` : text,
+    }
+  }
+  if (kind === 'auto-continuation') return { label: t('自動で再開', 'Auto-resume'), body: text }
+  return undefined
+}
+
 function textOf(content: unknown): string {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
@@ -310,6 +336,19 @@ export function stripPeerFrame(text: string): string {
 
 /** Turn one record into 0..N display entries. Records not worth showing give an empty array. */
 export function toEntries(rec: Rec): LogEntry[] {
+  return entriesOf(rec, true)
+}
+
+/**
+ * ★★ What `nyan team read` gives the lead's AI (2026-12-03 / user decision): the same as before the CLI's own
+ *    notices were folded — a `task-notification` / `auto-continuation` record stays a `USER:` line.
+ * ⚠️ Folding is a phone-screen change only; **what an AI reads does not change**. Keep this the only difference.
+ */
+export function toTeamEntries(rec: Rec): LogEntry[] {
+  return entriesOf(rec, false)
+}
+
+function entriesOf(rec: Rec, foldNotices: boolean): LogEntry[] {
   // Fold away subagents' internal exchanges (not shown in M2)
   if (rec['isSidechain'] === true) return []
   const at = typeof rec['timestamp'] === 'string' ? rec['timestamp'] : undefined
@@ -386,6 +425,12 @@ export function toEntries(rec: Rec): LogEntry[] {
       ]
     }
     const content = (message as Rec)['content']
+    // ★★ Written by the CLI itself (background task finished, auto-resume): one folded line, not "You"
+    const notice = foldNotices && origin && typeof origin === 'object' ? automaticNotice((origin as Rec)['kind'], textOf(content)) : undefined
+    if (notice) {
+      if (!notice.body.trim()) return []
+      return [{ kind: 'meta', at, label: notice.label, ...foldable(notice.body, META_MAX) }]
+    }
     // ★★ Compaction summary. **Do not list the full text as "your message"** (thousands of characters fill the thread)
     // ⚠️⚠️ **Keep this after the `origin` check** (2026-08-25 codex medium #4. Reproduced in practice).
     //    It used to come first, so **inbox records carrying both markers turned into `meta`** and
