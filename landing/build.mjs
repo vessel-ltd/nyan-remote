@@ -3,7 +3,8 @@
 //   ★★ **The site is English only** (2026-09-25 / user decision: show no trace of Japanese to foreign users).
 //   ⚠️ The only exception is **the Japanese version of the Specified Commercial Transactions Act notice**, `/ja/legal/law/` (Japanese consumers need it in Japanese).
 //      It is linked only from the English notice page (nowhere else).
-// ⚠️ Pages that hold no secrets (a different origin from the PWA = apex / CLAUDE.md §1). ⚠️ No scripts.
+// ⚠️ Pages that hold no secrets (a different origin from the PWA = apex / CLAUDE.md §1).
+//   ⚠️ No scripts of our own. The one exception is the Cloudflare Web Analytics beacon (`ANALYTICS`, 2026-12-04).
 // ⚠️ Prices and limits are built from `PLAN_LIMITS` in `shared/license.ts` (never copied by hand).
 
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,8 +21,8 @@ const COMPANY = {
   en: { name: 'Vessel Ltd.', manager: 'Kosuke Osawa', address: '5-3-10 Koyama, Shinagawa-ku, Tokyo 142-0062, Japan' },
 }
 const UPDATED = '2026-09-25'
-/** The privacy policy alone was updated later (Codex sessions 2026-11-15; support form, Stripe, phone ledger, logs and retention 2026-11-26 / review ACC-2 and ACC-3) */
-const PRIVACY_UPDATED = '2026-11-26'
+/** The privacy policy alone was updated later (Codex sessions 2026-11-15; support form, Stripe, phone ledger, logs and retention 2026-11-26 / review ACC-2 and ACC-3; Cloudflare Web Analytics on this site 2026-12-04) */
+const PRIVACY_UPDATED = '2026-12-04'
 /** The README's Codex section (what turning it on changes, and how to turn it off) */
 const README_CODEX = 'https://github.com/vessel-ltd/nyan-remote#codex-sessions-experimental'
 const APP = 'https://app.nyan-remote.app'
@@ -38,6 +39,15 @@ const FREE = PLAN_LIMITS.free
 const PLUS = PLAN_LIMITS.plus
 
 const SITE = 'https://nyan-remote.app'
+
+/**
+ * ★ Visitor counts for this site only (2026-12-04 / user decision): Cloudflare Web Analytics, no cookies.
+ *   ⚠️ Installed by hand here, not injected by Cloudflare: injection was zone-wide and also reached the PWA and the
+ *   account pages (their CSP blocked it, but the privacy policy said we use no analytics scripts).
+ *   ⚠️⚠️ Never on the PWA's origin (it holds the phone's private key) or the account pages. The privacy policy (§3) says so.
+ *   The token is public by design (every visitor's browser sees it).
+ */
+const ANALYTICS = `<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "484b7e64c0d3471b9ca4f96e2cd95f5c"}'></script>`
 
 /**
  * ★ Link previews (X, Slack, LINE, Discord …). The image is the same as the GitHub social preview
@@ -78,7 +88,9 @@ ${ogTags(`${SITE}${path}`, title, t('いつもの claude と codex のまま、�
 <a href="/legal/law/">Legal notice</a> ·
 <a href="${REPO}">GitHub</a> ·
 <a href="${SUPPORT_FORM}">Support</a><br>© 2026 ${esc(COMPANY.en.name)}
-</footer></body></html>
+</footer>
+${ANALYTICS}
+</body></html>
 `
 }
 
@@ -247,7 +259,7 @@ ${li([
   t('当社のすべてのサービス（relay・アプリの配布元・アカウント・このサイト）への接続と要求の記録（時刻・要求先・送受信の量・IP アドレスなど。障害の調査と不正な利用の防止のため。Cloudflare の記録として短期間だけ残ります）。ログインの試行は不正を防ぐため IP アドレスごとに数えますが、その数は保存しません', 'Connection and request logs for all our services (the relay, the app, the account service and this website): times, addresses requested, traffic volume, IP addresses and similar; for troubleshooting and abuse prevention; kept briefly in Cloudflare’s logs. Sign-in attempts are counted per IP address to limit abuse; those counts are not stored'),
 ])}
 ${s(t('3. 第三者', '3. Third parties'),
-  t('本サービスは Cloudflare（基盤・記録・メールの転送）・Stripe（決済）・GitHub（ログイン）と、サポート用のメールボックスを提供するメールの事業者を利用しています。当社は、法令に基づく場合を除き、お客様の情報をこれら以外の第三者に提供しません。広告や解析のための外部のスクリプトは使っていません。', 'The Service uses Cloudflare (infrastructure, logs and email forwarding), Stripe (payments), GitHub (sign-in) and the email provider that hosts our support mailbox. Except as required by law, we do not share your information with other third parties. We use no third-party advertising or analytics scripts.'))}
+  t('本サービスは Cloudflare（基盤・記録・メールの転送）・Stripe（決済）・GitHub（ログイン）と、サポート用のメールボックスを提供するメールの事業者を利用しています。当社は、法令に基づく場合を除き、お客様の情報をこれら以外の第三者に提供しません。このサイト（nyan-remote.app）は、訪問の数とページの速さを知るために Cloudflare, Inc. の Cloudflare Web Analytics を使っています。お使いのブラウザは、見たページのアドレス・参照元のページ・そのページの表示ごとの無作為な ID・表示と操作の速さの計測値（Core Web Vitals など。遅かった要素や読み込んだファイルのアドレスを含むことがあります）を Cloudflare に送ります。Cloudflare はクエリ文字列を記録しません。Cloudflare はブラウザと OS の種類と国も集計します。Cookie などブラウザへの保存は使いません。IP アドレスは通信の都合で Cloudflare に届きますが、Cloudflare は最寄りのデータセンターで捨て、解析のためには保存しません。当社が見るのは集計した数字だけで、Cloudflare が最長6か月保持します。アプリ（app.nyan-remote.app）とアカウントの画面では、解析のためのスクリプトを使っていません。広告のためのスクリプトはどこでも使っていません。', 'The Service uses Cloudflare (infrastructure, logs and email forwarding), Stripe (payments), GitHub (sign-in) and the email provider that hosts our support mailbox. Except as required by law, we do not share your information with other third parties. This website (nyan-remote.app) uses Cloudflare Web Analytics, from Cloudflare, Inc., to count visits and measure how fast pages load. Your browser sends Cloudflare the address of the page viewed, the referring page, a random ID for that page view and measurements of loading and responsiveness (such as Core Web Vitals, which can include the page element or file address involved); Cloudflare does not record the query string; it also counts the browser, operating system and country. It uses no cookies or other storage in your browser. Cloudflare receives your IP address as part of the request but discards it at its nearest data center and does not store it for analytics. We see only aggregated statistics, which Cloudflare keeps for up to six months. The app (app.nyan-remote.app) and the account pages use no analytics scripts. We use no advertising scripts anywhere.'))}
 ${s(t('4. 削除', '4. Deletion'),
   t('アカウントの画面でマシンを外すと、そのマシンのすべてのログイン（合言葉のハッシュを含む）が削除されます。<code>nyan logout</code> はそのログインを削除します。90日使われなかったマシンの情報も自動で削除します。relay の台数の記録は、マシンを外したときか、30日使われなかったときに消えます。スマホが無料で使ったマシンの記録は、30日使われなかったときに消えます。アカウント全体の削除はお問い合わせフォームからご依頼ください。アカウント・マシンと Stripe の顧客を削除します。relay の記録は上のとおり30日使われなければ消えます。決済の記録は、法令で求められる期間だけ Stripe と当社が保持します。', 'Removing a machine on the account page deletes all its sign-ins (including the credential hashes); <code>nyan logout</code> deletes that sign-in. Machines unused for 90 days are also deleted automatically. The relay’s machine count forgets a machine when you remove it or after 30 days unused, and its record of the machines a phone used for free forgets each machine after 30 days unused. To delete your whole account, ask through the contact form: we delete your account, its machines and your Stripe customer; the relay’s records are forgotten after 30 days unused, as above. Payment records are kept by Stripe and by us only for as long as the law requires.'))}
 ${s(t('5. お問い合わせ', '5. Contact'),
