@@ -48,7 +48,13 @@ export const FREE_ROOM_DEVICES = PLAN_LIMITS.free.maxDevices
 /**
  * ★ A phone's first tunnel message may cross relay's challenge in flight (both are sent right after the wire opens),
  *   so relay holds **one** such message until the proof is in, then forwards it. ⚠️ Bounded (hostile input): the real
- *   handshake message is 196 bytes; anything larger, or a second one, cuts the wire.
+ *   handshake message is 180 bytes (`startHandshake` in `shared/crypto.ts`); a message over 256 bytes, or a second one,
+ *   cuts the wire.
+ * ⚠️ A new, larger handshake version (e.g. a post-quantum hybrid / SECURITY.md) needs relay updated and deployed before
+ *   any phone sends it: this cap (phones send the handshake before answering the challenge, so it would be cut) **and**
+ *   `namesKey` (used by `#binds` and `#announce`), which reads only today's version and length (or every such phone is
+ *   refused as a key mismatch).
+ *   The test "the handshake's first message may cross the challenge" sends a real handshake message, so it fails first.
  */
 export const HELD_MAX_BYTES = 256
 

@@ -48,6 +48,44 @@ What each route relies on, so you can pick the one that fits your machine:
 
 Reports that go beyond these limits are especially welcome.
 
+## Cryptography and post-quantum status
+
+As of 2026-12-04:
+
+- **Transport (TLS).** The relay, the web app, the account service and this website are served by Cloudflare over
+  TLS 1.3. Between your device and Cloudflare, a client that offers the hybrid post-quantum key exchange
+  `X25519MLKEM768` gets it: we measured it from OpenSSL 3.5 (the TLS library of current Node 24, which the agent
+  uses) to all four hosts and to the older relay address `nyan-relay.nyan-remote-relay.workers.dev`. Current Chrome
+  and, per Apple's documentation, Apple's systems from iOS and macOS 26 offer it by default. Older clients get an
+  older key exchange. Only connections that use it are protected against someone who records traffic on the network
+  today and decrypts it later with a quantum computer. Traffic inside Cloudflare's own network is up to Cloudflare.
+- **End-to-end layer (relay route).** Inside TLS, your phone and your PC (and PCs in a team) encrypt to each other
+  with P-256 ECDH (static and ephemeral keys), HKDF-SHA256 and AES-256-GCM, through WebCrypto (`shared/crypto.ts`).
+  This keeps the contents of your sessions from the relay: from Cloudflare, which runs the servers, and from us,
+  who deploy the relay's code. What the relay does see is listed under "Assumptions and known limitations" above;
+  besides that, it keeps the phone's first handshake message (public values only) until the phone has proved its key,
+  stores which machines and phones use it and, for Plus, which machines belong to the same account (to count plan
+  limits; the plan ticket a machine presents is readable by the relay), and Cloudflare's request logs include connection
+  details such as the machine's public key. The relay's code does not store or log the encrypted session traffic.
+  The protection assumes the app you run is genuine: code served from `app.nyan-remote.app` runs with your phone's key.
+- **This layer is not yet post-quantum.** Someone who recorded the handshake and the encrypted traffic at the relay
+  could, in principle, decrypt it with a future quantum computer.
+- **Plan.** Add a hybrid handshake (P-256 plus ML-KEM) as a new protocol version; the handshake already carries a
+  version byte. This waits for ML-KEM in the WebCrypto of the browsers we support, Safari on iPhone in particular,
+  so that the phone's private key stays non-extractable and we don't ship an unaudited cryptography library.
+  Later: device identity (P-256 keys), the relay key-ownership proofs (P-256 ECDH with HKDF-SHA256) and plan tickets
+  (Ed25519 signatures).
+- **Push notifications** use the Web Push encryption standard (RFC 8291, P-256), which we cannot change on our side.
+  The push service of your browser's vendor delivers them but cannot read them. They carry the machine, account and
+  project names, the session title (which may be generated from the conversation), its state, the context size and,
+  for an approval, the tool's name, which can appear on your lock screen, plus identifiers the app uses to open the
+  right session.
+- **The Tailscale route** does not use our end-to-end layer: it relies on Tailscale's tunnel and on the TLS of
+  `tailscale serve`, which ends on your PC and forwards to the agent over the loopback interface.
+
+If you run your own relay, you take the place of "us" for the session traffic above. A self-hosted relay asks phones
+for no key proof and counts no plans; your PC still checks every phone in the end-to-end handshake.
+
 ## Please do not
 
 - access, change or delete data that is not yours
