@@ -50,8 +50,9 @@ nyan-remote is for the cases they leave out:
   Bedrock, Vertex or a custom `ANTHROPIC_BASE_URL`. nyan-remote reads the session files and hooks that
   Claude Code writes, so it does not care how you sign in (tested with an API key; Bedrock and Vertex not tested yet).
 - **Several Claude accounts on one machine** (`~/.claude`, `~/.claude-work`, …) in one list on one phone.
-- **No wrapper, nothing to turn on.** Start `claude` the way you always do. The session is already on your
-  phone, and what you type there goes into that same terminal.
+- **Nothing to turn on.** Start `claude` the way you always do. The session is already on your
+  phone, and what you type there goes into that same terminal. (A small entry point on `PATH` starts the real
+  `claude` for you; it does not take over the session. [What the installer changes](#what-the-installer-changes-on-your-pc).)
 
 | | Remote Control (official) | Happier | nyan-remote |
 |---|---|---|---|
@@ -62,13 +63,13 @@ nyan-remote is for the cases they leave out:
 | Approve from the phone | ✓ | ✓ | ✓ |
 | Notified when a turn ends | when Claude decides | ✓ | every turn end and failure |
 | Auto-approve for a few hours | Claude Code's auto mode (Claude judges each call) | not documented | ✓ (3 h or 24 h, from the phone) |
-| Send images and files | ✓ | not documented | not yet ([roadmap](#roadmap)) |
+| Send images and files | ✓ | not documented | ✓ (images, PDFs and text, up to 10 MB each) |
 | Agents other than Claude Code | — | 13 agents | Codex (experimental) |
 | Phone app | Claude app | iOS / Android apps | web app (add to Home Screen) |
 | Self-host the relay | — | ✓ | ✓ (your Cloudflare account, or Tailscale) |
 | Price | included in your plan | free | nyan-remote relay: free for 1 machine, Plus $2.99/month or $24/year; Tailscale or your own relay: free |
 
-<sub>From their public docs as of 2026-09-29 (our column as of 2026-11-15). "Not documented" means we could not find it in their docs, not that it is
+<sub>From their public docs as of 2026-09-29 (our column as of 2026-12-04). "Not documented" means we could not find it in their docs, not that it is
 missing. If something here is wrong or out of date, please [open an issue](https://github.com/vessel-ltd/nyan-remote/issues).</sub>
 
 ---
@@ -78,6 +79,7 @@ missing. If something here is wrong or out of date, please [open an issue](https
 | | |
 |---|---|
 | **Agent (your PC)** | **Node.js 24+ only** ([download](https://nodejs.org/en/download)). No npm, no git, no build step. Linux (systemd), macOS (launchd), or Windows through WSL. |
+| **Claude Code** | Run at least once on this PC (the installer sets up its hooks in each `~/.claude*` profile and stops without one). Codex and agy are optional. |
 | **Phone** | Safari on iOS 16.4+ (add to Home Screen for notifications) or Chrome on Android. |
 
 ## Install
@@ -86,9 +88,10 @@ missing. If something here is wrong or out of date, please [open an issue](https
 curl -fsSL https://app.nyan-remote.app/install.sh | bash
 ```
 
-This downloads a ~3 MB tarball (sources, a prebuilt web app, and the runtime dependencies),
+This downloads a tarball (sources, a prebuilt web app, and the runtime dependencies),
 installs it under `~/nyan-remote`, registers a background service (`systemd --user` or launchd),
-and wires up the Claude Code hooks. Then, in a new terminal:
+and wires up the Claude Code hooks ([everything it changes](#what-the-installer-changes-on-your-pc)).
+Then, in a new terminal:
 
 ```bash
 nyan pair      # shows a QR code; scan it with https://app.nyan-remote.app on your phone
@@ -117,6 +120,38 @@ To show this machine on your phone under another name than its hostname (say `la
 Give each machine its own name. A phone that paired before keeps the old name for that machine while it is
 unreachable; to update it in the app at `app.nyan-remote.app`, remove the machine there and scan a new
 `nyan pair` QR.
+
+### What the installer changes on your PC
+
+Each change below is marked as ours. `nyan update` sets them up again, and `nyan uninstall` takes them back out and
+keeps your own entries in the files it edited. A Claude Code `settings.json` that is a symlink is replaced by a regular
+file; agy's `settings.json` is edited where the link points, so if it lives in synced dotfiles, the changes sync too. It keeps `~/.nyan-remote` and the files you sent from the phone unless you pass
+`--purge`, and it leaves linger on and the backups it made of the settings files it edited (see [Uninstall](#uninstall)).
+
+
+- **The app and its state**: the installed tree in `~/nyan-remote`, and `~/.nyan-remote` (this machine's keys,
+  registered phones and settings).
+- **A background service**: `~/.config/systemd/user/nyan-remote.service` on Linux and WSL (with
+  `loginctl enable-linger`, so it keeps running when you close the terminal), or a LaunchAgent on macOS.
+- **Claude Code**, in each profile (`~/.claude`, `~/.claude-*`):
+  - hooks in `settings.json` that tell the local agent about approvals, turn ends and stops and pass it the text
+    shown before an approval, plus the script they call (`~/.claude/hooks/notify.sh`);
+  - your `statusLine` command, if you have one, wrapped so the agent can read the session's state (your status line
+    shows as before);
+  - the `/nyan-team` skill (`skills/nyan-team/`).
+- **Your shell**: a block in `~/.bashrc` and bash's login file (`~/.bash_profile`, `~/.bash_login` or `~/.profile`,
+  whichever it reads), or in `~/.zshrc`, that puts `~/.nyan-remote/bin` first on `PATH`. It holds the `nyan` command and a `claude` entry point that starts the real `claude` through a small relay,
+  so the phone can type into the session. Set `NYAN_REMOTE_NO_RELAY=1` to start `claude` without it.
+- **Codex**, if `~/.codex` exists: the `/nyan-team` skill, a copy of the `nyan team` command with its launcher
+  (`~/.codex/.codex/nyan-remote/`), and `~/.codex/rules/nyan-remote.rules`, which lets Codex run that exact copy's `team`
+  commands outside its sandbox without asking (so a lead session can reach the agent). Making a team (`create`) still
+  asks you every time.
+- **agy (Antigravity CLI)**, if it is installed: its status line in `~/.gemini/antigravity-cli/settings.json` is
+  wrapped the same way; for an agy that leads a team, two copies of the `nyan team` command and permission lines
+  in that settings file: a read-only copy in `~/.nyan-remote/agy-team/cli/` that agy may read and run inside its
+  sandbox, and one in `~/.gemini/antigravity-cli/nyan-remote/` that makes a team, run outside the sandbox only after
+  you approve it each time; and an `agy` entry point in `~/.nyan-remote/bin`.
+- **Files you send from the phone** are kept in `~/.local/share/nyan-remote/uploads` by default.
 
 ### Adding a second machine
 
@@ -159,7 +194,7 @@ Three ways to connect, chosen **per machine**, so a mesh of several PCs can mix 
 |---|---|---|
 | **`relay`** (default) | nothing | The agent only makes outbound connections. |
 | **`relay`, self-hosted** | a Cloudflare account | Deploy `relay/` yourself, then set `relayUrl` in `config.json` ([steps](#run-the-relay-in-your-own-cloudflare-account)). |
-| **`local`** | Tailscale | Direct; nothing leaves your machines ([steps](#use-tailscale-local)). |
+| **`local`** | Tailscale | Direct; nothing goes through a relay ([steps](#use-tailscale-local)). Notifications still go through your browser's push service, encrypted. |
 
 > `local` needs the agent to have a **real HTTPS name**, not just a LAN address: this page is
 > served over HTTPS, so browsers refuse to talk to `http://192.168.x.x`, and a LAN address cannot
@@ -174,13 +209,16 @@ Three ways to connect, chosen **per machine**, so a mesh of several PCs can mix 
   AES-GCM, with per-direction keys, transcript-bound key derivation, and replay protection). The
   whole implementation is one file, `shared/crypto.ts`, shared by both sides.
   **Over `local` there is no second layer**: requests go straight to your agent over HTTPS, so you
-  are trusting TLS and your own network — which is the point of that route, since nothing leaves
-  your machines.
+  are trusting TLS and your own network — which is the point of that route, since nothing goes
+  through a relay. (Notifications go through your browser's push service on every route, encrypted.)
 - **The phone's private key is non-extractable** and stays in IndexedDB; it cannot be exported.
 - **Notifications are per-machine too.** Your phone registers one service worker per paired
-  machine and subscribes with *that machine's* key, so nothing is shared between agents.
+  machine and subscribes with *that machine's* key, so nothing is shared between agents. They travel
+  through your browser vendor's push service, encrypted so it cannot read them
+  ([what they carry](SECURITY.md#cryptography-and-post-quantum-status)).
 - **The relay carries ciphertext.** It can see which public key talks to which, message sizes and
-  timing — nothing else. It cannot read your code, prompts, or output.
+  timing, and the metadata listed in [SECURITY.md](SECURITY.md#cryptography-and-post-quantum-status).
+  It cannot read your code, prompts, or output.
 - **No runtime dependencies** except `web-push` (so we do not hand-roll RFC 8291).
 
 > We deliberately **do not** claim "zero third parties" or "no server". Strictly speaking that only
@@ -306,8 +344,9 @@ Codex socket to connect to). To turn it off, put this in `~/.nyan-remote/config.
 
 How it works:
 
-- You keep starting `codex` the way you always do. nyan-remote installs **no hooks and no wrapper** for Codex and
-  writes nothing under `~/.codex`. The agent never starts the Codex daemon; it connects over its local socket, lists
+- You keep starting `codex` the way you always do. nyan-remote installs **no hooks and no wrapper** for Codex. Under
+  `~/.codex` it adds only what the `/nyan-team` skill needs ([the list](#what-the-installer-changes-on-your-pc)).
+  The agent never starts the Codex daemon; it connects over its local socket, lists
   the sessions it has loaded, and reads their turns.
 - **Approvals**: when a session waits on a plain command approval, the same prompt appears on the phone as a card. The
   PC prompt stays; answer in either place. **Allow** runs that one command. **Deny** does what "No" does in the Codex
@@ -343,17 +382,17 @@ How it works:
   pile up instead of replacing each other. Android replaces them as intended.
 - **The web app is not served from the relay.** It is served over HTTPS from a public origin; the relay
   only carries traffic once the app is running.
-- **One person, several machines.** There are no teams, roles, or sharing.
+- **One person, several machines.** There are no accounts for other people, roles, or sharing.
+  (`/nyan-team` lets one of your own sessions direct your other sessions; it is still you.)
 
 ## Roadmap
 
 - **Codex, more of it** — closed Codex sessions as history, and the other kinds of Codex approval (file changes, network access, questions).
 - **Phone apps** — native apps for iPhone and Android.
-- **Desktop** — a desktop layout, installable on Windows, macOS and Linux.
+- **Desktop** — installable desktop apps for Windows, macOS and Linux (the web app already shows two panes on a wide screen).
 - **Windows without WSL** — run the agent on Windows directly.
 - **Homebrew** — install and update with Homebrew on macOS.
 - **Voice** — talk to a session and hear its replies read aloud, hands-free.
-- **Images and files** — send images and files from your phone to a session: screenshots, photos, logs.
 
 ---
 

@@ -67,8 +67,9 @@
 <p>To turn it off, put <code>"codex": { "enabled": false }</code> in <code>~/.nyan-remote/config.json</code> and restart the agent. <code>nyan status</code> shows whether it is on. Details are in the <a href="https://github.com/vessel-ltd/nyan-remote#codex-sessions-experimental">README</a>.</p>
 
 <h2 id="install">Get started</h2>
-<p>On your PC (WSL / macOS / Linux, Node 24):</p>
+<p>On your PC (WSL / macOS / Linux, Node 24, Claude Code used at least once):</p>
 <pre><code>curl -fsSL https://app.nyan-remote.app/install.sh | bash</code></pre>
+<p class="dim">It installs under your home directory and adds a background service, Claude Code hooks and a status line wrapper, a <code>claude</code> entry point and the <code>/nyan-team</code> skill (to Codex and agy too, when they are installed). <code>nyan uninstall</code> takes them back out (your keys and pairings stay unless you add <code>--purge</code>). <a href="https://github.com/vessel-ltd/nyan-remote#what-the-installer-changes-on-your-pc">Everything it changes</a>.</p>
 <p>In a new terminal, register your phone (no account needed):</p>
 <pre><code>nyan pair</code></pre>
 <p>On your phone, open <a href="https://app.nyan-remote.app">app.nyan-remote.app</a> and add it to your home screen, then <strong>open it from there</strong> and scan the QR code.</p>
@@ -85,11 +86,10 @@
 <ul class="roadmap">
 <li><strong>Codex, more of it</strong> Closed Codex sessions as history, and the other kinds of Codex approval (file changes, network access, questions).</li>
 <li><strong>Phone apps</strong> Native apps for iPhone and Android.</li>
-<li><strong>Desktop</strong> A desktop layout, installable on Windows, macOS and Linux.</li>
+<li><strong>Desktop</strong> Installable desktop apps for Windows, macOS and Linux (the web app already shows two panes on a wide screen).</li>
 <li><strong>Windows without WSL</strong> Run the agent on Windows directly.</li>
 <li><strong>Homebrew</strong> Install and update with Homebrew on macOS.</li>
 <li><strong>Voice</strong> Talk to a session and hear its replies read aloud, hands-free.</li>
-<li><strong>Images and files</strong> Send images and files from your phone to a session: screenshots, photos, logs.</li>
 </ul>
 <p class="dim">nyan-remote is not an official product of Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic. OpenAI and Codex are trademarks of OpenAI.</p></main>
 <footer>

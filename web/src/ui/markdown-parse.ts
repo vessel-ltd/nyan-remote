@@ -61,19 +61,29 @@ export function safeHref(url: string): string | null {
   return s
 }
 
-const INLINE =
-  /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(~~[^~\n]+~~)|(\[[^\]\n]*\]\([^)\s]+\))/
+// ★★ Every run is bounded (2026-12-04 / pre-release review H-1 = PWA-4). The text is hostile (tool results, web pages,
+//   a member's report): with unbounded runs each `[` (or `*`, `` ` ``, `~`) scanned to the end of the line, so one long
+//   line cost quadratic time on **every render** and froze the phone. A longer span simply stays plain text.
+const SPAN = 1000
+const INLINE = new RegExp(
+  `(\`[^\`\\n]{1,${SPAN}}\`)|(\\*\\*[^*\\n]{1,${SPAN}}\\*\\*)|(\\*[^*\\n]{1,${SPAN}}\\*)|(~~[^~\\n]{1,${SPAN}}~~)|` +
+    `(\\[[^\\]\\n]{0,${SPAN}}\\]\\([^)\\s]{1,${2 * SPAN}}\\))`,
+  'g',
+)
 
 export function parseInline(text: string): Inline[] {
   const out: Inline[] = []
-  let rest = text
-  while (rest.length > 0) {
-    const m = INLINE.exec(rest)
+  // ⚠️ Walk with lastIndex (slicing the rest after every token copied the line once per token), on a copy of the
+  //    pattern per call so the cursor is never shared
+  const re = new RegExp(INLINE)
+  let at = 0
+  while (at < text.length) {
+    const m = re.exec(text)
     if (!m) {
-      out.push({ t: 'text', v: rest })
+      out.push({ t: 'text', v: text.slice(at) })
       break
     }
-    if (m.index > 0) out.push({ t: 'text', v: rest.slice(0, m.index) })
+    if (m.index > at) out.push({ t: 'text', v: text.slice(at, m.index) })
     const token = m[0]
     if (token.startsWith('`')) {
       out.push({ t: 'code', v: token.slice(1, -1) })
@@ -91,7 +101,7 @@ export function parseInline(text: string): Inline[] {
         href: safeHref(token.slice(cut + 2, -1)),
       })
     }
-    rest = rest.slice(m.index + token.length)
+    at = m.index + token.length
   }
   return out
 }
@@ -102,7 +112,13 @@ const NUMBERED = /^(\s*)(\d+)[.)]\s+(.*)$/
 const QUOTE = /^>\s?(.*)$/
 const HR = /^\s*([-*_])\s*(\1\s*){2,}$/
 const FENCE = /^\s*```(.*)$/
-const TABLE_SEP = /^\s*\|?[\s:|-]*-[\s:|-]*\|[\s:|-]*$/
+// ★ A separator row: only spaces, `:`, `|` and `-`, with a `|` after some `-` (the same rows as before).
+//   ⚠️⚠️ Not one regex with three overlapping runs: a 7,985-character line took 70 s per parse (pre-release review H-1).
+const SEP_CHARS = /^[\s:|-]*$/
+function isTableSep(line: string): boolean {
+  const dash = line.indexOf('-')
+  return dash >= 0 && line.lastIndexOf('|') > dash && SEP_CHARS.test(line)
+}
 
 function splitRow(line: string): string[] {
   return line
@@ -115,7 +131,7 @@ function splitRow(line: string): string[] {
 function isTableStart(lines: string[], i: number): boolean {
   const line = lines[i]
   const next = lines[i + 1]
-  return Boolean(line?.includes('|') && next !== undefined && TABLE_SEP.test(next))
+  return Boolean(line?.includes('|') && next !== undefined && isTableSep(next))
 }
 
 function isBlockStart(lines: string[], i: number): boolean {
@@ -133,7 +149,13 @@ function isBlockStart(lines: string[], i: number): boolean {
   )
 }
 
-export function parseBlocks(src: string): Block[] {
+/**
+ * ★ Quotes nest at most this deep; deeper ones stay as text (2026-12-04 / pre-release review H-1).
+ * ⚠️⚠️ Each `>` was one more recursion: a line of 8,000 `>` threw RangeError and the thread stopped drawing.
+ */
+export const MAX_QUOTE_DEPTH = 8
+
+export function parseBlocks(src: string, depth = 0): Block[] {
   const lines = src.split('\n')
   const out: Block[] = []
   let i = 0
@@ -193,7 +215,8 @@ export function parseBlocks(src: string): Block[] {
         body.push(q[1]!)
         i++
       }
-      out.push({ t: 'quote', blocks: parseBlocks(body.join('\n')) })
+      const inner = body.join('\n')
+      out.push({ t: 'quote', blocks: depth + 1 < MAX_QUOTE_DEPTH ? parseBlocks(inner, depth + 1) : [{ t: 'p', text: inner }] })
       continue
     }
 

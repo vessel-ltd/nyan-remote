@@ -68,6 +68,14 @@ command -v node >/dev/null 2>&1 || die "$(tr2 'Node が見つかりません（2
 NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
 [ "$NODE_MAJOR" -ge 24 ] || die "$(tr2 "Node $NODE_MAJOR は古すぎます（24 以上が要ります。TypeScript を直接 実行します）" "Node $NODE_MAJOR is too old (24 or later is required; it runs TypeScript directly)")
   $NODE_HINT"
+# ★★ The service runs **this** Node (2026-12-04 / pre-release review B-2 = DIST-7).
+#   ⚠️⚠️ systemd starts the agent with its own minimal PATH: with Node from fnm / volta / mise / asdf there is no `node` on it,
+#      and with a distro Node 18 in /usr/bin plus nvm's 24 it picked Node 18 ⇒ "The agent did not start" on a fresh install.
+#   ⚠️ The binary's own path, not `command -v node`: fnm puts a per-shell link dir first on PATH that disappears later,
+#      and volta / asdf answer with a shim. If this path goes away (a Node upgrade), agent-service.sh searches again.
+AGENT_NODE="$(node -p 'process.execPath')"
+# ⚠️ For the unit: systemd reads `\` `"` and `%` itself inside a quoted assignment (a path rarely has them)
+AGENT_NODE_UNIT="$(printf '%s' "$AGENT_NODE" | sed -e 's/[\\"]/\\&/g' -e 's/%/%%/g')"
 
 # ★★ **Separate "does it run on this OS" from "how is it kept running"** (2026-09-21).
 #   ⚠️ It used to reject Darwin unconditionally, but **only the service (launchd) was missing**, so
@@ -251,6 +259,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=simple
 Environment=NYAN_REMOTE_STATE_DIR=$STATE_DIR
+Environment="AGENT_NODE=$AGENT_NODE_UNIT"
 WorkingDirectory=$HOME_DIR
 ExecStart=$HOME_DIR/scripts/agent-service.sh
 Restart=always
@@ -267,7 +276,7 @@ elif [ "$SVC" = launchd ]; then
   # ⚠️⚠️ **Pass node's absolute path** (launchd's PATH has no Homebrew = it does not start without it)
   # ⚠️ Pass the state directory too (same reason as the unit's Environment=)
   node "$HOME_DIR/scripts/launchd.mjs" install \
-    --home-dir "$HOME_DIR" --state-dir "$STATE_DIR" --node "$(command -v node)" ||
+    --home-dir "$HOME_DIR" --state-dir "$STATE_DIR" --node "$AGENT_NODE" ||
     die "$(tr2 "launchd に常駐させられませんでした（見てください: ${LOG_HINT}）" "Could not set up the launchd service (see: ${LOG_HINT})")"
   # ⚠️ A mac LaunchAgent runs **only while logged in** (there is no equivalent of linger)
   say "$(tr2 '⚠️ mac はログインしている間だけ動きます（画面のロックでは止まりません。ログアウトで止まります）' '⚠️ On a Mac it runs only while you are logged in (locking the screen does not stop it; logging out does)')"

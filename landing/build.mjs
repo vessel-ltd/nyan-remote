@@ -25,6 +25,8 @@ const UPDATED = '2026-09-25'
 const PRIVACY_UPDATED = '2026-12-04'
 /** The README's Codex section (what turning it on changes, and how to turn it off) */
 const README_CODEX = 'https://github.com/vessel-ltd/nyan-remote#codex-sessions-experimental'
+/** ★ The README's list of what the installer changes (pre-release review B-1 / 2026-12-04) */
+const README_CHANGES = 'https://github.com/vessel-ltd/nyan-remote#what-the-installer-changes-on-your-pc'
 const APP = 'https://app.nyan-remote.app'
 const ACCOUNT = 'https://account.nyan-remote.app'
 const REPO = 'https://github.com/vessel-ltd/nyan-remote'
@@ -151,8 +153,9 @@ function home(lang) {
 <p>${t(`オフにするには <code>~/.nyan-remote/config.json</code> に <code>"codex": { "enabled": false }</code> を書いて agent を再起動します。<code>nyan status</code> でいまの様子が見られます。詳しくは <a href="${README_CODEX}">README</a>。`, `To turn it off, put <code>"codex": { "enabled": false }</code> in <code>~/.nyan-remote/config.json</code> and restart the agent. <code>nyan status</code> shows whether it is on. Details are in the <a href="${README_CODEX}">README</a>.`)}</p>
 
 <h2 id="install">${t('はじめかた', 'Get started')}</h2>
-<p>${t('PC（WSL / macOS / Linux・Node 24）で:', 'On your PC (WSL / macOS / Linux, Node 24):')}</p>
+<p>${t('PC（WSL / macOS / Linux・Node 24・一度は使った Claude Code）で:', 'On your PC (WSL / macOS / Linux, Node 24, Claude Code used at least once):')}</p>
 <pre><code>curl -fsSL ${APP}/install.sh | bash</code></pre>
+<p class="dim">${t(`ホームの下に入り、常駐のサービス・Claude Code のフックとステータス行・<code>claude</code> の入口・<code>/nyan-team</code> のスキルを足します（Codex と agy があればそちらにも）。<code>nyan uninstall</code> で外せます（鍵とペアリングは <code>--purge</code> を付けない限り残ります）。<a href="${README_CHANGES}">変わるものの一覧</a>`, `It installs under your home directory and adds a background service, Claude Code hooks and a status line wrapper, a <code>claude</code> entry point and the <code>/nyan-team</code> skill (to Codex and agy too, when they are installed). <code>nyan uninstall</code> takes them back out (your keys and pairings stay unless you add <code>--purge</code>). <a href="${README_CHANGES}">Everything it changes</a>.`)}</p>
 <p>${t('新しい端末で、スマホを登録します（アカウントは要りません）:', 'In a new terminal, register your phone (no account needed):')}</p>
 <pre><code>nyan pair</code></pre>
 <p>${t(`スマホで <a href="${APP}">${APP.replace('https://', '')}</a> を開いてホーム画面に追加し、<strong>ホーム画面から開いてから</strong> QR を読みます。`, `On your phone, open <a href="${APP}">${APP.replace('https://', '')}</a> and add it to your home screen, then <strong>open it from there</strong> and scan the QR code.`)}</p>
@@ -190,7 +193,7 @@ function law(lang) {
     [t('サービスの提供時期', 'Service delivery'), t('決済の完了後、すぐにご利用いただけます（PC で nyan account を打つとその場で反映されます。打たなくても1時間以内に反映されます）', 'Available right after payment (run nyan account on your PC to apply it at once; otherwise it applies within an hour).')],
     [t('解約', 'Cancellation'), t('アカウントの画面からいつでも解約できます。次の更新日以降は請求されません。期間の途中の解約による日割りの返金はありません', 'Cancel anytime from the account page. You will not be charged from the next renewal. No prorated refunds for the remainder of a period.')],
     [t('返品・返金', 'Returns and refunds'), t('デジタルサービスの性質上、お支払い後の返金は原則としてお受けしておりません。不具合によりご利用いただけない場合はお問い合わせください', 'Due to the nature of digital services, payments are generally non-refundable. If you cannot use the service because of a defect, please contact us.')],
-    [t('動作環境', 'Requirements'), t('PC: WSL・macOS・Linux（Node.js 24）／スマホ: iOS 16.4 以降の Safari、または Android の Chrome', 'PC: WSL, macOS or Linux (Node.js 24) / Phone: Safari on iOS 16.4 or later, or Chrome on Android')],
+    [t('動作環境', 'Requirements'), t('PC: WSL・macOS・Linux（Node.js 24・一度は使った Claude Code）／スマホ: iOS 16.4 以降の Safari、または Android の Chrome', 'PC: WSL, macOS or Linux (Node.js 24, Claude Code used at least once) / Phone: Safari on iOS 16.4 or later, or Chrome on Android')],
   ]
   return page(
     lang,

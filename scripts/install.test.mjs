@@ -155,6 +155,23 @@ test('★★ writes the state directory into the unit (⑬ codex medium #2)', ()
   )
 })
 
+test('★★ the unit runs the Node the installer checked (2026-12-04 / pre-release review B-2)', () => {
+  // ⚠️⚠️ systemd's PATH has no fnm / volta / mise / asdf Node, and may have an old distro Node first
+  //    ⇒ a fresh install ended in "The agent did not start". launchd already passes AGENT_NODE.
+  const unit = CODE.slice(CODE.indexOf('[Unit]'), CODE.indexOf('UNITFILE2\n', CODE.indexOf('[Unit]')))
+  assert.match(unit, /^Environment="AGENT_NODE=\$AGENT_NODE_UNIT"$/m, '⚠️⚠️ the unit does not pin the checked Node')
+  // ★ launchd gets the same binary (a shim from `command -v` can pick another Node when the service starts)
+  assert.match(CODE, /launchd\.mjs" install \\\n\s*--home-dir "\$HOME_DIR" --state-dir "\$STATE_DIR" --node "\$AGENT_NODE"/, '⚠️ launchd is not given AGENT_NODE')
+  // ⚠️ The binary itself (a fnm per-shell link or a shim from `command -v` can vanish or need a shell)
+  const set = CODE.indexOf(`AGENT_NODE="$(node -p 'process.execPath')"`)
+  assert.ok(set > 0, '⚠️ AGENT_NODE is not taken from process.execPath')
+  assert.ok(set > CODE.indexOf('NODE_MAJOR="$(node'), '⚠️ AGENT_NODE is set before the version check')
+  assert.ok(set < CODE.indexOf('[Unit]'), '⚠️ AGENT_NODE is set after the unit is written')
+  // ★ agent-service.sh is what reads it
+  const svc = readFileSync(new URL('./agent-service.sh', import.meta.url), 'utf8')
+  assert.match(svc, /if \[ -n "\$\{AGENT_NODE:-\}" \]; then/, '⚠️ agent-service.sh no longer reads AGENT_NODE')
+})
+
 /** ★ install.sh's language decision and `tr2` (⚠️ needed when running a cut-out block. Run pinned to Japanese) */
 const TR2_FN = (() => {
   const line = SH.split('\n').find((l) => l.startsWith('tr2() {'))
@@ -222,7 +239,7 @@ test('★★ the mac service passes node\'s absolute path to launchd.mjs (㉒ la
   // ⚠️⚠️ launchd passes only /usr/bin:/bin:/usr/sbin:/sbin as PATH ⇒ without it the agent does not start
   assert.match(
     CODE,
-    /elif \[ "\$SVC" = launchd \]; then[\s\S]*?node "\$HOME_DIR\/scripts\/launchd\.mjs" install \\\n\s*--home-dir "\$HOME_DIR" --state-dir "\$STATE_DIR" --node "\$\(command -v node\)" \|\|\s*\n\s*die/,
+    /elif \[ "\$SVC" = launchd \]; then[\s\S]*?node "\$HOME_DIR\/scripts\/launchd\.mjs" install \\\n\s*--home-dir "\$HOME_DIR" --state-dir "\$STATE_DIR" --node "\$AGENT_NODE" \|\|\s*\n\s*die/,
     '⚠️⚠️ the launchd setup does not pass node\'s absolute path or the state directory (or does not stop on failure)',
   )
   // ⚠️ Never write the plist with a heredoc (the ⑱ hole / untestable)

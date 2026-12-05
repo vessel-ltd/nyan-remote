@@ -6,11 +6,10 @@
 export const ROADMAP = [
   { title: 'Codex, more of it', text: 'closed Codex sessions as history, and the other kinds of Codex approval (file changes, network access, questions).' },
   { title: 'Phone apps', text: 'native apps for iPhone and Android.' },
-  { title: 'Desktop', text: 'a desktop layout, installable on Windows, macOS and Linux.' },
+  { title: 'Desktop', text: 'installable desktop apps for Windows, macOS and Linux (the web app already shows two panes on a wide screen).' },
   { title: 'Windows without WSL', text: 'run the agent on Windows directly.' },
   { title: 'Homebrew', text: 'install and update with Homebrew on macOS.' },
   { title: 'Voice', text: 'talk to a session and hear its replies read aloud, hands-free.' },
-  { title: 'Images and files', text: 'send images and files from your phone to a session: screenshots, photos, logs.' },
 ]
 
 /** The README's roadmap lines, as they must read */

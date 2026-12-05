@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseBlocks, parseInline, safeHref } from './markdown-parse.ts'
+import { MAX_QUOTE_DEPTH, parseBlocks, parseInline, safeHref } from './markdown-parse.ts'
 
 test('safeHref: allows only http/https and relative paths', () => {
   assert.equal(safeHref('https://example.com/a'), 'https://example.com/a')
@@ -138,4 +138,55 @@ test('★★ safeHref decides on what the browser parses: control characters, ba
   const node = parseInline('[open report](\u0001javascript:alert%281%29)').find((n) => n.t === 'link')
   assert.ok(node && node.t === 'link' && node.href === null, '⚠️⚠️ javascript: reached href')
   for (const ok of ['https://example.com/a?b=c#d', 'http://example.com', '/docs/x', 'docs/x', '#top', '?q=1', '../up']) assert.equal(safeHref(ok), ok, ok)
+})
+
+// ─── ★★ Hostile lines (2026-12-04 / pre-release review H-1 = PWA-4) ─────────────────────────────────
+// The text is a tool result, a web page or a member's report, parsed again on every render. One line used to freeze
+// the phone (70 s for a table separator) or stop the thread drawing (RangeError on deep quotes).
+
+test('★★ a deeply nested quote stops at MAX_QUOTE_DEPTH and does not throw', () => {
+  const blocks = parseBlocks('>'.repeat(60000) + ' x')
+  let depth = 0
+  let b = blocks[0]
+  while (b?.t === 'quote') {
+    depth++
+    b = b.blocks[0]
+  }
+  assert.equal(depth, MAX_QUOTE_DEPTH, 'quote depth is not capped')
+  assert.equal(b?.t, 'p', 'the rest is not kept as text')
+  // ★ Normal nesting is unchanged
+  assert.deepEqual(parseBlocks('> > a'), [{ t: 'quote', blocks: [{ t: 'quote', blocks: [{ t: 'p', text: 'a' }] }] }])
+})
+
+test('★★ hostile lines parse in linear time (table separators, unclosed brackets, stars, backquotes)', () => {
+  const cases = [
+    'a|b\n' + '|-'.repeat(30000) + 'x',
+    '['.repeat(60000),
+    '[x]('.repeat(15000),
+    '*a'.repeat(30000),
+    '**a'.repeat(20000),
+    '`'.repeat(60000),
+    '~~a'.repeat(20000),
+  ]
+  for (const src of cases) {
+    const t0 = performance.now()
+    parseBlocks(src)
+    parseInline(src)
+    const ms = performance.now() - t0
+    assert.ok(ms < 1500, `${JSON.stringify(src.slice(0, 12))}… took ${ms.toFixed(0)} ms`)
+  }
+})
+
+test('★ table separators: the same rows as before', () => {
+  const table = (sep: string) => parseBlocks(`a|b\n${sep}\n1|2`)[0]?.t === 'table'
+  for (const ok of ['---|---', '|---|---|', ' :--|--: ', '-|', '| - | - |']) assert.ok(table(ok), `not a separator: ${ok}`)
+  for (const no of ['|---', '---', '|a|b|', '--- | x', '']) assert.ok(!table(no), `taken as a separator: ${no}`)
+})
+
+test('★ a span longer than the bound stays text; normal spans are unchanged', () => {
+  const long = 'x'.repeat(1001)
+  assert.deepEqual(parseInline(`\`${long}\``), [{ t: 'text', v: `\`${long}\`` }])
+  assert.deepEqual(parseInline('a `b` **c** *d* ~~e~~ [f](https://example.com) g').map((t) => t.t), [
+    'text', 'code', 'text', 'bold', 'text', 'em', 'text', 'strike', 'text', 'link', 'text',
+  ])
 })
