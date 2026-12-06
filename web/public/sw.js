@@ -1,4 +1,4 @@
-/* nyan-remote Service Worker — hand-written (why no Workbox: CLAUDE.md §2)
+/* nyan-team Service Worker — hand-written (why no Workbox: CLAUDE.md §2)
  *
  * In M0 its only job is caching the app shell. Push reception is added in M1.
  * Why it lives in public/ as plain JS:

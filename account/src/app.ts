@@ -78,8 +78,14 @@ export interface Deps {
   now(): number
   random(n: number): Uint8Array
   config: {
-    /** `https://account.nyan-remote.app` */
+    /** `https://account.nyan-team.app` */
     origin: string
+    /**
+     * ★ Origins this Worker also answers on (the names before the 2026-12-06 rename, e.g. `https://account.nyan-remote.app`).
+     *   ⚠️⚠️ The API (`/api/*`) and every POST keep working there for good (installed agents and `nyan login` call it until they
+     *   update; Stripe may still post there). Only a browser's GET / HEAD of a page is sent on to `origin` (`legacyRedirect`).
+     */
+    legacyOrigins?: string[]
     githubClientId: string
     sessionSecret: string
     webhookSecret: string
@@ -191,7 +197,7 @@ const html = (body: string, headers: Record<string, string> = {}) =>
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'no-store',
       // ⚠️ Own pages only, no scripts, not embeddable elsewhere
-      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src https://app.nyan-remote.app; form-action 'self' https://github.com https://checkout.stripe.com https://billing.stripe.com; frame-ancestors 'none'; base-uri 'none'",
+      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src https://app.nyan-team.app; form-action 'self' https://github.com https://checkout.stripe.com https://billing.stripe.com; frame-ancestors 'none'; base-uri 'none'",
       'x-content-type-options': 'nosniff',
       // ⚠️ Not `no-referrer` (then POSTs from our own pages carry `Origin: null` too, and every form is refused)
       'referrer-policy': 'same-origin',
@@ -502,10 +508,24 @@ export function loginBucket(ip: string): string {
   return `${full.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':')}::/64`
 }
 
+/**
+ * ★ A page opened on an old origin ⇒ the same page on the current one (301). Anything else ⇒ undefined (served here as is).
+ *   ⚠️⚠️ Never the API or a POST: a 301/302 turns a POST into a GET, and agents keep calling the old origin for good.
+ *   ⚠️ A form opened before the rename fails its Origin check once (403): opening the page again lands on the new origin.
+ */
+export function legacyRedirect(url: URL, method: string, config: Deps['config']): Response | undefined {
+  if (!config.legacyOrigins?.includes(url.origin)) return undefined
+  if (method !== 'GET' && method !== 'HEAD') return undefined
+  if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return undefined
+  return new Response(null, { status: 301, headers: { location: `${config.origin}${url.pathname}${url.search}`, 'cache-control': 'no-store' } })
+}
+
 export async function handle(req: Request, d: Deps): Promise<Response> {
   const url = new URL(req.url)
   const path = url.pathname
   const method = req.method
+  const moved = legacyRedirect(url, method, d.config)
+  if (moved) return moved
   try {
     // ── CLI and agent ───────────────────────────────────────────────────────
     if (method === 'POST' && path === '/api/login') {
@@ -673,7 +693,7 @@ export async function handle(req: Request, d: Deps): Promise<Response> {
         if (!acct || !(d.config.adminGithubIds ?? []).includes(acct.githubId)) return new Response('not found', { status: 404 })
         if (!d.ops?.sendAlert) return redirect('/admin?n=no-mail')
         try {
-          await d.ops.sendAlert('[nyan-remote] Test alert', `This is a test from https://account.nyan-remote.app/admin (${new Date(d.now()).toISOString()}).`)
+          await d.ops.sendAlert('[nyan-team] Test alert', `This is a test from ${d.config.origin}/admin (${new Date(d.now()).toISOString()}).`)
           return redirect('/admin?n=sent')
         } catch (err) {
           console.error('[ops] test alert', err instanceof Error ? err.message : String(err))
@@ -723,7 +743,7 @@ export async function handle(req: Request, d: Deps): Promise<Response> {
         const slot = `support:${acct.id}:${date}:${toBase64Url(d.random(6))}`
         if (!(await d.store.reserveSupport(acct.id, date, slot, SUPPORT_PER_DAY, d.now()))) return redirect('/?n=support-limit#support')
         try {
-          await d.ops.sendAlert(`[nyan-remote support] ${acct.githubLogin}`, lines.join('\n'), email || undefined)
+          await d.ops.sendAlert(`[nyan-team support] ${acct.githubLogin}`, lines.join('\n'), email || undefined)
         } catch (err) {
           console.error('[support]', err instanceof Error ? err.message : String(err))
           await d.store.releaseAlert(slot).catch(() => undefined)

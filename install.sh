@@ -35,7 +35,7 @@ case "${NYAN_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in
 esac
 tr2() { if [ "$NYAN_L" = ja ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 
-TARBALL="${NYAN_REMOTE_TARBALL:-https://app.nyan-remote.app/nyan-remote.tar.gz}"
+TARBALL="${NYAN_REMOTE_TARBALL:-https://app.nyan-team.app/nyan-remote.tar.gz}"
 HOME_DIR="${NYAN_REMOTE_HOME:-$HOME/nyan-remote}"
 STATE_DIR="${NYAN_REMOTE_STATE_DIR:-$HOME/.nyan-remote}"
 UNIT="nyan-remote"
@@ -133,7 +133,7 @@ if [ -e "$HOME_DIR" ]; then
     die "$(tr2 "$HOME_DIR が既に在ります（更新するなら NYAN_REMOTE_UPDATE=1 を付けてください）" "$HOME_DIR already exists (to update it, set NYAN_REMOTE_UPDATE=1)")"
   # ⚠️⚠️ **Confirm it is a nyan-remote install before** touching it (never break some other directory)
   [ -f "$HOME_DIR/RELEASE" ] && [ -f "$HOME_DIR/agent/src/index.ts" ] ||
-    die "$(tr2 "$HOME_DIR は nyan-remote の導入に見えません（RELEASE と agent/src/index.ts がありません）" "$HOME_DIR does not look like a nyan-remote install (RELEASE and agent/src/index.ts are missing)")"
+    die "$(tr2 "$HOME_DIR は nyan-team の導入に見えません（RELEASE と agent/src/index.ts がありません）" "$HOME_DIR does not look like a nyan-team install (RELEASE and agent/src/index.ts are missing)")"
   UPDATING=1
 fi
 
@@ -395,7 +395,7 @@ if [ -z "$SERVICE" ]; then
 else
   printf '%s\n' "$(tr2 '★ スマホを登録するには（新しいシェルで）: nyan pair' '★ To register a phone (in a new shell): nyan pair')"
 fi
-printf '%s\n' "$(tr2 '   （アカウントは要りません。nyan-remote relay で複数の PC を使うなら Plus: nyan login）' '   (No account needed. For several PCs on the nyan-remote relay, Plus: nyan login)')"
+printf '%s\n' "$(tr2 '   （アカウントは要りません。nyan-team relay で複数の PC を使うなら Plus: nyan login）' '   (No account needed. For several PCs on the nyan-team relay, Plus: nyan login)')"
 printf '%s\n' "$(tr2 "   （nyan が使えないときは: cd ${HOME_DIR} && npm run pair）" "   (if nyan is not available: cd ${HOME_DIR} && npm run pair)")"
 printf '%s\n' "$(tr2 '★ 更新は: nyan update ／ 様子は: nyan status' '★ To update: nyan update / status: nyan status')"
 # ⚠️ mac uses zsh (`install-relay.mjs` also detects zsh and writes `.zshrc`), so

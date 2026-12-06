@@ -125,9 +125,9 @@ function placeholder(ctx: Ctx): void {
   // ⚠️ only fixed text is inserted (no user values in HTML)
   const body = `<!doctype html><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
-<title>nyan-remote</title>
+<title>nyan-team</title>
 <body style="font:16px/1.7 system-ui;margin:0;padding:3rem 1.5rem;background:#0b0d10;color:#e6e8eb">
-<h1 style="font-size:1.4rem">nyan-remote</h1>
+<h1 style="font-size:1.4rem">nyan-team</h1>
 <p>${t('agent は動いていますが、<code>web/dist</code> がまだありません。', 'The agent is running, but <code>web/dist</code> does not exist yet.')}</p>
 <pre style="background:#151a20;padding:1rem;border-radius:8px;overflow-x:auto">npm install
 NYAN_REMOTE_DEV=1 npm run dev</pre>

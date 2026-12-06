@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { DEFAULT_RELAY_URL, OUR_RELAY_HOSTS } from '../../shared/distribution.ts'
 
 /** ⚠️ Our files use whole-line `//` comments only (no trailing commas) */
 const jsonc = (name: string): Record<string, unknown> =>
@@ -26,4 +27,16 @@ test('★★ the self-hosted relay config carries none of our production setting
   assert.deepEqual(self['migrations'], prod['migrations'])
   // ★ The production config really has them (so this test notices if the two files are swapped)
   assert.ok(prod['account_id'] && prod['routes'])
+})
+
+test('★★ every host our production relay answers on is one the agent treats as ours, and the default is among them', () => {
+  // ⚠️⚠️ A route missing from OUR_RELAY_HOSTS: agents there get no ticket (Plus stops). A host in OUR_RELAY_HOSTS that the
+  //    relay no longer answers on: every QR code / config.json naming it stops connecting (the old names stay for good).
+  const prod = jsonc('wrangler.jsonc')
+  const routes = (prod['routes'] as { pattern: string; custom_domain?: boolean }[]).map((r) => r.pattern)
+  assert.equal(prod['workers_dev'], true, '⚠️⚠️ the workers.dev entry point in early QR codes must stay')
+  const answered = [...routes, 'nyan-relay.nyan-remote-relay.workers.dev']
+  assert.deepEqual([...answered].sort(), [...OUR_RELAY_HOSTS].sort())
+  assert.ok(routes.includes(new URL(DEFAULT_RELAY_URL).hostname))
+  assert.ok(routes.includes('relay.nyan-remote.app'), '⚠️⚠️ the name before the 2026-12-06 rename stays')
 })

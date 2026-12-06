@@ -429,7 +429,7 @@ async function main(): Promise<void> {
     if (!teamSocketUp()) void sweepTeamsNow().catch(() => undefined)
   }, 30_000).unref()
   server.listen(cfg.port, cfg.host, () => {
-    console.log(`[agent] nyan-remote ${AGENT_VERSION} on ${machineName()}`)
+    console.log(`[agent] nyan-team ${AGENT_VERSION} on ${machineName()}`)
     const badName = machineNameProblem(config().machineName)
     if (badName) console.warn(badName)
     console.log(t(`[agent] listening http://${cfg.host}:${cfg.port}  (loopback のみ)`, `[agent] listening http://${cfg.host}:${cfg.port}  (loopback only)`))

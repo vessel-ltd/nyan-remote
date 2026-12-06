@@ -917,7 +917,7 @@ function App() {
   const list = (
     <>
       <header class="top">
-        <h1>nyan-remote</h1>
+        <h1>nyan-team</h1>
         <span class="grow" />
         {/* ★ 2026-09-26: removed the session count (the sections already show "Waiting for you N" / "Running N" / user decision) */}
         <button class="plain" onClick={() => void refresh()}>
@@ -977,7 +977,7 @@ function App() {
             {guide.install === 'ios' ? (
               <>
                 <li>{t('共有ボタンを押して「ホーム画面に追加」', 'Tap the Share button, then “Add to Home Screen”.')}</li>
-                <li>{t('ホーム画面の nyan-remote から開き直す', 'Open nyan-remote from your Home Screen.')}</li>
+                <li>{t('ホーム画面の nyan-team から開き直す', 'Open nyan-team from your Home Screen.')}</li>
               </>
             ) : null}
             {guide.install === 'android' ? (
@@ -985,7 +985,7 @@ function App() {
                 <li>
                   {t('Chrome なら ⋮ →「アプリをインストール」。ほかのブラウザでは、メニューの「ホーム画面に追加」', 'In Chrome, tap ⋮ → “Install app”. In other browsers, look for “Add to Home screen” in the menu.')}
                 </li>
-                <li>{t('ホーム画面の nyan-remote から開き直す', 'Open nyan-remote from your home screen.')}</li>
+                <li>{t('ホーム画面の nyan-team から開き直す', 'Open nyan-team from your home screen.')}</li>
               </>
             ) : null}
             <li>

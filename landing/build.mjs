@@ -22,19 +22,19 @@ const COMPANY = {
   ja: { name: 'Vessel合同会社', manager: '大澤 広輔', address: '〒142-0062 東京都品川区小山5-3-10' },
   en: { name: 'Vessel Ltd.', manager: 'Kosuke Osawa', address: '5-3-10 Koyama, Shinagawa-ku, Tokyo 142-0062, Japan' },
 }
-const UPDATED = '2026-09-25'
+const UPDATED = '2026-12-06'
 /** The terms alone were updated later (the email address for people without an account 2026-12-06 / pre-release review polish 5) */
 const TERMS_UPDATED = '2026-12-06'
 /** The privacy policy alone was updated later (Codex sessions 2026-11-15; support form, Stripe, phone ledger, logs and retention 2026-11-26 / review ACC-2 and ACC-3; Cloudflare Web Analytics on this site 2026-12-04;
  *  the email address for people without an account 2026-12-06 / pre-release review polish 5) */
 const PRIVACY_UPDATED = '2026-12-06'
 /** The README's Codex section (what turning it on changes, and how to turn it off) */
-const README_CODEX = 'https://github.com/vessel-ltd/nyan-remote#codex-sessions-experimental'
+const README_CODEX = 'https://github.com/vessel-ltd/nyan-team#codex-sessions-experimental'
 /** ★ The README's list of what the installer changes (pre-release review B-1 / 2026-12-04) */
-const README_CHANGES = 'https://github.com/vessel-ltd/nyan-remote#what-the-installer-changes-on-your-pc'
-const APP = 'https://app.nyan-remote.app'
-const ACCOUNT = 'https://account.nyan-remote.app'
-const REPO = 'https://github.com/vessel-ltd/nyan-remote'
+const README_CHANGES = 'https://github.com/vessel-ltd/nyan-team#what-the-installer-changes-on-your-pc'
+const APP = 'https://app.nyan-team.app'
+const ACCOUNT = 'https://account.nyan-team.app'
+const REPO = 'https://github.com/vessel-ltd/nyan-team'
 /**
  * ★ Contacting the operator (2026-09-25 / user decision: avoid spam).
  *   - paying or signed-in users ⇒ the form on the account page (`SUPPORT_FORM`)
@@ -43,12 +43,12 @@ const REPO = 'https://github.com/vessel-ltd/nyan-remote'
  *       The free plan needs no account, so the form alone left them no way to write about their data without signing in.
  *       ⚠️ The site's header and footer still show only the form (the address is not spread further).
  */
-const SUPPORT = 'support@nyan-remote.app'
+const SUPPORT = 'support@nyan-team.app'
 const SUPPORT_FORM = `${ACCOUNT}/#support`
 const FREE = PLAN_LIMITS.free
 const PLUS = PLAN_LIMITS.plus
 
-const SITE = 'https://nyan-remote.app'
+const SITE = 'https://nyan-team.app'
 
 /**
  * ★ Visitor counts for this site only (2026-12-04 / user decision): Cloudflare Web Analytics, no cookies.
@@ -57,7 +57,7 @@ const SITE = 'https://nyan-remote.app'
  *   ⚠️⚠️ Never on the PWA's origin (it holds the phone's private key) or the account pages. The privacy policy (§3) says so.
  *   The token is public by design (every visitor's browser sees it).
  */
-const ANALYTICS = `<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "484b7e64c0d3471b9ca4f96e2cd95f5c"}'></script>`
+const ANALYTICS = `<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "eeb8a902067d4bb4bc74f9273de6ab07"}'></script>`
 
 /**
  * ★★ Response headers for every page (2026-12-06 / pre-release review L-6, #42): `app.` and `account.` had them, this
@@ -90,14 +90,14 @@ const LANDING_HEADERS = {
 function ogTags(url, title, description, lang) {
   return [
     `<meta property="og:type" content="website">`,
-    `<meta property="og:site_name" content="nyan-remote">`,
+    `<meta property="og:site_name" content="nyan-team">`,
     `<meta property="og:url" content="${esc(url)}">`,
     `<meta property="og:title" content="${esc(title)}">`,
     `<meta property="og:description" content="${esc(description)}">`,
     `<meta property="og:image" content="${SITE}/og.png">`,
     `<meta property="og:image:width" content="1280">`,
     `<meta property="og:image:height" content="640">`,
-    `<meta property="og:image:alt" content="nyan-remote — Claude Code and Codex sessions on your phone">`,
+    `<meta property="og:image:alt" content="nyan-team — Claude Code and Codex sessions on your phone">`,
     `<meta property="og:locale" content="${lang === 'ja' ? 'ja_JP' : 'en_US'}">`,
     `<meta name="twitter:card" content="summary_large_image">`,
   ].join('\n')
@@ -114,7 +114,7 @@ function page(lang, path, title, body) {
 ${ogTags(`${SITE}${path}`, title, t('いつもの claude と codex のまま、全部のマシンと全部のアカウントのセッションを、ねこと一緒にスマホで。', 'Your Claude Code and Codex sessions on every machine and every account, on your phone — keep starting claude and codex as usual.'), lang)}
 <link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/style.css">
 </head><body>
-<header class="top"><a href="/"><img src="/icon.png" alt=""></a><a class="grow" href="/"><strong>nyan-remote</strong></a><a class="navlink" href="${REPO}">GitHub</a><a class="btn ghost" href="${ACCOUNT}">Account</a></header>
+<header class="top"><a href="/"><img src="/icon.png" alt=""></a><a class="grow" href="/"><strong>nyan-team</strong></a><a class="navlink" href="${REPO}">GitHub</a><a class="btn ghost" href="${ACCOUNT}">Account</a></header>
 <main>${body}</main>
 <footer>
 <a href="/legal/terms/">Terms</a> ·
@@ -133,7 +133,7 @@ function home(lang) {
   return page(
     lang,
     lang === 'ja' ? '/ja/' : '/',
-    t('nyan-remote — Claude Code と Codex をスマホで', 'nyan-remote — Claude Code and Codex on your phone'),
+    t('nyan-team — Claude Code と Codex をスマホで', 'nyan-team — Claude Code and Codex on your phone'),
     `<section class="hero">
 <div class="text">
 <h1>${t('<span>いつもの claude と codex のまま、</span><span>スマホから。</span>', '<span>Keep running claude&nbsp;and&nbsp;codex.</span> <span>Use them from your phone.</span>')}</h1>
@@ -178,7 +178,7 @@ function home(lang) {
 <h2 id="codex">Codex <span class="badge">${t('実験的', 'Experimental')}</span></h2>
 <p>${t('OpenAI Codex CLI のセッションも同じ一覧に出ます。Codex が動いている PC では<strong>既定でオン</strong>です（Codex の無い PC では何も起きません）。オンにすると PC で次のことが変わります:', 'OpenAI Codex CLI sessions show up in the same list. This is <strong>on by default</strong> on every PC where Codex runs (nothing happens on a PC without Codex). Here is what it changes on your PC:')}</p>
 <ol>
-<li>${t('<strong>Codex の通信に <code>nyan-remote</code> の名前が載ります。</strong> agent は Codex の常駐サーバー（daemon）に名乗って繋ぎ、Codex は最後に繋いだ名前を OpenAI に送る User-Agent の末尾に付けます（あなた自身のアカウントの通信です）。', '<strong>Your Codex requests carry the name <code>nyan-remote</code>.</strong> The agent connects to the Codex background server (its daemon) and says who it is; Codex puts that name at the end of the User-Agent it sends to OpenAI, on your own account.')}</li>
+<li>${t('<strong>Codex の通信に <code>nyan-team</code> の名前が載ります。</strong> agent は Codex の常駐サーバー（daemon）に名乗って繋ぎ、Codex は最後に繋いだ名前を OpenAI に送る User-Agent の末尾に付けます（あなた自身のアカウントの通信です）。', '<strong>Your Codex requests carry the name <code>nyan-team</code>.</strong> The agent connects to the Codex background server (its daemon) and says who it is; Codex puts that name at the end of the User-Agent it sends to OpenAI, on your own account.')}</li>
 <li>${t('<strong>agent が先に繋ぐと、Codex の機能が少し外れることがあります。</strong> daemon が起きた直後に agent が先に繋ぐと、スキルが使う MCP の扱いが外れます。数秒待ってから繋ぐので起きにくくしてありますが、防ぎきれません。', '<strong>If the agent connects first, some Codex features can be lost until the daemon restarts.</strong> When a daemon has just started and the agent talks to it before your <code>codex</code> does, the MCP dependencies that skills rely on are not handled. The agent waits a few seconds first, which makes this unlikely but cannot rule it out.')}</li>
 <li>${t('<strong>Codex はこの daemon を「実験的」としています。</strong> codex-cli 0.169.0（Linux）で作って確かめました。Codex の更新で動かなくなることがあります。', '<strong>Codex calls its daemon experimental.</strong> Built and measured against codex-cli 0.169.0 on Linux; a Codex update can break this until we catch up.')}</li>
 </ol>
@@ -204,7 +204,7 @@ function home(lang) {
 <ul class="roadmap">
 ${ROADMAP.map((r) => `<li><strong>${esc(r.title)}</strong> ${esc(r.text.charAt(0).toUpperCase() + r.text.slice(1))}</li>`).join('\n')}
 </ul>
-<p class="dim">${t('nyan-remote は Anthropic と OpenAI のどちらの公式製品でもありません。Claude と Claude Code は Anthropic の商標です。OpenAI と Codex は OpenAI の商標です。', 'nyan-remote is not an official product of Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic. OpenAI and Codex are trademarks of OpenAI.')}</p>`,
+<p class="dim">${t('nyan-team は Anthropic と OpenAI のどちらの公式製品でもありません。Claude と Claude Code は Anthropic の商標です。OpenAI と Codex は OpenAI の商標です。', 'nyan-team is not an official product of Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic. OpenAI and Codex are trademarks of OpenAI.')}</p>`,
   )
 }
 
@@ -230,7 +230,7 @@ function law(lang) {
   return page(
     lang,
     lang === 'ja' ? '/ja/legal/law/' : '/legal/law/',
-    t('特定商取引法に基づく表記 — nyan-remote', 'Legal notice (Specified Commercial Transactions Act) — nyan-remote'),
+    t('特定商取引法に基づく表記 — nyan-team', 'Legal notice (Specified Commercial Transactions Act) — nyan-team'),
     `<h1>${t('特定商取引法に基づく表記', 'Legal notice under the Specified Commercial Transactions Act')}</h1>
 <table>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>
 ${lang === 'en' ? '<p class="dim">For customers in Japan: <a href="/ja/legal/law/" hreflang="ja" lang="ja">特定商取引法に基づく表記</a></p>' : ''}
@@ -245,11 +245,11 @@ function terms(lang) {
   return page(
     lang,
     lang === 'ja' ? '/ja/legal/terms/' : '/legal/terms/',
-    t('利用規約 — nyan-remote', 'Terms of Service — nyan-remote'),
+    t('利用規約 — nyan-team', 'Terms of Service — nyan-team'),
     `<h1>${t('利用規約', 'Terms of Service')}</h1>
-<p>${t(`この規約は、${c}（以下「当社」）が提供する nyan-remote のホスティングサービス（こちらの relay・アカウント・有料プラン。以下「本サービス」）の利用条件を定めます。`, `These terms govern your use of the hosted services for nyan-remote (our relay, accounts and paid plans; the "Service") provided by ${c} ("we").`)}</p>
+<p>${t(`この規約は、${c}（以下「当社」）が提供する nyan-team のホスティングサービス（こちらの relay・アカウント・有料プラン。以下「本サービス」）の利用条件を定めます。`, `These terms govern your use of the hosted services for nyan-team (our relay, accounts and paid plans; the "Service") provided by ${c} ("we").`)}</p>
 ${s(t('1. 本サービスとソフトウェア', '1. The Service and the software'),
-  t('nyan-remote のソフトウェア（agent・アプリ・relay のコード）は MIT ライセンスで公開されており、その利用にはそのライセンスが適用されます。この規約は、当社が運営するホスティングサービスの利用に適用されます。', 'The nyan-remote software (agent, app and relay code) is published under the MIT License, which governs its use. These terms apply to the hosted services we operate.'))}
+  t('nyan-team のソフトウェア（agent・アプリ・relay のコード）は MIT ライセンスで公開されており、その利用にはそのライセンスが適用されます。この規約は、当社が運営するホスティングサービスの利用に適用されます。', 'The nyan-team software (agent, app and relay code) is published under the MIT License, which governs its use. These terms apply to the hosted services we operate.'))}
 ${s(t('2. アカウント', '2. Accounts'),
   t('本サービスの一部は GitHub のアカウントでのログインが必要です。アカウントとマシンの合言葉の管理はお客様の責任で行ってください。', 'Parts of the Service require signing in with a GitHub account. You are responsible for keeping your account and machine credentials secure.'))}
 ${s(t('3. プランと料金', '3. Plans and fees'),
@@ -278,12 +278,12 @@ function privacy(lang) {
   return page(
     lang,
     lang === 'ja' ? '/ja/legal/privacy/' : '/legal/privacy/',
-    t('プライバシーポリシー — nyan-remote', 'Privacy Policy — nyan-remote'),
+    t('プライバシーポリシー — nyan-team', 'Privacy Policy — nyan-team'),
     `<h1>${t('プライバシーポリシー', 'Privacy Policy')}</h1>
-<p>${t(`${c}（以下「当社」）は、nyan-remote のホスティングサービスで取り扱う情報を、次のとおり扱います。`, `This policy explains how ${c} ("we") handles information in the nyan-remote hosted services.`)}</p>
+<p>${t(`${c}（以下「当社」）は、nyan-team のホスティングサービスで取り扱う情報を、次のとおり扱います。`, `This policy explains how ${c} ("we") handles information in the nyan-team hosted services.`)}</p>
 ${s(t('1. 取り扱わないもの', '1. What we do not handle'),
   t('Claude Code と Codex の会話・プロンプト・コード・ファイルの中身は、スマホと PC の間で端から端まで暗号化されており、当社の relay を通っても当社には読めません。当社はそれを保存しません。', 'Your Claude Code and Codex conversations, prompts, code and file contents are end-to-end encrypted between your phone and PC. They pass through our relay but we cannot read them, and we do not store them.'),
-  t('PC の agent は Codex の常駐サーバーに PC の中で繋ぎます。その接続から当社に届くものはありません（Codex が OpenAI に送る通信に <code>nyan-remote</code> の名前が載ることは、<a href="/#codex">トップページ</a>に書いてあります）。', 'The agent on your PC connects to the Codex background server on that PC. Nothing from that connection reaches us. (That your Codex requests to OpenAI carry the name <code>nyan-remote</code> is explained on the <a href="/#codex">home page</a>.)'))}
+  t('PC の agent は Codex の常駐サーバーに PC の中で繋ぎます。その接続から当社に届くものはありません（Codex が OpenAI に送る通信に <code>nyan-team</code> の名前が載ることは、<a href="/#codex">トップページ</a>に書いてあります）。', 'The agent on your PC connects to the Codex background server on that PC. Nothing from that connection reaches us. (That your Codex requests to OpenAI carry the name <code>nyan-team</code> is explained on the <a href="/#codex">home page</a>.)'))}
 <h2>${t('2. 取り扱う情報', '2. Information we handle')}</h2>
 ${li([
   t('GitHub のアカウントの id と表示名（ログインのため）。GitHub のトークンは確認に一度使うだけで保存しません。パスワードは受け取りません', 'Your GitHub account id and username (for sign-in). GitHub tokens are used once for verification and not stored. We do not receive your password'),
@@ -295,7 +295,7 @@ ${li([
   t('当社のすべてのサービス（relay・アプリの配布元・アカウント・このサイト）への接続と要求の記録（時刻・要求先・送受信の量・IP アドレスなど。障害の調査と不正な利用の防止のため。Cloudflare の記録として短期間だけ残ります）。ログインの試行は不正を防ぐため IP アドレスごとに数えますが、その数は保存しません', 'Connection and request logs for all our services (the relay, the app, the account service and this website): times, addresses requested, traffic volume, IP addresses and similar; for troubleshooting and abuse prevention; kept briefly in Cloudflare’s logs. Sign-in attempts are counted per IP address to limit abuse; those counts are not stored'),
 ])}
 ${s(t('3. 第三者', '3. Third parties'),
-  t('本サービスは Cloudflare（基盤・記録・メールの転送）・Stripe（決済）・GitHub（ログイン）と、サポート用のメールボックスを提供するメールの事業者を利用しています。当社は、法令に基づく場合を除き、お客様の情報をこれら以外の第三者に提供しません。このサイト（nyan-remote.app）は、訪問の数とページの速さを知るために Cloudflare, Inc. の Cloudflare Web Analytics を使っています。お使いのブラウザは、見たページのアドレス・参照元のページ・そのページの表示ごとの無作為な ID・表示と操作の速さの計測値（Core Web Vitals など。遅かった要素や読み込んだファイルのアドレスを含むことがあります）を Cloudflare に送ります。Cloudflare はクエリ文字列を記録しません。Cloudflare はブラウザと OS の種類と国も集計します。Cookie などブラウザへの保存は使いません。IP アドレスは通信の都合で Cloudflare に届きますが、Cloudflare は最寄りのデータセンターで捨て、解析のためには保存しません。当社が見るのは集計した数字だけで、Cloudflare が最長6か月保持します。アプリ（app.nyan-remote.app）とアカウントの画面では、解析のためのスクリプトを使っていません。広告のためのスクリプトはどこでも使っていません。', 'The Service uses Cloudflare (infrastructure, logs and email forwarding), Stripe (payments), GitHub (sign-in) and the email provider that hosts our support mailbox. Except as required by law, we do not share your information with other third parties. This website (nyan-remote.app) uses Cloudflare Web Analytics, from Cloudflare, Inc., to count visits and measure how fast pages load. Your browser sends Cloudflare the address of the page viewed, the referring page, a random ID for that page view and measurements of loading and responsiveness (such as Core Web Vitals, which can include the page element or file address involved); Cloudflare does not record the query string; it also counts the browser, operating system and country. It uses no cookies or other storage in your browser. Cloudflare receives your IP address as part of the request but discards it at its nearest data center and does not store it for analytics. We see only aggregated statistics, which Cloudflare keeps for up to six months. The app (app.nyan-remote.app) and the account pages use no analytics scripts. We use no advertising scripts anywhere.'))}
+  t('本サービスは Cloudflare（基盤・記録・メールの転送）・Stripe（決済）・GitHub（ログイン）と、サポート用のメールボックスを提供するメールの事業者を利用しています。当社は、法令に基づく場合を除き、お客様の情報をこれら以外の第三者に提供しません。このサイト（nyan-team.app）は、訪問の数とページの速さを知るために Cloudflare, Inc. の Cloudflare Web Analytics を使っています。お使いのブラウザは、見たページのアドレス・参照元のページ・そのページの表示ごとの無作為な ID・表示と操作の速さの計測値（Core Web Vitals など。遅かった要素や読み込んだファイルのアドレスを含むことがあります）を Cloudflare に送ります。Cloudflare はクエリ文字列を記録しません。Cloudflare はブラウザと OS の種類と国も集計します。Cookie などブラウザへの保存は使いません。IP アドレスは通信の都合で Cloudflare に届きますが、Cloudflare は最寄りのデータセンターで捨て、解析のためには保存しません。当社が見るのは集計した数字だけで、Cloudflare が最長6か月保持します。アプリ（app.nyan-team.app）とアカウントの画面では、解析のためのスクリプトを使っていません。広告のためのスクリプトはどこでも使っていません。', 'The Service uses Cloudflare (infrastructure, logs and email forwarding), Stripe (payments), GitHub (sign-in) and the email provider that hosts our support mailbox. Except as required by law, we do not share your information with other third parties. This website (nyan-team.app) uses Cloudflare Web Analytics, from Cloudflare, Inc., to count visits and measure how fast pages load. Your browser sends Cloudflare the address of the page viewed, the referring page, a random ID for that page view and measurements of loading and responsiveness (such as Core Web Vitals, which can include the page element or file address involved); Cloudflare does not record the query string; it also counts the browser, operating system and country. It uses no cookies or other storage in your browser. Cloudflare receives your IP address as part of the request but discards it at its nearest data center and does not store it for analytics. We see only aggregated statistics, which Cloudflare keeps for up to six months. The app (app.nyan-team.app) and the account pages use no analytics scripts. We use no advertising scripts anywhere.'))}
 ${s(t('4. 削除', '4. Deletion'),
   t('アカウントの画面でマシンを外すと、そのマシンのすべてのログイン（合言葉のハッシュを含む）が削除されます。<code>nyan logout</code> はそのログインを削除します。90日使われなかったマシンの情報も自動で削除します。relay の台数の記録は、マシンを外したときか、30日使われなかったときに消えます。スマホが無料で使ったマシンの記録は、30日使われなかったときに消えます。アカウント全体の削除はお問い合わせフォームからご依頼ください。アカウント・マシンと Stripe の顧客を削除します。relay の記録は上のとおり30日使われなければ消えます。決済の記録は、法令で求められる期間だけ Stripe と当社が保持します。', 'Removing a machine on the account page deletes all its sign-ins (including the credential hashes); <code>nyan logout</code> deletes that sign-in. Machines unused for 90 days are also deleted automatically. The relay’s machine count forgets a machine when you remove it or after 30 days unused, and its record of the machines a phone used for free forgets each machine after 30 days unused. To delete your whole account, ask through the contact form: we delete your account, its machines and your Stripe customer; the relay’s records are forgotten after 30 days unused, as above. Payment records are kept by Stripe and by us only for as long as the law requires.'))}
 ${s(t('5. お問い合わせ', '5. Contact'),

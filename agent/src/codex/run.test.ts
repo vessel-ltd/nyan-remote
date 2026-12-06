@@ -268,8 +268,8 @@ test('★ the notice is logged once per agent start, on the first connect — no
   await until(() => d.connects() === 2 && logs.filter((l) => l.endsWith(': connected')).length === 2, 'the reconnect')
   assert.equal(notices().length, 1, 'not again on a reconnect')
   // ⚠️ It says the name actually used and how to turn it off
-  assert.equal(notices()[0], codexNotice('nyan-remote'))
-  assert.match(codexNotice('nyan-remote'), /"enabled": false/)
+  assert.equal(notices()[0], codexNotice('nyan-team'))
+  assert.match(codexNotice('nyan-team'), /"enabled": false/)
   // A new agent start (startCodex) says it again
   startCodex({ clientName: 'other-name' }, { machine: 'pc-a', version: '1', deps: answeringDeps().deps, home: '/home/user', hooks: { log: (l) => logs.push(l) } })
   await until(() => notices().length === 2, 'the notice after a restart')
@@ -334,5 +334,5 @@ test('★ a PC without Codex logs its first state too (nyan status reads "no Cod
   const logs: string[] = []
   startCodex(undefined, { machine: 'pc-a', version: '1', deps: idleDeps, home: '/home/user', hooks: { log: (l) => logs.push(l) } })
   await until(() => logs.length > 0, 'a log line')
-  assert.deepEqual(logs, ['[codex] start: homes=1 name=nyan-remote', '[codex] /home/user/.codex: no-daemon'])
+  assert.deepEqual(logs, ['[codex] start: homes=1 name=nyan-team', '[codex] /home/user/.codex: no-daemon'])
 })

@@ -1258,8 +1258,8 @@ export function Thread({
                   {t('PCの画面で agy が質問しています。', 'agy is asking a question on the PC screen. ')}
                   <strong>{t('この質問はスマホに出ていません', 'This question is not on the phone')}</strong>
                   {t(
-                    '（PC の画面が別の質問や子の画面を出しているとき・nyan-remote を通さずに起動した agy・2つの agy で開いた会話は PC で答えます。今の版より前に起動した agy は、新しいターミナルで起こし直すと、まとめて出た質問や子の質問にも答えられます。子の質問は PC で ctrl+k を押すと開きます）。PCで答えてください。',
-                    ' (it is answered on the PC while the PC shows another question or a subagent’s view, for an agy not started through nyan-remote, or a conversation open in two agys. An agy started before this version answers batches and subagents’ questions from the phone once started again in a new terminal. On the PC, ctrl+k opens a subagent’s question). Please answer on the PC.',
+                    '（PC の画面が別の質問や子の画面を出しているとき・nyan-team を通さずに起動した agy・2つの agy で開いた会話は PC で答えます。今の版より前に起動した agy は、新しいターミナルで起こし直すと、まとめて出た質問や子の質問にも答えられます。子の質問は PC で ctrl+k を押すと開きます）。PCで答えてください。',
+                    ' (it is answered on the PC while the PC shows another question or a subagent’s view, for an agy not started through nyan-team, or a conversation open in two agys. An agy started before this version answers batches and subagents’ questions from the phone once started again in a new terminal. On the PC, ctrl+k opens a subagent’s question). Please answer on the PC.',
                   )}
                 </>
               ) : (
@@ -1309,7 +1309,7 @@ export function Thread({
             ) : agentFeatures?.includes('agy-approve') ? (
               <>
                 {t('PCの画面で承認を待っています。', 'The PC screen is waiting for an approval. ')}
-                <strong>{t('この agy は nyan-remote を通さずに起動しています', 'This agy was not started through nyan-remote')}</strong>
+                <strong>{t('この agy は nyan-team を通さずに起動しています', 'This agy was not started through nyan-team')}</strong>
                 {t(
                   '。PCで答えてください（新しいターミナルで agy を起こし直すと、スマホから答えられます）。',
                   '. Please answer on the PC (start agy again in a new terminal to answer from the phone).',

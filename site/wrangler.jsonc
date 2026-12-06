@@ -33,6 +33,8 @@
   //      ⚠️ The moment it is off, `nyan-remote.nyan-remote-relay.workers.dev` is dead, so
   //        **fix the TARBALL URL in `install.sh` and the README URL in the same commit**.
   "workers_dev": false,
-  "routes": [{ "pattern": "app.nyan-remote.app", "custom_domain": true }],
+  // ★★ 2026-12-06: renamed to nyan-team. ⚠️⚠️ The old `app.nyan-remote.app` is **not** listed here (two PWA origins are not
+  //   allowed): it belongs to `legacy/` now (a "moved" page, plus install.sh / RELEASE / the tarball for `nyan update`).
+  "routes": [{ "pattern": "app.nyan-team.app", "custom_domain": true }],
   "observability": { "enabled": true }
 }

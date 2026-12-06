@@ -12,12 +12,29 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { DEFAULT_RELAY_URL, DISTRIBUTION_ORIGIN, PWA_CSP, PWA_HEADERS, PWA_INLINE_SCRIPT_HASHES, pwaHeadersFile } from './distribution.ts'
+import { ACCOUNT_ORIGIN, DEFAULT_RELAY_URL, DISTRIBUTION_ORIGIN, isOurRelay, LEGACY_ACCOUNT_ORIGIN, LEGACY_DISTRIBUTION_ORIGIN, OUR_RELAY_HOSTS, PWA_CSP, PWA_HEADERS, PWA_INLINE_SCRIPT_HASHES, pwaHeadersFile } from './distribution.ts'
 import { isRelayBase } from './relayFrame.ts'
 
 test('★★ both official entry points are known answers (⚠️ changing them disagrees with what is deployed)', () => {
-  assert.equal(DISTRIBUTION_ORIGIN, 'https://app.nyan-remote.app')
-  assert.equal(DEFAULT_RELAY_URL, 'wss://relay.nyan-remote.app')
+  assert.equal(DISTRIBUTION_ORIGIN, 'https://app.nyan-team.app')
+  assert.equal(DEFAULT_RELAY_URL, 'wss://relay.nyan-team.app')
+  assert.equal(ACCOUNT_ORIGIN, 'https://account.nyan-team.app')
+  // ★ The names before the 2026-12-06 rename stay served (installed agents, QR codes and `config.json` files carry them)
+  assert.equal(LEGACY_DISTRIBUTION_ORIGIN, 'https://app.nyan-remote.app')
+  assert.equal(LEGACY_ACCOUNT_ORIGIN, 'https://account.nyan-remote.app')
+})
+
+test('★★ every relay host we ever handed out is still ours, and nothing else is (tickets go to our relay only)', () => {
+  // ⚠️⚠️ Dropping an old host stops Plus for every agent whose config.json names it (it gets no ticket ⇒ 402)
+  for (const host of ['relay.nyan-team.app', 'relay.nyan-remote.app', 'nyan-relay.nyan-remote-relay.workers.dev']) {
+    assert.ok(OUR_RELAY_HOSTS.includes(host), host)
+    assert.equal(isOurRelay(`wss://${host}`), true, host)
+  }
+  assert.equal(isOurRelay(DEFAULT_RELAY_URL), true)
+  // ⚠️ A self-hosted relay (or a look-alike) never gets one
+  for (const url of ['wss://relay.example.com', 'wss://relay.nyan-team.app.example.com', 'wss://nyan-team.app', 'wss://evil-relay.nyan-team.app', 'https://relay.nyan-team.app']) {
+    assert.equal(isOurRelay(url), false, url)
+  }
 })
 
 test('★★ distribution origin and relay are **different hosts** (⚠️⚠️ kills copy-paste mistakes)', () => {

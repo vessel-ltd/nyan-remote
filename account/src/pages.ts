@@ -13,12 +13,12 @@ export function esc(s: string): string {
 }
 
 /** ★ The cat and the favicon come from the PWA's origin (the only image source the CSP allows / `app.ts`) */
-const ICONS = 'https://app.nyan-remote.app/icons'
-const HOME = `<a class="home" href="https://nyan-remote.app/"><img src="${ICONS}/icon-any-192.png" alt="" width="32" height="32">nyan-remote</a>`
+const ICONS = 'https://app.nyan-team.app/icons'
+const HOME = `<a class="home" href="https://nyan-team.app/"><img src="${ICONS}/icon-any-192.png" alt="" width="32" height="32">nyan-team</a>`
 
 function page(body: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>nyan-remote account</title>
+<title>nyan-team account</title>
 <link rel="icon" href="${ICONS}/favicon-64.png">
 <style>
 :root{color-scheme:light dark;--bg:#0b0d10;--fg:#e8edf2;--dim:#9aa4af;--card:#151a20;--line:#27303a;--acc:#7ab8ff}
@@ -37,7 +37,7 @@ footer{margin-top:40px;color:var(--dim);font-size:.85rem}footer a{color:inherit}
 .field{box-sizing:border-box;width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
 details>summary{cursor:pointer;font-weight:600;font-size:1.05rem;margin:28px 0 8px}
 </style></head><body><main>${body}
-<footer><a href="https://nyan-remote.app/">nyan-remote.app</a> · <a href="/#support">Support</a> · <a href="https://nyan-remote.app/legal/terms/">Terms</a> · <a href="https://nyan-remote.app/legal/privacy/">Privacy</a> · <a href="https://nyan-remote.app/legal/law/">Legal notice</a></footer>
+<footer><a href="https://nyan-team.app/">nyan-team.app</a> · <a href="/#support">Support</a> · <a href="https://nyan-team.app/legal/terms/">Terms</a> · <a href="https://nyan-team.app/legal/privacy/">Privacy</a> · <a href="https://nyan-team.app/legal/law/">Legal notice</a></footer>
 </main></body></html>`
 }
 

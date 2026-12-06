@@ -101,13 +101,13 @@ export function usageAlerts(days: UsageDay[], now: number, spikeDaily: number): 
     if (m.projected[k] <= PAID_INCLUDED[k]) continue
     out.push({
       key: `month:${m.month}:${k}`,
-      subject: `[nyan-remote] ${LABEL[k]} projected over the included amount (${m.month})`,
+      subject: `[nyan-team] ${LABEL[k]} projected over the included amount (${m.month})`,
       text: [
         `${LABEL[k]} this month (${m.days}/${m.daysInMonth} days): ${n(m.used[k])}`,
         `Projected for the month: ${n(m.projected[k])} (included: ${n(PAID_INCLUDED[k])})`,
         `Projected overage for all kinds: about $${m.projectedOverageUsd.toFixed(2)}`,
         '',
-        'Details: https://account.nyan-remote.app/admin',
+        'Details: https://account.nyan-team.app/admin',
       ].join('\n'),
     })
   }
@@ -116,14 +116,14 @@ export function usageAlerts(days: UsageDay[], now: number, spikeDaily: number): 
   if (today && dayTotal(today) >= spikeDaily) {
     out.push({
       key: `spike:${date}`,
-      subject: `[nyan-remote] Unusual Cloudflare traffic today: ${n(dayTotal(today))} requests (${date})`,
+      subject: `[nyan-team] Unusual Cloudflare traffic today: ${n(dayTotal(today))} requests (${date})`,
       text: [
         `Requests today (UTC ${date}): ${n(dayTotal(today))} (alert at ${n(spikeDaily)})`,
         `  Durable Objects: ${n(today.durableObjects)}`,
         ...Object.entries(today.workers).map(([k, v]) => `  ${k}: ${n(v)}`),
         `  errors: ${today.errors}`,
         '',
-        'Details: https://account.nyan-remote.app/admin',
+        'Details: https://account.nyan-team.app/admin',
       ].join('\n'),
     })
   }
@@ -193,7 +193,7 @@ export function adminPage(o: { stats: Stats; usage: UsageDay[] | string; spikeDa
           })
           .join('')}</table>`
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>nyan-remote admin</title>
+<title>nyan-team admin</title>
 <style>
 :root{color-scheme:light dark;--bg:#0b0d10;--fg:#e8edf2;--dim:#9aa4af;--card:#151a20;--line:#27303a;--hot:#d9534f}
 @media (prefers-color-scheme:light){:root{--bg:#f6f7f9;--fg:#15191e;--dim:#5b6570;--card:#fff;--line:#dfe3e8}}

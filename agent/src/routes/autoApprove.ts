@@ -33,8 +33,8 @@ const AGY_AUTO_REFUSAL: Record<AgyTargetFailure, () => string> = {
     t('この会話は2つの agy で開かれています。スマホからは自動承認をオンにできません。', 'This conversation is open in two agys. Auto-approve cannot be turned on from the phone.'),
   'no-relay': () =>
     t(
-      'この agy は nyan-remote を通さずに起動しています。新しいターミナルで agy を起こし直すと、自動承認を使えます。',
-      'This agy was not started through nyan-remote. Start agy again in a new terminal to use auto-approve.',
+      'この agy は nyan-team を通さずに起動しています。新しいターミナルで agy を起こし直すと、自動承認を使えます。',
+      'This agy was not started through nyan-team. Start agy again in a new terminal to use auto-approve.',
     ),
   broken: () => t('この agy への入口が壊れています。agy を起こし直してください。', 'The way into this agy is broken. Start agy again.'),
   unverified: () => t('この agy を確かめられませんでした。少し待ってからもう一度押してください。', 'Could not verify this agy. Wait a moment and press it again.'),

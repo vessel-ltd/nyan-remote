@@ -8,7 +8,9 @@ import { makeSession, SESSION_COOKIE } from './session.ts'
 import { memoryStore, PLAN_GRACE_MS, planOf, RECHECK_MS, summarize } from './store.ts'
 import { StripeError } from './stripe.ts'
 
-const ORIGIN = 'https://account.nyan-remote.app'
+const ORIGIN = 'https://account.nyan-team.app'
+/** ★ The name before the 2026-12-06 rename (installed agents keep calling it) */
+const LEGACY = 'https://account.nyan-remote.app'
 const T = 1_800_000_000_000
 const DAY = 24 * 60 * 60 * 1000
 
@@ -105,19 +107,22 @@ async function rig() {
     random: (len) => Uint8Array.from({ length: len }, (_, i) => (n++ * 31 + i * 7) & 255),
     config: {
       origin: ORIGIN,
+      legacyOrigins: [LEGACY],
       githubClientId: 'Ov23liR5gPIqJCohxOey',
       sessionSecret: 'test-session-secret-0123456789',
       webhookSecret: 'whsec_test',
       prices: { 'usd-month': 'price_um', 'usd-year': 'price_uy' },
     },
   }
-  const call = (path: string, init: RequestInit = {}) => {
+  const callAt = (origin: string, path: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers)
     headers.set('cf-connecting-ip', '192.0.2.1')
-    return handle(new Request(`${ORIGIN}${path}`, { ...init, headers }), d)
+    return handle(new Request(`${origin}${path}`, { ...init, headers }), d)
   }
+  const call = (path: string, init: RequestInit = {}) => callAt(ORIGIN, path, init)
   return {
     d,
+    callAt,
     store,
     calls,
     released,
@@ -842,7 +847,7 @@ test('★★ /admin: only allowed GitHub ids can view it (others and signed-out 
   // ★ Reachable from the account page, and can go back to the landing site
   const acct = await (await r.call('/', { headers: { cookie: await sessionCookie(r, me.body.account.id) } })).text()
   assert.match(acct, /href="\/admin"/)
-  assert.match(acct, /href="https:\/\/nyan-remote.app\/"/)
+  assert.match(acct, /href="https:\/\/nyan-team.app\/"/)
   const theirs = await (await r.call('/', { headers: { cookie: await sessionCookie(r, other.body.account.id) } })).text()
   assert.doesNotMatch(theirs, /href="\/admin"/)
 })
@@ -1012,10 +1017,10 @@ test('★ the account pages are English only, with the cat and the favicon from 
     const page = await res.text()
     assert.match(page, /<html lang="en">/)
     assert.doesNotMatch(page, /[぀-ヿ一-鿿]/, '⚠️ Japanese text on the account page')
-    assert.match(page, /<link rel="icon" href="https:\/\/app\.nyan-remote\.app\/icons\/favicon-64\.png">/)
-    assert.match(page, /<img src="https:\/\/app\.nyan-remote\.app\/icons\/icon-any-192\.png"/)
+    assert.match(page, /<link rel="icon" href="https:\/\/app\.nyan-team\.app\/icons\/favicon-64\.png">/)
+    assert.match(page, /<img src="https:\/\/app\.nyan-team\.app\/icons\/icon-any-192\.png"/)
     // ⚠️ The images must stay inside what the CSP allows
-    assert.match(res.headers.get('content-security-policy') ?? '', /img-src https:\/\/app\.nyan-remote\.app[;\s]/)
+    assert.match(res.headers.get('content-security-policy') ?? '', /img-src https:\/\/app\.nyan-team\.app[;\s]/)
   }
 })
 
@@ -1505,4 +1510,30 @@ test('★★ a GitHub token is revoked once its owner is known, on both sign-ins
   } finally {
     console.warn = warn
   }
+})
+
+test('★★ the old account origin: pages are sent on to the new one; the API and every POST are served there as they are (2026-12-06)', async () => {
+  const r = await rig()
+  // ★ A browser opening a page on the old name lands on the same page under the new one
+  for (const [method, path] of [['GET', '/'], ['GET', '/admin?x=1'], ['HEAD', '/'], ['GET', '/auth/github']] as const) {
+    const res = await r.callAt(LEGACY, path, { method })
+    assert.equal(res.status, 301, `${method} ${path}`)
+    assert.equal(res.headers.get('location'), `${ORIGIN}${path}`)
+  }
+  // ⚠️⚠️ Installed agents call the old name until they update: never redirected (a 301 turns a POST into a GET)
+  for (const [path, init] of [
+    ['/api/license', {}],
+    ['/api/login', { method: 'POST', body: '{}' }],
+    ['/api/logout', { method: 'POST' }],
+    ['/stripe/webhook', { method: 'POST', body: '{}' }],
+    ['/billing/checkout', { method: 'POST', body: '' }],
+  ] as [string, RequestInit][]) {
+    const old = await r.callAt(LEGACY, path, init)
+    const now = await r.call(path, init)
+    assert.notEqual(old.status, 301, path)
+    assert.equal(old.status, now.status, `${path}: the old name answers as the new one does`)
+  }
+  // ⚠️ Only the listed origins: the current one serves its pages, and an unknown host is never sent anywhere
+  assert.equal((await r.call('/')).status, 200)
+  assert.notEqual((await r.callAt('https://account.example.com', '/')).status, 301)
 })

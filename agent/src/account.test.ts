@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { decodeRelayFrame, encodeRelayFrame, RELAY_FRAME } from '../../shared/relayFrame.ts'
 import { toBase64Url } from '../../shared/crypto.ts'
+import { ACCOUNT_ORIGIN, LEGACY_ACCOUNT_ORIGIN } from '../../shared/distribution.ts'
 import { accountFileOf, accountHealth, accountLicensing, refreshAccountNow, refreshLicense, resetAccount, startAccount, stopAccount, watchAccount } from './account.ts'
 import { agentPublicRaw, loadAgentKey, resetAgentKey } from './deviceKey.ts'
 import { openRelayLink } from './relayLink.ts'
@@ -34,7 +35,7 @@ async function inDir(fn: (dir: string) => Promise<void>): Promise<void> {
 
 const exp = () => Math.floor(Date.now() / 1000) + 3600
 const okFetch = (token = 'TOKEN.SIG', plan = 'free') => async (url: string, init: { headers: Record<string, string> }) => {
-  assert.equal(url, 'https://account.nyan-remote.app/api/license')
+  assert.equal(url, `${ACCOUNT_ORIGIN}/api/license`)
   assert.equal(init.headers['authorization'], `Bearer ${CRED}`)
   assert.equal(init.headers['x-nyan-agent-key'], toBase64Url(agentPublicRaw()), '⚠️⚠️ did not identify with this machine\'s key (the ticket would not be bound to the key)')
   return new Response(JSON.stringify({ license: token, plan, maxMachines: 1, maxDevices: 2, exp: exp(), login: 'nyan' }))
@@ -61,6 +62,21 @@ test('★★ signed in ⇒ fetch the ticket, write the copy, show the plan in /h
     const saved = JSON.parse(await readFile(join(dir, 'license.json'), 'utf8')) as { token: string }
     assert.equal(saved.token, 'TOKEN.SIG')
     assert.equal((await stat(join(dir, 'license.json'))).mode & 0o777, 0o600)
+  })
+})
+
+test('★★ an agent signed in before the 2026-12-06 rename keeps asking the origin it signed in at (the account Worker answers there too)', async () => {
+  await inDir(async (dir) => {
+    await writeFile(join(dir, 'account.json'), JSON.stringify(accountFileOf(CRED, { id: 'acct_12345678', login: 'nyan' }, LEGACY_ACCOUNT_ORIGIN)))
+    const urls: string[] = []
+    const f = async (url: string) => {
+      urls.push(url)
+      return new Response(JSON.stringify({ license: 'OLD.SIG', plan: 'free', maxMachines: 1, maxDevices: 2, exp: exp(), login: 'nyan' }))
+    }
+    await startAccount({ fetch: f })
+    await refreshLicense(f)
+    assert.equal(accountLicensing.current(), 'OLD.SIG')
+    assert.ok(urls.length > 0 && urls.every((u) => u === `${LEGACY_ACCOUNT_ORIGIN}/api/license`), JSON.stringify(urls))
   })
 })
 

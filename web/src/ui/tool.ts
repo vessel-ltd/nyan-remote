@@ -110,8 +110,8 @@ export function sendBlockedNote(
   }
   if (isAgy(session) && features?.includes('agy-send')) {
     return t(
-      'この agy は nyan-remote を通さずに起動しています。新しいターミナルで agy を起こし直すと、スマホから送れます',
-      'This agy was not started through nyan-remote. Start agy again in a new terminal to send to it from the phone',
+      'この agy は nyan-team を通さずに起動しています。新しいターミナルで agy を起こし直すと、スマホから送れます',
+      'This agy was not started through nyan-team. Start agy again in a new terminal to send to it from the phone',
     )
   }
   if (!isCodex(session)) {
@@ -121,7 +121,7 @@ export function sendBlockedNote(
     )
   }
   return t(
-    'このマシンの nyan-remote は、Codex のセッションへの送信にまだ対応していません（PC で入力してください）',
-    'nyan-remote on this machine cannot send to Codex sessions yet (type on the PC)',
+    'このマシンの nyan-team は、Codex のセッションへの送信にまだ対応していません（PC で入力してください）',
+    'nyan-team on this machine cannot send to Codex sessions yet (type on the PC)',
   )
 }

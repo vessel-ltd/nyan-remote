@@ -181,7 +181,7 @@ test('★★ agy send and stop (2026-11-20): only with the agent\'s marks AND a 
   // ⚠️ started without the relay: no send, no stop, and the box says how to fix it
   assert.equal(canSendTo(plain, marks), false)
   assert.equal(canStop(plain, marks), false)
-  assert.match(sendBlockedNote(plain, marks) ?? '', /nyan-remote/)
+  assert.match(sendBlockedNote(plain, marks) ?? '', /nyan-team/)
   // ⚠️ an agent without the marks (older): nothing, even with the relay
   assert.equal(canSendTo(relayed, [...EVERYTHING, 'agy-log-follow']), false)
   assert.equal(canStop(relayed, [...EVERYTHING, 'agy-log-follow', 'agy-send']), false)

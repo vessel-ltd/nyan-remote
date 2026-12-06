@@ -15,7 +15,7 @@ permissions:
 jobs:
   test:
     # Only on the public repository (the private dev repository is not charged minutes for this).
-    if: github.repository == 'vessel-ltd/nyan-remote'
+    if: github.repository == 'vessel-ltd/nyan-team'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:

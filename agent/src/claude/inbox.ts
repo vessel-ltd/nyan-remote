@@ -157,6 +157,8 @@ export async function readPeerToken(
 
 /** Our name. It stays in the receiver's `origin.from`, so later we can tell "it came from the phone" */
 export function senderName(machine = hostname()): string {
+  // ⚠️ Stays `nyan-remote(...)` after the 2026-12-06 rename: it is stored in transcripts (`origin.from`) and `isFromThisAgent`
+  //    compares against it, so a new name would turn every earlier phone message into "from another session"
   return `nyan-remote(${machine})`
 }
 

@@ -29,7 +29,7 @@ import { CODEX_START_MARK } from './marks.ts'
 export const CODEX_FOLLOW_TICK_MS = 1500
 
 /** What we call ourselves to the daemon. ⚠️ Not `codex-tui`, not an internal Codex name (docs/CODEX.md §4). */
-export const DEFAULT_CLIENT_NAME = 'nyan-remote'
+export const DEFAULT_CLIENT_NAME = 'nyan-team'
 
 /** Where a Codex home's daemon listens (measured on 0.169.0; a symlink to the real socket) */
 export function controlSocketOf(home: string): string {

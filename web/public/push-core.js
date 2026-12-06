@@ -18,9 +18,9 @@ self.addEventListener('push', (event) => {
   } catch {
     // ★ Only for the unreadable case does the SW pick the language (⚠️ the SW can't read the screen's manual language setting ⇒ device language)
     const ja = String((self.navigator && self.navigator.language) || '').toLowerCase().startsWith('ja')
-    data = { title: 'nyan-remote', body: ja ? '通知' : 'Notification' }
+    data = { title: 'nyan-team', body: ja ? '通知' : 'Notification' }
   }
-  const title = data.title || 'nyan-remote'
+  const title = data.title || 'nyan-team'
   // ⚠️ Don't put the time in the body. Pass timestamp and let the OS show it in the device time zone
   //    (we hit the bug where slicing ISO on the server showed UTC)
   const ts = data.at ? Date.parse(data.at) : Date.now()

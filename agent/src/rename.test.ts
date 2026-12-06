@@ -398,3 +398,84 @@ test('★★ every forbidden pattern "actually catches" something (no dead branc
   const dead = MUST_NOT_APPEAR.filter(([, rx, probe]) => !rx.test(probe)).map(([what]) => what)
   assert.deepEqual(dead, [], 'a forbidden pattern does not even catch its own example (the regex is dead)')
 })
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ④ ★★★ 2026-12-06: the product became **nyan-team** (user decision) — **only what people see** changed
+//    (domains, the product name in pages, the app, README, CLI messages). ⚠️⚠️ **The machine-side names stay `nyan-remote`**:
+//    renaming them again would hand every PC the manual steps of 2026-09-19 (CLAUDE.md §0) for nothing anyone sees.
+//    ⇒ A bulk replace `nyan-remote` → `nyan-team` must fail here, in all three layers (tables, and the values themselves).
+// ─────────────────────────────────────────────────────────────────────────────
+const MACHINE_KEEP: Array<[string, RegExp, string]> = [
+  ['state directory', /~\/\.nyan-remote\b/, '⚠️⚠️ keys, registrations, push keys: a new directory = everything re-made'],
+  ['unit name', /nyan-remote\.service/, 'the installed unit (and journalctl -u)'],
+  ['environment variables', /NYAN_REMOTE_[A-Z]/, 'set in installed units and shims'],
+  ['auth header', /x-nyan-remote-token/i, 'installed notify.sh copies send it'],
+  ['rc markers', />>> nyan-remote relay >>>/, 'an installed block could no longer be found and removed'],
+  ['managed-file mark', /nyan-remote:managed/, 'nyan update / uninstall recognise their files by it'],
+  ['status line mark', /--nyan-remote-relay/, 'installed status line entries are recognised by it'],
+  ['launchd label', /app\.nyan-remote\.agent/, 'the installed plist on macOS'],
+  ['Codex rule file', /nyan-remote\.rules/, 'the installed Codex rule'],
+  ['tarball path', /nyan-remote\.tar\.gz/, 'installed agents and legacy/ fetch it by this name'],
+]
+
+/** The machine-side names a bulk replace would produce (none of them exists on any installed PC) */
+const MACHINE_NEW: Array<[string, RegExp, string]> = [
+  // ⚠️ Not inside an escaped regex (`app\.nyan-team\.app` in tests is a domain)
+  ['state directory', /(?<![\w\\-])\.nyan-team(?![\w.\\-])/, '~/.nyan-team'],
+  ['unit name', /nyan-team\.service/, 'nyan-team.service'],
+  ['environment variables', /NYAN_TEAM_[A-Z]/, 'NYAN_TEAM_STATE_DIR'],
+  ['auth header', /x-nyan-team-token/i, 'x-nyan-team-token'],
+  ['rc markers', /(?:>>>|<<<) nyan-team relay/, '# >>> nyan-team relay >>>'],
+  ['managed-file mark', /nyan-team:managed/, 'nyan-team:managed'],
+  ['status line mark', /--nyan-team-relay/, '--nyan-team-relay'],
+  ['launchd label', /app\.nyan-team\.agent/, 'app.nyan-team.agent'],
+  ['systemd / journal', /^[^\n]*(?:systemctl|journalctl)[^\n]*\bnyan-team\b/m, 'systemctl --user restart nyan-team'],
+]
+
+test('★★★ 2026-12-06 rename: the machine-side names are still nyan-remote, and no nyan-team machine name appeared', () => {
+  const all = corpus()
+  assert.deepEqual(
+    MACHINE_KEEP.filter(([, rx]) => !rx.test(all)).map(([what, , why]) => `${what}: ${why}`),
+    [],
+    '⚠️⚠️ a machine-side name disappeared: installed PCs would need the manual steps of CLAUDE.md §0 again',
+  )
+  assert.deepEqual(
+    MACHINE_NEW.filter(([, rx]) => rx.test(all)).map(([what]) => what),
+    [],
+    '⚠️⚠️ a machine-side name was renamed to nyan-team (the rename covers only what people see)',
+  )
+  // ★ The tables catch something (no dead rows)
+  for (const [what, rx, sample] of MACHINE_NEW) assert.ok(rx.test(sample), what)
+})
+
+test('★★★ 2026-12-06 rename, measured: the values the code builds are still the machine-side nyan-remote names', async () => {
+  // ⚠️ Tables can be evaded by splitting a string; these are the values themselves
+  // ★ The sender marker phones' messages carry in transcripts (`origin.from`): a new name would make earlier ones "from another session" (codex 2026-12-06)
+  const { senderName } = await import('./claude/inbox.ts')
+  assert.equal(senderName('pc-a'), 'nyan-remote(pc-a)')
+  // @ts-expect-error — plain .mjs (no types)
+  const { UNIT } = await import('../../scripts/uninstall.mjs')
+  // @ts-expect-error — plain .mjs (no types)
+  const { LAUNCHD_LABEL } = await import('../../scripts/lib/service.mjs')
+  // @ts-expect-error — plain .mjs (no types)
+  const { CLI_MARK, CLI_NAMES } = await import('../../scripts/lib/cli.mjs')
+  // @ts-expect-error — plain .mjs (no types)
+  const { AGY_LAUNCHER_DIR } = await import('../../scripts/install-skill.mjs')
+  assert.equal(UNIT, 'nyan-remote')
+  assert.equal(LAUNCHD_LABEL, 'app.nyan-remote.agent')
+  assert.match(CLI_MARK, /^# nyan-remote: /)
+  // ★ The `nyan-remote` command stays next to `nyan` (scripts and habits call it)
+  assert.deepEqual(CLI_NAMES, ['nyan-remote', 'nyan'])
+  assert.equal(AGY_LAUNCHER_DIR, 'nyan-remote')
+  assert.equal(BEGIN, '# >>> nyan-remote relay >>>')
+  const before = process.env['NYAN_REMOTE_STATE_DIR']
+  delete process.env['NYAN_REMOTE_STATE_DIR']
+  try {
+    assert.match(stateDir(), /\/\.nyan-remote$/)
+  } finally {
+    if (before !== undefined) process.env['NYAN_REMOTE_STATE_DIR'] = before
+  }
+  // The unit the installer writes, and the keystroke socket relay.py binds
+  assert.match(readFileSync(join(ROOT, 'install.sh'), 'utf8'), /^UNIT="nyan-remote"$/m)
+  assert.match(readFileSync(join(ROOT, 'scripts/relay.py'), 'utf8'), /f"nyan-remote-\{os\.geteuid\(\)\}"/)
+})

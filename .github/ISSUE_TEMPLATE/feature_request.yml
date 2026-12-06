@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest something nyan-remote should do.
+description: Suggest something nyan-team should do.
 labels: [enhancement]
 body:
   - type: textarea

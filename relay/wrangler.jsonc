@@ -35,8 +35,14 @@
   //      **turns workers.dev off by default** (actually hit on 2026-09-21. It warns, but deploy succeeds)
   //      ⇒ **the old entry point dies silently and every paired phone stops connecting**.
   //      ★ "Not writing it = same as before" is false. **State explicitly what you do not want removed.**
+  // ★★ 2026-12-06: renamed to nyan-team ⇒ `relay.nyan-team.app` is the default (`DEFAULT_RELAY_URL`), and
+  //   ⚠️⚠️ **`relay.nyan-remote.app` stays for good**: installed agents wrote it into `config.json` on first start and
+  //   QR codes carry it. Same room either way (looked up by the agent's key). Every host here is in `OUR_RELAY_HOSTS`.
   "workers_dev": true,
-  "routes": [{ "pattern": "relay.nyan-remote.app", "custom_domain": true }],
+  "routes": [
+    { "pattern": "relay.nyan-team.app", "custom_domain": true },
+    { "pattern": "relay.nyan-remote.app", "custom_domain": true }
+  ],
   "observability": { "enabled": true },
   // ★★ No sign-in date any more (2026-09-27 / user decision): a room without a plan ticket is the free tier
   //   (2 phones, one such machine per phone / `phoneLedger.ts`). `LICENSE_REQUIRED_FROM` (2026-09-25 → 2026-09-27) is gone.

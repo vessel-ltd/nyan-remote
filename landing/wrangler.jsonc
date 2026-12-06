@@ -8,6 +8,6 @@
   "preview_urls": false,
   "workers_dev": false,
   "assets": { "directory": "./public", "html_handling": "auto-trailing-slash" },
-  "routes": [{ "pattern": "nyan-remote.app", "custom_domain": true }],
+  "routes": [{ "pattern": "nyan-team.app", "custom_domain": true }],
   "observability": { "enabled": true }
 }

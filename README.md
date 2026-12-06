@@ -1,4 +1,4 @@
-# nyan-remote
+# nyan-team
 
 **Keep running `claude` and `codex`. Use them from your phone.**
 
@@ -9,7 +9,7 @@
 </p>
 
 The Claude Code and Codex sessions you already started — on every machine, in every account — in one
-list on your phone. No tmux, no SSH, no relaunching under another command. `nyan-remote` runs one small agent
+list on your phone. No tmux, no SSH, no relaunching under another command. `nyan-team` runs one small agent
 on each PC and gives you a phone web app with push notifications when a session finishes, fails,
 or needs your approval, and lets you answer, reply, or stop it from there.
 
@@ -26,7 +26,7 @@ or needs your approval, and lets you answer, reply, or stop it from there.
 Claude Code runs in a terminal on a machine you are not always sitting at. When it finishes,
 hits an error, or asks for permission to run a command, you only find out when you come back.
 
-nyan-remote makes those moments reach your phone, and lets you answer:
+nyan-team makes those moments reach your phone, and lets you answer:
 
 - **Keep typing `claude`.** Nothing to prepare before you leave: no wrapper command, no tmux, no SSH.
 - **See every session** across machines and accounts in one list, with its current state.
@@ -44,17 +44,17 @@ nyan-remote makes those moments reach your phone, and lets you answer:
 
 Claude Code has an official way to do this, [Remote Control](https://code.claude.com/docs/en/remote-control),
 and there are good open-source apps such as [Happier](https://happier.dev/). If one of them fits you, use it.
-nyan-remote is for the cases they leave out:
+nyan-team is for the cases they leave out:
 
 - **API keys.** Remote Control needs a Pro, Max, Team or Enterprise sign-in; it does not run with an API key,
-  Bedrock, Vertex or a custom `ANTHROPIC_BASE_URL`. nyan-remote reads the session files and hooks that
+  Bedrock, Vertex or a custom `ANTHROPIC_BASE_URL`. nyan-team reads the session files and hooks that
   Claude Code writes, so it does not care how you sign in (tested with an API key; Bedrock and Vertex not tested yet).
 - **Several Claude accounts on one machine** (`~/.claude`, `~/.claude-work`, …) in one list on one phone.
 - **Nothing to turn on.** Start `claude` the way you always do. The session is already on your
   phone, and what you type there goes into that same terminal. (A small entry point on `PATH` starts the real
   `claude` for you; it does not take over the session. [What the installer changes](#what-the-installer-changes-on-your-pc).)
 
-| | Remote Control (official) | Happier | nyan-remote |
+| | Remote Control (official) | Happier | nyan-team |
 |---|---|---|---|
 | Start a session | `claude --rc`, `/remote-control`, or on for all sessions | `happier claude`; plain `claude` sessions can be followed with *Direct sessions* (experimental) | plain `claude` |
 | API key | ✗ | ✓ | ✓ (tested) |
@@ -67,10 +67,10 @@ nyan-remote is for the cases they leave out:
 | Agents other than Claude Code | — | 13 agents | Codex (experimental) |
 | Phone app | Claude app | iOS / Android apps | web app (add to Home Screen) |
 | Self-host the relay | — | ✓ | ✓ (your Cloudflare account, or Tailscale) |
-| Price | included in your plan | free | nyan-remote relay: free for 1 machine, Plus $2.99/month or $24/year; Tailscale or your own relay: free |
+| Price | included in your plan | free | nyan-team relay: free for 1 machine, Plus $2.99/month or $24/year; Tailscale or your own relay: free |
 
 <sub>From their public docs as of 2026-09-29 (our column as of 2026-12-04). "Not documented" means we could not find it in their docs, not that it is
-missing. If something here is wrong or out of date, please [open an issue](https://github.com/vessel-ltd/nyan-remote/issues).</sub>
+missing. If something here is wrong or out of date, please [open an issue](https://github.com/vessel-ltd/nyan-team/issues).</sub>
 
 ---
 
@@ -85,16 +85,17 @@ missing. If something here is wrong or out of date, please [open an issue](https
 ## Install
 
 ```bash
-curl -fsSL https://app.nyan-remote.app/install.sh | bash
+curl -fsSL https://app.nyan-team.app/install.sh | bash
 ```
 
 This downloads a tarball (sources, a prebuilt web app, and the runtime dependencies),
 installs it under `~/nyan-remote`, registers a background service (`systemd --user` or launchd),
 and wires up the Claude Code hooks ([everything it changes](#what-the-installer-changes-on-your-pc)).
+(nyan-team was called nyan-remote until December 2026; the files and the service on your PC keep that name.)
 Then, in a new terminal:
 
 ```bash
-nyan pair      # shows a QR code; scan it with https://app.nyan-remote.app on your phone
+nyan pair      # shows a QR code; scan it with https://app.nyan-team.app on your phone
 ```
 
 No account is needed: the hosted relay is free for one machine per phone (see [Hosting the relay](#hosting-the-relay)).
@@ -118,7 +119,7 @@ Everyday commands (`nyan help` lists them all):
 To show this machine on your phone under another name than its hostname (say `laptop`), add
 `"machineName": "laptop"` to `~/.nyan-remote/config.json` (keep the other keys) and restart the agent.
 Give each machine its own name. A phone that paired before keeps the old name for that machine while it is
-unreachable; to update it in the app at `app.nyan-remote.app`, remove the machine there and scan a new
+unreachable; to update it in the app at `app.nyan-team.app`, remove the machine there and scan a new
 `nyan pair` QR.
 
 ### What the installer changes on your PC
@@ -229,7 +230,7 @@ Three ways to connect, chosen **per machine**, so a mesh of several PCs can mix 
 
 ### What we ask of Claude Code
 
-nyan-remote does **not** wrap or take ownership of the CLI. You keep starting sessions the way you
+nyan-team does **not** wrap or take ownership of the CLI. You keep starting sessions the way you
 already do. It observes through the documented hook points, and sends input through a pty relay
 only for sessions you started through its shim.
 
@@ -246,9 +247,9 @@ The default relay is operated by us:
 
 Free is counted per phone: each phone can use one machine through our relay without signing in (the phone proves its
 key to the relay, which remembers that phone key and the machine it used for free until 30 days after their last use;
-see the [privacy policy](https://nyan-remote.app/legal/privacy/)). Pairing another machine moves your free machine to it, and the
+see the [privacy policy](https://nyan-team.app/legal/privacy/)). Pairing another machine moves your free machine to it, and the
 connections page can move it back with one tap. For several machines on one phone, sign in on each PC with `nyan login`
-and manage your plan at <https://account.nyan-remote.app>. Every feature works on the free plan.
+and manage your plan at <https://account.nyan-team.app>. Every feature works on the free plan.
 If you would rather not depend on our relay, there are two alternatives, both free,
 without an account and without limits. Both are set **per machine** in `~/.nyan-remote/config.json`
 (`relayUrl`); restart the agent after changing it
@@ -260,8 +261,8 @@ It is a single Worker plus a Durable Object; a personal deployment fits inside C
 with room to spare.
 
 ```bash
-git clone https://github.com/vessel-ltd/nyan-remote.git
-cd nyan-remote/relay
+git clone https://github.com/vessel-ltd/nyan-team.git
+cd nyan-team/relay
 npm install                                    # wrangler (only needed here)
 npx wrangler login
 npx wrangler deploy -c wrangler.selfhost.jsonc # ⚠️ not the plain `wrangler.jsonc` (that one is our production relay)
@@ -293,7 +294,7 @@ The phone talks to the agent directly over your tailnet; nothing goes through a 
    (On WSL run both with `tailscale.exe` from Windows; run `cert` from PowerShell.) Then restart the agent: it accepts
    Tailscale identities only while `tailscale serve` forwards to it (checked at start and every 30 seconds).
 4. On the phone, open **`https://<machine>.<tailnet>.ts.net/`** — the agent serves the app itself — and add it
-   to the Home Screen. ⚠️ Use this address, not `app.nyan-remote.app`: the public app cannot reach an agent
+   to the Home Screen. ⚠️ Use this address, not `app.nyan-team.app`: the public app cannot reach an agent
    that has no relay.
 5. Run `nyan pair` on the PC and scan the QR code from that app.
 
@@ -307,7 +308,7 @@ With several PCs, open the app from one of them (say `pc-a`) and pair the others
 (Nothing is accepted automatically: any web page served from any machine of your tailnet would otherwise be able to
 use your Tailscale identity against the agent.)
 
-nyan-remote assumes you are the only OS user on the PC, on every route: do not run it on a shared PC
+nyan-team assumes you are the only OS user on the PC, on every route: do not run it on a shared PC
 (see [Assumptions and known limitations](SECURITY.md#assumptions-and-known-limitations)).
 
 Measured on the author's setup (3 machines, a full working day): the Durable Object was awake for
@@ -317,7 +318,7 @@ Measured on the author's setup (3 machines, a full working day): the Durable Obj
 
 ## Codex sessions (experimental)
 
-nyan-remote also shows your [OpenAI Codex CLI](https://github.com/openai/codex) sessions in the same list. You see each
+nyan-team also shows your [OpenAI Codex CLI](https://github.com/openai/codex) sessions in the same list. You see each
 session's state and conversation, get notified when a turn finishes, needs you, or fails, answer command approvals,
 send a message to an idle session, and stop a running turn — from the phone.
 
@@ -331,12 +332,12 @@ Codex socket to connect to). To turn it off, put this in `~/.nyan-remote/config.
 
 `nyan status` shows whether it is on, and the agent's log says it once when it first connects.
 
-**What it changes on your machine — please read before using Codex with nyan-remote:**
+**What it changes on your machine — please read before using Codex with nyan-team:**
 
-1. **Your Codex requests carry the name `nyan-remote`.** The agent connects to the Codex background server (the
+1. **Your Codex requests carry the name `nyan-team`.** The agent connects to the Codex background server (the
    app-server daemon that `codex` starts for itself) and must say who it is. Codex puts the name of the last client that
    connected at the end of the `User-Agent` it sends to OpenAI, so your Codex requests — on your own OpenAI account —
-   carry `nyan-remote` there.
+   carry `nyan-team` there.
 2. **If the agent connects first, some Codex features can be lost until the daemon restarts.** When a Codex daemon has
    just started and the agent talks to it before your `codex` does, Codex treats the daemon as started by an unofficial
    client, and the MCP dependencies that skills rely on are not handled for the sessions it then runs. The agent waits a
@@ -346,7 +347,7 @@ Codex socket to connect to). To turn it off, put this in `~/.nyan-remote/config.
 
 How it works:
 
-- You keep starting `codex` the way you always do. nyan-remote installs **no hooks and no wrapper** for Codex. Under
+- You keep starting `codex` the way you always do. nyan-team installs **no hooks and no wrapper** for Codex. Under
   `~/.codex` it adds only what the `/nyan-team` skill needs ([the list](#what-the-installer-changes-on-your-pc)).
   The agent never starts the Codex daemon; it connects over its local socket, lists
   the sessions it has loaded, and reads their turns.
@@ -377,7 +378,7 @@ How it works:
   installing. For older sessions, a reply is handed to Claude Code's inbox when that (experimental) CLI feature is
   available: Claude sees it with a short English note saying it came from another process, and messages that start
   with `/` or `!` are not sent that way.
-- **Closing the terminal ends the session**, just like plain `claude`. nyan-remote keeps nothing
+- **Closing the terminal ends the session**, just like plain `claude`. nyan-team keeps nothing
   alive on its own; if you want that, you can still run `claude` inside tmux yourself.
 - **Windows needs WSL** for now.
 - **iOS notification stacking.** iOS ignores notification `tag` replacement, so repeated updates
@@ -416,16 +417,16 @@ why it exists.
 
 ## Support
 
-- **Bugs and feature requests:** [open an issue](https://github.com/vessel-ltd/nyan-remote/issues/new/choose)
-- **Questions and ideas:** [Discussions](https://github.com/vessel-ltd/nyan-remote/discussions)
-- **Billing and your account:** the contact form on [your account page](https://account.nyan-remote.app/#support)
+- **Bugs and feature requests:** [open an issue](https://github.com/vessel-ltd/nyan-team/issues/new/choose)
+- **Questions and ideas:** [Discussions](https://github.com/vessel-ltd/nyan-team/discussions)
+- **Billing and your account:** the contact form on [your account page](https://account.nyan-team.app/#support)
 - **Security problems:** please report privately — see [SECURITY.md](SECURITY.md)
 
 ## License
 
 MIT © Vessel Ltd. (Vessel合同会社). See [LICENSE](LICENSE).
 
-nyan-remote is not an official product of Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic.
+nyan-team is not an official product of Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic.
 OpenAI and Codex are trademarks of OpenAI.
 
 The cat sprites in `web/public/cats/` and `web/public/manul-cat.svg` are original artwork made for

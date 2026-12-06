@@ -1,6 +1,6 @@
 # Security policy
 
-nyan-remote lets a phone send keystrokes and approvals to Claude Code, Codex and agy (Antigravity CLI)
+nyan-team lets a phone send keystrokes and approvals to Claude Code, Codex and agy (Antigravity CLI)
 sessions on your computers, and lets one session lead others as a team, so we treat security reports
 as our top priority.
 
@@ -8,7 +8,7 @@ as our top priority.
 
 **Please do not open a public issue.** Report privately through GitHub:
 
-**[Report a vulnerability](https://github.com/vessel-ltd/nyan-remote/security/advisories/new)**
+**[Report a vulnerability](https://github.com/vessel-ltd/nyan-team/security/advisories/new)**
 
 Include what you found, how to reproduce it, and what an attacker could do with it.
 We aim to reply within 5 business days and will keep you updated until it is fixed.
@@ -17,9 +17,9 @@ We are happy to credit you in the release notes if you wish.
 ## Scope
 
 - the agent that runs on your computer (`agent/`, `scripts/`, `hooks/`, `install.sh`)
-- the web app (`web/`) served at `app.nyan-remote.app`
-- the relay (`relay/`) at `relay.nyan-remote.app`
-- the account and billing service (`account/`) at `account.nyan-remote.app`
+- the web app (`web/`) served at `app.nyan-team.app`
+- the relay (`relay/`) at `relay.nyan-team.app`
+- the account and billing service (`account/`) at `account.nyan-team.app`
 - the end-to-end encryption and pairing (`shared/`)
 - the Codex and agy integrations, and `/nyan-team` (a session leading other sessions, including on your other PCs)
 
@@ -31,7 +31,7 @@ one member of a team do more on another PC than that PC's own rules allow.
 
 What each route relies on, so you can pick the one that fits your machine:
 
-- **The nyan-remote relay (the default)** carries only end-to-end encrypted traffic between your phone and your PC.
+- **The nyan-team relay (the default)** carries only end-to-end encrypted traffic between your phone and your PC.
   It sees which machine and which phone connect, when, and how much, but not what is sent. Each phone proves it holds
   its key, and a registered phone can be revoked from the phone or with `nyan devices`.
 - **The Tailscale route** (self-hosting with `tailscale serve`) trusts the identity headers that `tailscale serve`
@@ -42,7 +42,7 @@ What each route relies on, so you can pick the one that fits your machine:
   port (`127.0.0.1:7777` by default) without checking who is listening there. Another OS user on the same PC who takes
   that port while the agent is not running (a restart, an update, a crash) receives the token, and receives the approval
   requests sent meanwhile and can answer them. The token is enough to pair a phone, which then controls your sessions.
-  Do not run nyan-remote on a PC where other people have accounts.
+  Do not run nyan-team on a PC where other people have accounts.
   The hooks are installed for one port: if you move the agent to another port, hooks left pointing at the old one
   keep sending the token there while the agent runs elsewhere (`hooks/notify.sh` defaults to 7777 unless
   `NYAN_REMOTE_HOOK_URL` is set).
@@ -70,7 +70,7 @@ As of 2026-12-06:
   stores which machines and phones use it and, for Plus, which machines belong to the same account (to count plan
   limits; the plan ticket a machine presents is readable by the relay), and Cloudflare's request logs include connection
   details such as the machine's public key. The relay's code does not store or log the encrypted session traffic.
-  The protection assumes the app you run is genuine: code served from `app.nyan-remote.app` runs with your phone's key.
+  The protection assumes the app you run is genuine: code served from `app.nyan-team.app` runs with your phone's key.
 - **This layer is not yet post-quantum.** Someone who recorded the handshake and the encrypted traffic at the relay
   could, in principle, decrypt it with a future quantum computer.
 - **The findings announced on 2026-12-05.** Anthropic and OpenAI said that, while testing unreleased models, they had

@@ -38,8 +38,17 @@
  *   ★ So **this value does not move again** (moving it again pays the same price once more).
  *   ⚠️ The old `nyan-remote.nyan-remote-relay.workers.dev` was **stopped with `workers_dev: false`**
  *      (keeping it alive would give the PWA two origins / `site/wrangler.jsonc`).
+ *
+ * ★★ **Moved again on 2026-12-06: the product is renamed nyan-team** (user decision, before the relaunch, while the
+ *    only installed devices are our own). The price above was paid once more, on purpose.
+ *   ⚠️ The old origin (`LEGACY_DISTRIBUTION_ORIGIN`) is **not a second PWA origin**: `legacy/` answers there with a
+ *      "moved" page (an installed old app takes it in as its shell and shows it), and still hands out `install.sh`,
+ *      the tarball and `RELEASE` for agents whose `nyan update` asks the old origin.
  */
-export const DISTRIBUTION_ORIGIN = 'https://app.nyan-remote.app'
+export const DISTRIBUTION_ORIGIN = 'https://app.nyan-team.app'
+
+/** ★ The distribution origin before the rename (2026-09-21 → 2026-12-06). Served by `legacy/` only; kept for good. */
+export const LEGACY_DISTRIBUTION_ORIGIN = 'https://app.nyan-remote.app'
 
 /**
  * ★★ **Default relay entry point** (step 6 of ③ / `DEFAULTS` in `agent/src/config.ts`).
@@ -59,20 +68,23 @@ export const DISTRIBUTION_ORIGIN = 'https://app.nyan-remote.app'
  *   ⚠️ This is a default, so **agents that already have `relayUrl` written in `config.json` do not change**
  *      (it is written out on first start). ⇒ To move them, edit it by hand and restart.
  */
-export const DEFAULT_RELAY_URL = 'wss://relay.nyan-remote.app'
+export const DEFAULT_RELAY_URL = 'wss://relay.nyan-team.app'
 
 /**
- * ★ Host names of **our** relay (the current one and the old workers.dev one kept alive above).
+ * ★ Host names of **our** relay: the current one, and the old ones kept alive (QR codes and `config.json` files carry them).
+ *   ⚠️⚠️ **Never drop an old one**: an agent whose `config.json` names it would get no ticket (Plus stops) — `relayUrl` is
+ *      written out on first start, so installed agents keep `relay.nyan-remote.app` (the 2026-12-06 rename) until edited.
+ *   ⚠️ Only ours: a self-hosted relay must never get a ticket (`licensingFor` in `agent/src/relayRun.ts`).
  *   ★ Our relay has plans (a free tier without sign-in, counted per phone; Plus with `nyan login`); a self-hosted relay has none.
  */
-export const OUR_RELAY_HOSTS: readonly string[] = ['relay.nyan-remote.app', 'nyan-relay.nyan-remote-relay.workers.dev']
+export const OUR_RELAY_HOSTS: readonly string[] = ['relay.nyan-team.app', 'relay.nyan-remote.app', 'nyan-relay.nyan-remote-relay.workers.dev']
 
 /** ★ Is this relay entry point ours? (⚠️ never throws; an unreadable value is "not ours") */
 export function isOurRelay(url: unknown): boolean {
   if (typeof url !== 'string') return false
   try {
     const u = new URL(url)
-    // ⚠️ A terminal dot is the same DNS name (`relay.nyan-remote.app.`): classify it as ours too (codex — otherwise no ticket ⇒ 402)
+    // ⚠️ A terminal dot is the same DNS name (`relay.nyan-team.app.`): classify it as ours too (codex — otherwise no ticket ⇒ 402)
     const host = u.hostname.toLowerCase().replace(/\.$/, '')
     return (u.protocol === 'wss:' || u.protocol === 'ws:') && OUR_RELAY_HOSTS.includes(host)
   } catch {
@@ -84,7 +96,13 @@ export function isOurRelay(url: unknown): boolean {
  * ★ Entry point for accounts and billing (2026-09-24 / docs/BILLING.md). Used by `nyan login` and by the agent fetching tickets.
  * ⚠️ Only needed when using our relay (Tailscale or your own relay need no account).
  */
-export const ACCOUNT_ORIGIN = 'https://account.nyan-remote.app'
+export const ACCOUNT_ORIGIN = 'https://account.nyan-team.app'
+
+/**
+ * ★ The account origin before the rename. ⚠️⚠️ Installed agents call it until they update (`nyan login`, tickets), so the
+ *   account Worker keeps serving its API there for good; only browser page loads are sent on (`account/src/app.ts`).
+ */
+export const LEGACY_ACCOUNT_ORIGIN = 'https://account.nyan-remote.app'
 
 /**
  * ★ Client ID of the GitHub OAuth App (Device Flow enabled). ⚠️ Fine to publish (the secret lives only in the account Worker).

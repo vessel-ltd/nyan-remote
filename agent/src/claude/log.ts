@@ -289,7 +289,7 @@ export function isPeerOrigin(origin: unknown): boolean {
   return Boolean(origin) && typeof origin === 'object' && (origin as Rec)['kind'] === 'peer'
 }
 
-/** The sender's self-declared name (`from`). The agent puts `nyan-remote(<machine name>)` there */
+/** The sender's self-declared name (`from`). The agent puts `nyan-team(<machine name>)` there */
 /**
  * ★★ **Was this peer message sent by "us" (this agent)?**
  *

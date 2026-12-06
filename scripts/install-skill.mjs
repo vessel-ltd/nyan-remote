@@ -370,7 +370,7 @@ function placeCopy(dir, name, root, node, kind, makeParent, stateFolder) {
   }
   const state = launcherState(dir, kind)
   if (state === 'theirs' || state === 'link') {
-    console.log(t(`⚠️ ${name} は nyan-remote のものではないので触りません（${where} には置きません）`, `⚠️ ${name} is not nyan-remote's, so it was left alone (nothing placed in ${where})`))
+    console.log(t(`⚠️ ${name} は nyan-team のものではないので触りません（${where} には置きません）`, `⚠️ ${name} is not nyan-team's, so it was left alone (nothing placed in ${where})`))
     return undefined
   }
   let files
@@ -432,7 +432,7 @@ function removeCopy(dir, name, kind) {
   const state = launcherState(dir, kind)
   if (state === 'absent') return true
   if (state !== 'ours') {
-    console.log(t(`${name} は nyan-remote のものではないので残しました`, `${name} is not nyan-remote's, so it was kept`))
+    console.log(t(`${name} は nyan-team のものではないので残しました`, `${name} is not nyan-team's, so it was kept`))
     return true
   }
   try {

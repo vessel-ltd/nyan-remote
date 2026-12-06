@@ -152,7 +152,7 @@ function inGit(dir, exists) {
 export function treeProblem({ root, stateDir, home, exists = existsSync, real = phys }) {
   if (inGit(root, exists)) return t('git の作業ツリーなので残します', 'it is a git checkout, so it is kept')
   if (!exists(join(root, 'RELEASE')) || !exists(join(root, 'agent', 'src', 'index.ts'))) {
-    return t('nyan-remote の導入に見えないので残します', 'it does not look like a nyan-remote install, so it is kept')
+    return t('nyan-team の導入に見えないので残します', 'it does not look like a nyan-team install, so it is kept')
   }
   const r = real(root)
   const h = real(home)
@@ -224,14 +224,14 @@ export function stateDirProblem({ stateDir, home, lstat = lstatSync, exists = ex
   if (inside(h, s)) return t('ホームを含むので残します', 'it contains your home directory, so it is kept')
   if (inGit(s, exists)) return t('git の作業ツリーの中なので残します', 'it is inside a git checkout, so it is kept')
   if (!STATE_MARKERS.some((m) => exists(join(stateDir, m)))) {
-    return t('nyan-remote の状態ディレクトリに見えないので残します', 'it does not look like a nyan-remote state directory, so it is kept')
+    return t('nyan-team の状態ディレクトリに見えないので残します', 'it does not look like a nyan-team state directory, so it is kept')
   }
   const foreign = foreignEntries(stateDir, { lstat, list })
-  if (foreign.length) return t(`nyan-remote のものでないファイルがあるので残します: ${foreign.join(', ')}`, `it holds files that are not nyan-remote's, so it is kept: ${foreign.join(', ')}`)
+  if (foreign.length) return t(`nyan-team のものでないファイルがあるので残します: ${foreign.join(', ')}`, `it holds files that are not nyan-team's, so it is kept: ${foreign.join(', ')}`)
   // ★ Every directory must be writable, or the delete stops half-way (codex round 3) and a partial delete may take the marker
   //   files with it, so the retry could no longer tell the directory is ours ⇒ refuse before deleting anything
   for (const d of [dirname(stateDir), stateDir, ...[...STATE_DIRS, AGY_TEAM_DIR].map((n) => join(stateDir, n)).filter((p) => exists(p))]) {
-    if (!writable(d)) return t(`${d} に書けないので残します（中身は全部 nyan-remote のものです。権限を直してから: rm -rf ${shq(stateDir)}）`, `${d} is not writable, so it is kept (everything in it is nyan-remote's; fix the permissions, then: rm -rf ${shq(stateDir)})`)
+    if (!writable(d)) return t(`${d} に書けないので残します（中身は全部 nyan-team のものです。権限を直してから: rm -rf ${shq(stateDir)}）`, `${d} is not writable, so it is kept (everything in it is nyan-team's; fix the permissions, then: rm -rf ${shq(stateDir)})`)
   }
   return undefined
 }
@@ -473,7 +473,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const childEnv = { ...env, NYAN_REMOTE_STATE_DIR: stateDir }
   const tree = treeProblem({ root: ROOT, stateDir, home })
 
-  console.log(t('このマシンから nyan-remote を外します:', 'This removes nyan-remote from this machine:'))
+  console.log(t('このマシンから nyan-team を外します:', 'This removes nyan-team from this machine:'))
   console.log(t('  ・常駐を止めて外す', '  - stop and remove the background service'))
   console.log(t('  ・Claude Code のフック・notify.sh・claude の入口（PATH）・nyan コマンドを外す', '  - remove the Claude Code hooks, notify.sh, the claude entry point (PATH) and the nyan command'))
   if (existsSync(join(stateDir, 'account.json'))) console.log(t('  ・このマシンをアカウントから外す（ログアウト）', '  - remove this machine from your account (sign out)'))
@@ -516,13 +516,13 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const ourPlist = kind === 'launchd' && isOurPlist(plistBody)
   if (kind === 'systemd') {
     if (!unitBody) console.log(t('  （systemd の unit はありません）', '  (no systemd unit)'))
-    else if (!ourUnit) console.log(t(`  ⚠️ ${unit} は nyan-remote が書いたものに見えないので触りません`, `  ⚠️ ${unit} does not look like ours, so it was left alone`))
+    else if (!ourUnit) console.log(t(`  ⚠️ ${unit} は nyan-team が書いたものに見えないので触りません`, `  ⚠️ ${unit} does not look like ours, so it was left alone`))
     else if (spawnSync('systemctl', ['--user', 'disable', '--now', UNIT], { stdio: 'inherit' }).status !== 0) {
       console.error(t('✗ 常駐を止められませんでした（systemctl --user status nyan-remote を見てください）', '✗ Could not stop the service (check: systemctl --user status nyan-remote)'))
       return 1
     }
   } else if (kind === 'launchd' && !ourPlist) {
-    console.log(t(`  ⚠️ ${plist} は nyan-remote が書いたものに見えないので触りません`, `  ⚠️ ${plist} does not look like ours, so it was left alone`))
+    console.log(t(`  ⚠️ ${plist} は nyan-team が書いたものに見えないので触りません`, `  ⚠️ ${plist} does not look like ours, so it was left alone`))
   } else if (kind === 'launchd') {
     if (runNode('launchd.mjs', ['stop'], childEnv) !== 0) {
       console.error(t('✗ launchd の常駐を止められませんでした', '✗ Could not stop the launchd service'))

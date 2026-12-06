@@ -56,7 +56,7 @@ export interface Config {
    * ★ Codex sessions (2026-11-14 / docs/CODEX.md). **On unless `enabled` is false** (2026-11-15 / user decision).
    *
    * ⚠️⚠️ What turning it on does (said in the README, once in the log, and in `nyan status`): the agent connects to
-   *    the user's Codex app-server daemon under the name `nyan-remote`, and from then on that name appears at the end
+   *    the user's Codex app-server daemon under the name `nyan-team` (`nyan-remote` before the 2026-12-06 rename), and from then on that name appears at the end
    *    of the User-Agent of the user's own Codex requests (measured on codex-cli 0.169.0). Off:
    *    `"codex": { "enabled": false }`. On a machine without Codex nothing happens (no socket, nothing to connect to).
    * `homes`: Codex homes to watch (absolute paths). Absent = `$CODEX_HOME` or `~/.codex`.
@@ -68,7 +68,7 @@ export interface CodexConfig {
   /** ⚠️ Absent = on. Only `false` turns it off. */
   enabled?: boolean
   homes?: string[]
-  /** What we call ourselves to the daemon. ⚠️ Default `nyan-remote`; see docs/CODEX.md §4 before changing it. */
+  /** What we call ourselves to the daemon. ⚠️ Default `nyan-team`; see docs/CODEX.md §4 before changing it. */
   clientName?: string
   clientVersion?: string
 }

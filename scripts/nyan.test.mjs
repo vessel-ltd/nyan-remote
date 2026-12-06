@@ -243,7 +243,7 @@ test('★ nyan status: the Codex lines (2026-11-15: on by default, so the PC say
     const lines = codexStatusLines(cfg, connected)
     assert.equal(lines[0], 'Codex:      on in the settings', JSON.stringify(cfg))
     assert.ok(lines.includes('              .codex: connected'))
-    assert.ok(has(lines, /"nyan-remote".*User-Agent.*"enabled": false/))
+    assert.ok(has(lines, /"nyan-team".*User-Agent.*"enabled": false/))
     assert.ok(!has(lines, /restarts/))
   }
   assert.ok(has(codexStatusLines(ok({ codex: { clientName: 'other-name' } }), connected), /other-name/))

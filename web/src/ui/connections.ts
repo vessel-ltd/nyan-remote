@@ -21,11 +21,11 @@ export interface ProbeView {
 }
 
 /** ★ The product's name for our hosted relay (the same in both languages / 2026-09-27: "our relay" read as the operator talking) */
-export const HOSTED_RELAY_NAME = 'nyan-remote relay'
+export const HOSTED_RELAY_NAME = 'nyan-team relay'
 
 /**
  * ★ The route in use: its name and its address (2026-09-27). ⚠️ The three routes shown to users (CLAUDE.md §1):
- *   **nyan-remote relay / your own relay / Tailscale** (`local` is the name of the mechanism, never shown).
+ *   **nyan-team relay / your own relay / Tailscale** (`local` is the name of the mechanism, never shown).
  *   Ours vs. yours is told by the entrance (`isOurRelay`).
  * ⚠️ Only the route in use: a Tailscale URL remembered next to a relay is not shown (two addresses read as "both are used").
  */

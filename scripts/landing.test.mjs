@@ -52,12 +52,12 @@ test('★ the analytics beacon is on every landing page, and never on the PWA or
   // The builder still puts it on every page (the HTML above is checked in, so a builder-only revert would hide until the next build)
   assert.match(read('landing/build.mjs'), /^\$\{ANALYTICS\}$/m)
   // The privacy policy says where it runs
-  assert.match(read('landing/public/legal/privacy/index.html'), /This website \(nyan-remote\.app\) uses Cloudflare Web Analytics/)
-  assert.match(read('landing/public/legal/privacy/index.html'), /The app \(app\.nyan-remote\.app\) and the account pages use no analytics scripts/)
+  assert.match(read('landing/public/legal/privacy/index.html'), /This website \(nyan-team\.app\) uses Cloudflare Web Analytics/)
+  assert.match(read('landing/public/legal/privacy/index.html'), /The app \(app\.nyan-team\.app\) and the account pages use no analytics scripts/)
   // …in the built page and in the builder (a builder-only revert would otherwise hide until the next build)
   for (const f of ['landing/public/legal/privacy/index.html', 'landing/build.mjs']) {
     assert.match(read(f), /Your browser sends Cloudflare the address of the page viewed/, f)
-    assert.match(read(f), /The app \(app\.nyan-remote\.app\) and the account pages use no analytics scripts/, f)
+    assert.match(read(f), /The app \(app\.nyan-team\.app\) and the account pages use no analytics scripts/, f)
   }
 })
 

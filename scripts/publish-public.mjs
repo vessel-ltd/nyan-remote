@@ -11,7 +11,7 @@
 //   never leaves this repository.
 // ⚠️⚠️ Stops (exit 1) on any personal value or secret-looking string in the exported tree — fix it here first.
 // ⚠️ Needs a clean, pushed tree (what is published must match a commit in the private repository).
-// ⚠️ Author: Vessel Ltd. <noreply@nyan-remote.app> (an address that receives nothing — commit emails get harvested).
+// ⚠️ Author: Vessel Ltd. <noreply@nyan-team.app> (an address that receives nothing — commit emails get harvested).
 
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
@@ -20,16 +20,16 @@ import { join, relative } from 'node:path'
 import { isMain } from './lib/isMain.mjs'
 import { requireAudit } from './lib/audit.mjs'
 
-const PUBLIC_REPO = 'vessel-ltd/nyan-remote'
+const PUBLIC_REPO = 'vessel-ltd/nyan-team'
 export const PUBLIC_URL = `https://github.com/${PUBLIC_REPO}.git`
-const AUTHOR = { name: 'Vessel Ltd.', email: 'noreply@nyan-remote.app' }
+const AUTHOR = { name: 'Vessel Ltd.', email: 'noreply@nyan-team.app' }
 
 /**
  * ★★ What may be public is **listed**, not what must stay private (codex round 33: anything added later was published
  *   automatically). A file outside these rules **stops** the publish — add it here on purpose, or move it under `docs/`.
  *   ①top-level entries ②file types ③Markdown only as the root README ④binary files only as images/fonts.
  */
-export const PUBLIC_TOP = ['.github', '.gitignore', 'LICENSE', 'README.md', 'SECURITY.md', 'account', 'agent', 'hooks', 'install.sh', 'landing', 'package-lock.json', 'package.json', 'relay', 'scripts', 'shared', 'site', 'skills', 'web']
+export const PUBLIC_TOP = ['.github', '.gitignore', 'LICENSE', 'README.md', 'SECURITY.md', 'account', 'agent', 'hooks', 'install.sh', 'landing', 'legacy', 'package-lock.json', 'package.json', 'relay', 'scripts', 'shared', 'site', 'skills', 'web']
 /** ★ Kept private on purpose (dropped quietly — everything else not allowed stops the publish) */
 export const PRIVATE = ['CLAUDE.md', 'docs', '.claude', 'marketing']
 const TEXT_EXT = /\.(ts|tsx|mjs|cjs|js|json|jsonc|sql|sh|py|css|html|svg|webmanifest|gitignore|ya?ml)$|(^|\/)(LICENSE|\.gitignore|_headers)$/

@@ -20,6 +20,8 @@ export interface Env {
   /** ★ relay's Account DO (`script_name: nyan-relay`). A removed machine is removed from the ledger too */
   ACCOUNTS: DurableObjectNamespace<RelayAccounts & Rpc.DurableObjectBranded>
   ORIGIN: string
+  /** ★ Comma-separated origins also answered on (the names before the 2026-12-06 rename / `legacyRedirect`) */
+  LEGACY_ORIGINS?: string
   GITHUB_CLIENT_ID: string
   PRICE_USD_MONTH: string
   PRICE_USD_YEAR: string
@@ -39,7 +41,7 @@ export interface Env {
   ADMIN_GITHUB_IDS?: string
   /** Request count reported as a daily spike */
   SPIKE_DAILY_REQUESTS?: string
-  /** Sender (an address on a domain with Email Routing enabled / e.g. alerts@nyan-remote.app) */
+  /** Sender (an address on a domain with Email Routing enabled / e.g. alerts@nyan-team.app) */
   ALERT_FROM?: string
   /** ⚠️ secret: recipient (an address verified in Email Routing / never written in code) */
   ALERT_TO?: string
@@ -300,7 +302,7 @@ async function sendAlert(env: Env, subject: string, text: string, replyTo?: stri
     throw new Error('email is not configured')
   }
   const raw = [
-    `From: nyan-remote <${env.ALERT_FROM}>`,
+    `From: nyan-team <${env.ALERT_FROM}>`,
     `To: ${env.ALERT_TO}`,
     // ⚠️ No newlines in the subject (the caller checks the shape, but drop them here too)
     `Subject: ${subject.replace(/[\r\n]+/g, ' ')}`,
@@ -315,7 +317,7 @@ async function sendAlert(env: Env, subject: string, text: string, replyTo?: stri
   await env.ALERT_EMAIL.send(new EmailMessage(env.ALERT_FROM, env.ALERT_TO, raw))
 }
 
-const GH_HEADERS = { 'user-agent': 'nyan-remote-account', accept: 'application/vnd.github+json' }
+const GH_HEADERS = { 'user-agent': 'nyan-team-account', accept: 'application/vnd.github+json' }
 
 let signingKey: Promise<Parameters<typeof crypto.subtle.sign>[1]> | undefined
 
@@ -381,6 +383,10 @@ function deps(env: Env): Deps {
     random: (n) => crypto.getRandomValues(new Uint8Array(n)),
     config: {
       origin: env.ORIGIN,
+      legacyOrigins: (env.LEGACY_ORIGINS ?? '')
+        .split(',')
+        .map((x) => x.trim())
+        .filter((x) => x !== ''),
       githubClientId: env.GITHUB_CLIENT_ID,
       sessionSecret: env.SESSION_SECRET,
       webhookSecret: env.STRIPE_WEBHOOK_SECRET,

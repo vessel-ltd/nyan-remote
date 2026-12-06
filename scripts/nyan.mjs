@@ -20,7 +20,7 @@ import { initCliLang } from './lib/lang.mjs'
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 /** ⚠️ Same as `DISTRIBUTION_ORIGIN` in `shared/distribution.ts` (`nyan.test.mjs` checks it) */
-export const DISTRIBUTION_ORIGIN = 'https://app.nyan-remote.app'
+export const DISTRIBUTION_ORIGIN = 'https://app.nyan-team.app'
 
 /** ★ Commands that call the existing steps as they are (name → script) */
 export const PASSTHROUGH = {
@@ -49,7 +49,7 @@ export function helpDetail() {
     pair: t(
       `nyan pair — スマホを1台 登録する
 
-  QR を出して、スマホの nyan-remote で読みます（登録されたら自動で終わります）。
+  QR を出して、スマホの nyan-team で読みます（登録されたら自動で終わります）。
   Ctrl-C で取り消すと、出したワンタイムも無効になります。
   ワンタイムは 1回きり・5分で切れます。2台目には新しい QR が要ります。
 
@@ -58,7 +58,7 @@ export function helpDetail() {
 `,
       `nyan pair — register one phone
 
-  Shows a QR code; scan it with nyan-remote on the phone (it ends by itself once registered).
+  Shows a QR code; scan it with nyan-team on the phone (it ends by itself once registered).
   Ctrl-C cancels it and invalidates the one-time code.
   The one-time code works once and expires in 5 minutes. A second phone needs a new QR.
 
@@ -159,14 +159,14 @@ export function helpDetail() {
 `,
     ),
     login: t(
-      `nyan login — Plus のためにログインする（nyan-remote relay でマシンを増やす）
+      `nyan login — Plus のためにログインする（nyan-team relay でマシンを増やす）
 
   GitHub でログインし、このマシンをアカウントに登録します（ブラウザでコードを入れます）。
   無料（アカウント不要）: スマホ1台につきマシン1台・マシン1台につきスマホ2台。
   Plus（$2.99/月・$24/年）: マシン5台・スマホ5台。
   ⚠️ Tailscale や自分の relay で使うなら要りません。
 `,
-      `nyan login — sign in for Plus (more machines on the nyan-remote relay)
+      `nyan login — sign in for Plus (more machines on the nyan-team relay)
 
   Signs in with GitHub and registers this machine to your account (you enter a code in the browser).
   Free (no account): one machine per phone, 2 phones per machine.
@@ -209,7 +209,7 @@ export function helpDetail() {
   --yes     確かめずに進む
   --force   承認待ちを確かめられない・アカウントから外せないときも進む
 `,
-      `nyan uninstall [--purge] [--yes] [--force] — remove nyan-remote from this machine
+      `nyan uninstall [--purge] [--yes] [--force] — remove nyan-team from this machine
 
   Removes the background service, the Claude Code hooks, notify.sh, the claude entry point (PATH), the nyan command
   and the installed tree (a git checkout is kept). If you are signed in, this machine is removed from your account.
@@ -232,7 +232,7 @@ export function helpDetail() {
 /** ★ The list (⚠️ a function = built after the language is decided) */
 export function helpText() {
   return t(
-    `nyan — nyan-remote のコマンド
+    `nyan — nyan-team のコマンド
 
   nyan pair        スマホを登録する（QR を出す）
   nyan update      更新する（git の作業ツリーは git pull、インストーラで入れた台は install.sh）
@@ -252,7 +252,7 @@ export function helpText() {
 入れた場所: ${ROOT}
 （言語は LANG に従います。変えるときは NYAN_LANG=en か ja）
 `,
-    `nyan — nyan-remote commands
+    `nyan — nyan-team commands
 
   nyan pair        register a phone (shows a QR code)
   nyan update      update (git pull for a git checkout, install.sh for installer setups)
@@ -656,7 +656,7 @@ export function codexStatusLines(config, logLines) {
   const setting = config.kind === 'unusable' ? 'unusable' : codex?.enabled === false ? 'off' : 'on'
   const run = codexRun(logLines)
   // ★ The name this run uses (start mark); the setting's only when the run did not say (codex round 15, low #3)
-  const name = run.name ?? (typeof codex?.clientName === 'string' ? codex.clientName : 'nyan-remote')
+  const name = run.name ?? (typeof codex?.clientName === 'string' ? codex.clientName : 'nyan-team')
   const states = [...run.byHome.values()]
   const seenAll = run.homes !== undefined && run.byHome.size >= run.homes
   const connected = states.includes('connected')

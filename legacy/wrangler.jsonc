@@ -1,0 +1,18 @@
+{
+  "$schema": "../relay/node_modules/wrangler/config-schema.json",
+  // ★★ The names before the 2026-12-06 rename (nyan-remote → nyan-team): the old apex and the old PWA origin, kept for good.
+  //   What it answers is in src/legacy.ts. ⚠️ The old account and relay hosts are answered by those Workers themselves.
+  //   ⚠️ These two custom domains used to belong to the landing and site Workers: deploy those first (with the new names),
+  //      then this one (wrangler may ask to move a domain that is still attached elsewhere).
+  "name": "nyan-legacy",
+  "account_id": "de3117b74037f67ec29c1db3c5b67213",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-01-01",
+  "preview_urls": false,
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "nyan-remote.app", "custom_domain": true },
+    { "pattern": "app.nyan-remote.app", "custom_domain": true }
+  ],
+  "observability": { "enabled": true }
+}

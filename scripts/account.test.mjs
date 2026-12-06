@@ -70,7 +70,7 @@ test('★★ login: writes the credential with 0600, never stores the GitHub tok
     })
     const opened = []
     assert.equal(await quiet(() => login(f, async () => {}, (u) => opened.push(u))), 0)
-    assert.equal(opened.at(-1), 'https://account.nyan-remote.app', '★ opens the account page after login')
+    assert.equal(opened.at(-1), 'https://account.nyan-team.app', '★ opens the account page after login')
     const path = join(dir, 'account.json')
     const saved = JSON.parse(readFileSync(path, 'utf8'))
     assert.equal(saved.credential, 'c'.repeat(43))

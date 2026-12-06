@@ -8,13 +8,19 @@
   "compatibility_date": "2026-01-01",
   "preview_urls": false,
   "workers_dev": false,
-  "routes": [{ "pattern": "account.nyan-remote.app", "custom_domain": true }],
+  // ★★ 2026-12-06: renamed to nyan-team. ⚠️⚠️ The old name stays for good: installed agents call its API until they update
+  //   (`LEGACY_ORIGINS`: pages opened there are sent on with a 301; the API and POSTs are served as they are).
+  "routes": [
+    { "pattern": "account.nyan-team.app", "custom_domain": true },
+    { "pattern": "account.nyan-remote.app", "custom_domain": true }
+  ],
   "observability": { "enabled": true },
   // Unauthenticated CLI login: approximate per-IP, per-location allowance.
   // Separate namespace/key prefix from other Workers; not a global GitHub quota.
   "ratelimits": [{ "name": "LOGIN_RATE_LIMITER", "namespace_id": "2026111401", "simple": { "limit": 30, "period": 60 } }],
   "vars": {
-    "ORIGIN": "https://account.nyan-remote.app",
+    "ORIGIN": "https://account.nyan-team.app",
+    "LEGACY_ORIGINS": "https://account.nyan-remote.app",
     // ★ Values that may be public (Client ID)
     "GITHUB_CLIENT_ID": "Ov23liR5gPIqJCohxOey",
     // ★ Stripe Price IDs (**live mode** since 2026-09-27; test mode used price_1UJC…. Not secrets: Checkout shows them to the buyer)
@@ -24,7 +30,7 @@
     "CF_ACCOUNT_ID": "de3117b74037f67ec29c1db3c5b67213",
     "ADMIN_GITHUB_IDS": "15623109",
     "SPIKE_DAILY_REQUESTS": "300000",
-    "ALERT_FROM": "alerts@nyan-remote.app"
+    "ALERT_FROM": "alerts@nyan-team.app"
   },
   // ★ Hourly watcher (monthly projection about to exceed the included amount, or a daily spike ⇒ one email each / src/ops.ts)
   "triggers": { "crons": ["0 * * * *"] },

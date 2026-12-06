@@ -361,8 +361,8 @@ export const AGY_SEND_REFUSAL: Record<AgySendFailure, () => [number, string]> = 
   'no-relay': () => [
     409,
     t(
-      'この agy は nyan-remote を通さずに起動しています。新しいターミナルで agy を起こし直すと、スマホから送れます。',
-      'This agy was not started through nyan-remote. Start agy again in a new terminal to send to it from the phone.',
+      'この agy は nyan-team を通さずに起動しています。新しいターミナルで agy を起こし直すと、スマホから送れます。',
+      'This agy was not started through nyan-team. Start agy again in a new terminal to send to it from the phone.',
     ),
   ],
   broken: () => [409, t('この agy への入口の記録が壊れています。agy を起こし直してください。', 'The record of the way into this agy is broken. Start agy again.')],
@@ -457,8 +457,8 @@ export const AGY_STOP_REFUSAL: Record<AgyStopFailure, () => [number, string]> = 
   'no-relay': () => [
     409,
     t(
-      'この agy は nyan-remote を通さずに起動しています。新しいターミナルで agy を起こし直すと、スマホから止められます。',
-      'This agy was not started through nyan-remote. Start agy again in a new terminal to stop it from the phone.',
+      'この agy は nyan-team を通さずに起動しています。新しいターミナルで agy を起こし直すと、スマホから止められます。',
+      'This agy was not started through nyan-team. Start agy again in a new terminal to stop it from the phone.',
     ),
   ],
   broken: AGY_SEND_REFUSAL.broken,
@@ -831,8 +831,8 @@ export const AGY_CLEAR_REFUSAL: Record<AgyClearFailure, () => [number, string]> 
   'no-relay': () => [
     409,
     t(
-      'この agy は nyan-remote を通さずに起動しています。新しいターミナルで agy を起こし直すと、スマホから入力欄を消せます。',
-      'This agy was not started through nyan-remote. Start agy again in a new terminal to clear its input box from the phone.',
+      'この agy は nyan-team を通さずに起動しています。新しいターミナルで agy を起こし直すと、スマホから入力欄を消せます。',
+      'This agy was not started through nyan-team. Start agy again in a new terminal to clear its input box from the phone.',
     ),
   ],
   broken: AGY_SEND_REFUSAL.broken,

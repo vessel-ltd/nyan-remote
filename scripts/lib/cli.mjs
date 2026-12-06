@@ -75,7 +75,7 @@ export async function installCli({ binDir, root, pathEnv }) {
     }
     if (st) {
       if (!st.isFile()) {
-        out.push({ name, result: 'skipped', reason: t(`${path} は nyan-remote が置いたものではありません（通常のファイルでない）`, `${path} was not placed by nyan-remote (not a regular file)`) })
+        out.push({ name, result: 'skipped', reason: t(`${path} は nyan-team が置いたものではありません（通常のファイルでない）`, `${path} was not placed by nyan-team (not a regular file)`) })
         continue
       }
       let cur = ''
@@ -85,7 +85,7 @@ export async function installCli({ binDir, root, pathEnv }) {
         // unreadable = cannot tell whether it is ours ⇒ leave it
       }
       if (!isOurs(cur)) {
-        out.push({ name, result: 'skipped', reason: t(`${path} は nyan-remote が置いたものではありません`, `${path} was not placed by nyan-remote`) })
+        out.push({ name, result: 'skipped', reason: t(`${path} は nyan-team が置いたものではありません`, `${path} was not placed by nyan-team`) })
         continue
       }
       if (cur === body) {

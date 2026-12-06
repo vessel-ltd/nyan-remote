@@ -1,6 +1,6 @@
 {
-  "name": "nyan-remote",
-  "short_name": "nyan-remote",
+  "name": "nyan-team",
+  "short_name": "nyan-team",
   "description": "Manage Claude Code sessions on all your machines and accounts from your phone",
   "start_url": "/",
   "scope": "/",

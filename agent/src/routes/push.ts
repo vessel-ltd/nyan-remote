@@ -111,7 +111,7 @@ export async function pushUnsubscribe(ctx: Ctx): Promise<{ ok: true }> {
 export function testPayload(now: Date, silent = false): PushPayload {
   const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
   return {
-    title: 'nyan-remote',
+    title: 'nyan-team',
     // ★ Make it obvious from the notification alone which one was sent (prevents mix-ups when measuring)
     body: `テスト通知${silent ? '（無音）' : '（音あり）'} ${hhmm}`,
     // ⚠️ **Use different tags** for with-sound / silent. With the same tag the later one replaces the earlier and
