@@ -25,6 +25,9 @@ test('★★★ only listed places and file types are public; anything else stop
   assert.notEqual(classify('notes/plan.ts'), 'keep', '⚠️⚠️ a new top-level folder was published without being listed')
   assert.notEqual(classify('account/notes.txt'), 'keep', '⚠️ an unknown file type was published')
   assert.notEqual(classify('agent/src/dump.bin'), 'keep')
+  // ★ Cloudflare's headers file for the landing site (no extension; scanned as text / #42)
+  assert.equal(classify('landing/public/_headers'), 'keep')
+  assert.notEqual(classify('landing/public/_redirects'), 'keep', 'only the file we use')
 })
 
 test('★★★ nothing is skipped by the scan: NUL in a text file stops, secrets inside images are found', () => {

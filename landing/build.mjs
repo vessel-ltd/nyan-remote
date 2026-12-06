@@ -13,7 +13,9 @@ import { fileURLToPath } from 'node:url'
 import { PLAN_LIMITS } from '../shared/license.ts'
 import { ROADMAP } from './roadmap.mjs'
 
-const OUT = join(dirname(fileURLToPath(import.meta.url)), 'public')
+// ★ `LANDING_OUT` (empty = the default, never the current folder / codex): the tests build into a temp folder and compare with the checked-in output (a builder-only change
+//   would otherwise hide until the next build / codex)
+const OUT = process.env.LANDING_OUT || join(dirname(fileURLToPath(import.meta.url)), 'public')
 
 /** ★ Business information (for the Specified Commercial Transactions Act notice / same wording as the operator's other sites) */
 const COMPANY = {
@@ -56,6 +58,30 @@ const SITE = 'https://nyan-remote.app'
  *   The token is public by design (every visitor's browser sees it).
  */
 const ANALYTICS = `<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "484b7e64c0d3471b9ca4f96e2cd95f5c"}'></script>`
+
+/**
+ * ★★ Response headers for every page (2026-12-06 / pre-release review L-6, #42): `app.` and `account.` had them, this
+ *   site did not, and it shows the `curl | bash` line. Cloudflare reads `public/_headers` and does not serve it.
+ *   ⚠️ The CSP lets in only our own CSS and images and the analytics beacon: its script, and where it sends
+ *      (Cloudflare's documented pair). ⚠️⚠️ A new script, style attribute, font or embed is blocked until added here:
+ *      check the live page after a change (docs/ANALYTICS.md: the beacon's request must still go out).
+ */
+const LANDING_CSP = [
+  "default-src 'none'",
+  'script-src https://static.cloudflareinsights.com',
+  'connect-src https://cloudflareinsights.com',
+  "style-src 'self'",
+  "img-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join('; ')
+const LANDING_HEADERS = {
+  'content-security-policy': LANDING_CSP,
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+}
 
 /**
  * ★ Link previews (X, Slack, LINE, Discord …). The image is the same as the GitHub social preview
@@ -293,4 +319,5 @@ for (const [p, html] of Object.entries(pages)) {
   mkdirSync(dirname(to), { recursive: true })
   writeFileSync(to, html)
 }
+writeFileSync(join(OUT, '_headers'), ['/*', ...Object.entries(LANDING_HEADERS).map(([k, v]) => `  ${k}: ${v}`), ''].join('\n'))
 console.log(`landing: ${Object.keys(pages).length} pages → ${OUT}`)

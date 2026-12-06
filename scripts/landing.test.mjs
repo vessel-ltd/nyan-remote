@@ -60,3 +60,54 @@ test('★ the analytics beacon is on every landing page, and never on the PWA or
     assert.match(read(f), /The app \(app\.nyan-remote\.app\) and the account pages use no analytics scripts/, f)
   }
 })
+
+test('★★ the site sends security headers, and every page fits its CSP (#42 / pre-release review L-6)', () => {
+  const file = read('landing/public/_headers')
+  assert.match(file, /^\/\*$/m, 'not applied to every path')
+  const header = (name) => file.match(new RegExp(`^  ${name}: (.+)$`, 'm'))?.[1]
+  assert.equal(header('x-content-type-options'), 'nosniff')
+  assert.equal(header('x-frame-options'), 'DENY')
+  const csp = Object.fromEntries((header('content-security-policy') ?? '').split('; ').map((d) => [d.split(' ')[0], d.split(' ').slice(1)]))
+  assert.deepEqual(csp['default-src'], ["'none'"])
+  assert.deepEqual(csp['frame-ancestors'], ["'none'"])
+  // ★ The beacon's documented pair, and nothing else from outside
+  assert.deepEqual(csp['script-src'], ['https://static.cloudflareinsights.com'])
+  assert.deepEqual(csp['connect-src'], ['https://cloudflareinsights.com'])
+  // ⚠️ What the pages load must fit (a blocked style or script fails silently on the live site)
+  const pages = ['index.html', 'legal/privacy/index.html', 'legal/terms/index.html', 'legal/law/index.html', 'ja/legal/law/index.html']
+  const allowed = (dir, url) => (url.startsWith('/') && !url.startsWith('//') ? csp[dir].includes("'self'") : csp[dir].includes(new URL(url).origin))
+  for (const p of pages) {
+    const html = read(`landing/public/${p}`)
+    assert.doesNotMatch(html, /<script(?![^>]*\ssrc=)[^>]*>/, `${p}: an inline script`)
+    assert.doesNotMatch(html, /<style\b|\sstyle="|\son[a-z]+=/, `${p}: an inline style or handler`)
+    for (const [, url] of html.matchAll(/<script\b[^>]*\ssrc="([^"]+)"/g)) assert.ok(allowed('script-src', url), `${p}: script ${url}`)
+    for (const [, url] of html.matchAll(/<img\b[^>]*\ssrc="([^"]+)"/g)) assert.ok(allowed('img-src', url), `${p}: image ${url}`)
+    for (const [tag] of html.matchAll(/<link\b[^>]*>/g)) {
+      const url = tag.match(/\shref="([^"]+)"/)?.[1] ?? ''
+      if (/rel="stylesheet"/.test(tag)) assert.ok(allowed('style-src', url), `${p}: stylesheet ${url}`)
+      if (/rel="icon"/.test(tag)) assert.ok(allowed('img-src', url), `${p}: icon ${url}`)
+    }
+    assert.doesNotMatch(html, /<(iframe|video|audio|object|embed|form)\b/, `${p}: an element the CSP does not allow`)
+  }
+  assert.doesNotMatch(read('landing/public/style.css'), /@import|url\(\s*["']?https?:/, 'the stylesheet loads something from outside')
+  // The builder writes it (the file above is checked in, so a builder-only revert would hide until the next build)
+  assert.match(read('landing/build.mjs'), /writeFileSync\(join\(OUT, '_headers'\)/)
+})
+
+test('★★ the checked-in landing output is what the builder makes now (rebuild with `node landing/build.mjs`)', async () => {
+  const { spawnSync } = await import('node:child_process')
+  const { fileURLToPath } = await import('node:url')
+  const { mkdtempSync, rmSync, readFileSync: readRaw } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const out = mkdtempSync(join(tmpdir(), 'nyan-landing-'))
+  try {
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL('../landing/build.mjs', import.meta.url))], { env: { ...process.env, LANDING_OUT: out }, encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    for (const f of ['_headers', 'index.html', 'legal/privacy/index.html', 'legal/terms/index.html', 'legal/law/index.html', 'ja/legal/law/index.html']) {
+      assert.ok(readRaw(join(out, f)).equals(readRaw(new URL(`../landing/public/${f}`, import.meta.url))), `landing/public/${f} is not what the builder makes`)
+    }
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
+})
