@@ -51,7 +51,11 @@ async function boot(t: { after: (fn: () => Promise<void>) => void }): Promise<vo
   const dir = await mkdtemp(join(tmpdir(), 'nyan-remote-carrier-'))
   const prev = process.env['NYAN_REMOTE_STATE_DIR']
   const prevDev = process.env['NYAN_REMOTE_DEV']
+  // ★ HOME too: the real router lists sessions from ~/.claude*, and on a machine with many transcripts that took
+  //   longer than the rig's 300 ms under a full test run (flaky "timed out" / 2026-12-06). The tests are about the wire.
+  const prevHome = process.env['HOME']
   process.env['NYAN_REMOTE_STATE_DIR'] = dir
+  process.env['HOME'] = dir
   delete process.env['NYAN_REMOTE_DEV']
   resetAgentKey()
   resetDevices()
@@ -62,6 +66,8 @@ async function boot(t: { after: (fn: () => Promise<void>) => void }): Promise<vo
     else process.env['NYAN_REMOTE_STATE_DIR'] = prev
     if (prevDev === undefined) delete process.env['NYAN_REMOTE_DEV']
     else process.env['NYAN_REMOTE_DEV'] = prevDev
+    if (prevHome === undefined) delete process.env['HOME']
+    else process.env['HOME'] = prevHome
     await chmod(dir, 0o700).catch(() => {})
     await rm(dir, { recursive: true, force: true })
     await loadConfig()

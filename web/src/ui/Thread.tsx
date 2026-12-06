@@ -2,7 +2,7 @@ import { actionFeatures, canAttachTo, canSendTo, isAgy, isCodex, sendBlockedNote
 import type { VNode } from 'preact'
 import { subscribeWhileVisible, whileVisible } from '../visibility.ts'
 import { coalesce, followPlan, shouldPull } from './followPlan.ts'
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useErrorBoundary, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type {
   AgentFeature,
   AutoApproveDuration,
@@ -16,6 +16,7 @@ import { hhmm } from '../time.ts'
 import { t } from '../../../shared/i18n.ts'
 import type { PeerPc, Transport } from '../transport/index.ts'
 import { renderMarkdown } from './markdown.tsx'
+import { plainTextOf } from './entryPlain.ts'
 import { Composer } from './Composer.tsx'
 import { followAction } from './follow.ts'
 import { AGY_CHILD_APPROVAL, alreadyInTranscript, sendLimitBytes, type InflightMessage } from '../../../shared/types.ts'
@@ -1185,7 +1186,7 @@ export function Thread({
 
       <div class="thread" ref={threadRef}>
         {visible.map((e, i) => (
-          <Entry key={i} entry={e} />
+          <SafeEntry key={i} entry={e} />
         ))}
         {/* ★★ Text not yet recorded. Shown **at the very bottom of the log, just above the boundary**.
             ⚠️ It disappears once in the transcript (matched by `alreadyInTranscript`. The decision is
@@ -1199,7 +1200,9 @@ export function Thread({
                 {inflight.final ? t('まだ記録されていません', 'Not recorded yet') : t('書いている途中', 'Still writing')}
               </span>
             </div>
-            <div class="md">{renderMarkdown(inflight.text)}</div>
+            <Safe source={inflight.text} plain={inflight.text}>
+              <Md text={inflight.text} />
+            </Safe>
             {inflight.clipped ? <div class="clipnote">{t('⚠️ 長いので途中まで出しています', '⚠️ Long, showing only part of it')}</div> : null}
           </div>
         ) : null}
@@ -1510,6 +1513,48 @@ export function Thread({
   )
 }
 
+/**
+ * ★★ One message that fails to draw shows its own text unformatted; the rest of the thread and the approval cards
+ * stay (2026-12-06 / pre-release review H-1 · PWA-4, #33).
+ * ⚠️⚠️ Without a boundary Preact took down the whole tree: one bad message hid the cards, and the phone could not answer.
+ * ⚠️ Every message goes through `SafeEntry`, and markdown is rendered inside a child (`Md`), never in the parent's
+ *    render: a boundary only catches what its children throw (discipline.test.ts checks both).
+ * ⚠️ After a failure, a different `source` tries again (the thread reuses slots with `key={i}`, and the in-flight text
+ *    grows). The message itself, not its text: another kind of message with the same text can move into the slot
+ *    (hiding thinking) and must not inherit the error (codex round 2). ⚠️ Not by remounting with `key={text}`: that rebuilt the streaming reply's code blocks on every update and
+ *    reset their sideways scroll (codex).
+ * ⚠️ The fallback keeps `data-mine` (the "↑ My message" jump looks for it / `isMine`).
+ */
+function Safe({ source, plain, mine, children }: { source: unknown; plain: string; mine?: boolean; children: VNode }) {
+  const [error, resetError] = useErrorBoundary()
+  const failedOn = useRef<{ source: unknown } | undefined>(undefined)
+  if (error && failedOn.current === undefined) failedOn.current = { source }
+  useEffect(() => {
+    if (!error || failedOn.current?.source === source) return
+    failedOn.current = undefined
+    resetError()
+  }, [error, source])
+  if (!error) return children
+  return (
+    <div class="msg" data-mine={mine ? '' : undefined}>
+      <div class="who">{t('⚠️ 整形できなかったので、文字のまま出しています', '⚠️ Could not format this message, shown as plain text')}</div>
+      <div class="text">{plain}</div>
+    </div>
+  )
+}
+
+function SafeEntry({ entry }: { entry: LogEntry }) {
+  return (
+    <Safe source={entry} plain={plainTextOf(entry)} mine={isMine(entry)}>
+      <Entry entry={entry} />
+    </Safe>
+  )
+}
+
+function Md({ text }: { text: string }) {
+  return <div class="md">{renderMarkdown(text)}</div>
+}
+
 function Entry({ entry }: { entry: LogEntry }) {
   const at = hhmm(entry.at)
   switch (entry.kind) {
@@ -1526,7 +1571,7 @@ function Entry({ entry }: { entry: LogEntry }) {
             {entry.via === 'inbox' ? <span class="chip">{t('スマホから', 'From phone')}</span> : null}
             {peer ? <span class="chip mode">{t('別のセッションから', 'From another session')}</span> : null}
           </div>
-          <div class="md">{renderMarkdown(entry.text)}</div>
+          <Md text={entry.text} />
         </div>
       )
     }
@@ -1534,14 +1579,14 @@ function Entry({ entry }: { entry: LogEntry }) {
       return (
         <div class="msg asst">
           <div class="who">Claude {at}</div>
-          <div class="md">{renderMarkdown(entry.text)}</div>
+          <Md text={entry.text} />
         </div>
       )
     case 'thinking':
       return (
         <div class="msg think">
           <div class="who">{t('思考', 'Thinking')} {at}</div>
-          <div class="md">{renderMarkdown(entry.text)}</div>
+          <Md text={entry.text} />
         </div>
       )
     case 'tool_use':

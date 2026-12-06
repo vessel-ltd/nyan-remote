@@ -1176,8 +1176,10 @@ button.jump.mine {
   font-size: 0.82rem;
 }
 
-/* ★ The jumped-to own message doesn't hide behind the sticky banner (`--bar-h` is the banner's actual size / CLAUDE.md §5) */
-.thread .msg.user {
+/* ★ The jumped-to own message doesn't hide behind the sticky banner (`--bar-h` is the banner's actual size / CLAUDE.md §5)
+   ⚠️ `[data-mine]` too: a message shown as plain text after a failed render keeps the mark but not `.user` (#33 / codex) */
+.thread .msg.user,
+.thread [data-mine] {
   scroll-margin-top: calc(var(--bar-h) + 10px);
 }
 

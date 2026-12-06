@@ -606,8 +606,8 @@ test('★★ Thread: unrecorded text is shown after matching, and replaced on ev
   assert.match(t, /\{inflight && !alreadyInTranscript\(inflight\.text, entries, inflight\.final\) \? \(/)
   // ⚠️ The decision uses **all elements the screen holds** (deciding by `page.entries` duplicates on follow)
   assert.ok(!/alreadyInTranscript\(\s*[a-z]*page\./.test(t), 'matching only against the page\'s elements')
-  // The text goes through the markdown element tree (`innerHTML` banned / CLAUDE.md)
-  assert.match(t, /class="md">\{renderMarkdown\(inflight\.text\)\}/)
+  // The text goes through the markdown element tree (`innerHTML` banned / CLAUDE.md), inside the boundary (#33)
+  assert.match(t, /<Md text=\{inflight\.text\} \/>/)
   // ★★ On follow, replace it **before followAction's decision** (`/code-review` high #1, 2026-08-21).
   //    ⚠️ While waiting for a human, tail doesn't grow, so `followAction` returns `ignore` every time.
   //      Placed after it, **this feature itself doesn't work** (the text doesn't update until reopening).
@@ -1490,4 +1490,26 @@ test('★★ device identity is built only from "the mark of passing the handsha
     /isLiveRegistration\(marked\.minted\.registration\)/,
     '⚠️⚠️ authentication doesn\'t check the registration generation (revocation doesn\'t apply to existing connections / codex medium #8)',
   )
+})
+
+// ★★ One message that fails to draw must not take the thread and the approval cards with it (#33 / review H-1 · PWA-4).
+//    `.tsx` cannot run in Node, so pin the wiring: every message and the in-flight text go through the boundary,
+//    and markdown is rendered only inside a child of it (a boundary does not catch what its own parent throws).
+test('★★ Thread: messages are drawn inside an error boundary that falls back to plain text (#33)', () => {
+  const t = stripComments(readFileSync(join(SRC, 'ui', 'Thread.tsx'), 'utf8'))
+  assert.match(t, /function Safe\(\{ source, plain, mine, children \}[^)]*\) \{\n\s*const \[error, resetError\] = useErrorBoundary\(\)/, 'no boundary')
+  assert.match(t, /<div class="text">\{plain\}<\/div>/, 'the fallback is not the plain text as a JSX child')
+  // ⚠️ renderMarkdown only in `Md` (called anywhere else, a throw would escape the boundary or bypass it)
+  assert.equal(t.match(/renderMarkdown\(/g)?.length, 1, 'renderMarkdown is called outside Md')
+  assert.match(t, /function Md\(\{ text \}: \{ text: string \}\) \{\n\s*return <div class="md">\{renderMarkdown\(text\)\}<\/div>/)
+  // ⚠️ Entry only inside SafeEntry; the fallback keeps `data-mine` for the "↑ My message" jump (codex)
+  assert.equal(t.match(/<Entry /g)?.length, 1, '<Entry> is drawn outside SafeEntry')
+  assert.match(t, /<Safe source=\{entry\} plain=\{plainTextOf\(entry\)\} mine=\{isMine\(entry\)\}>\s*<Entry entry=\{entry\} \/>\s*<\/Safe>/)
+  assert.match(t, /<div class="msg" data-mine=\{mine \? '' : undefined\}>/)
+  assert.match(t, /visible\.map\(\(e, i\) => \(\s*<SafeEntry key=\{i\} entry=\{e\} \/>/)
+  assert.match(t, /<Safe source=\{inflight\.text\} plain=\{inflight\.text\}>\s*<Md text=\{inflight\.text\} \/>\s*<\/Safe>/, 'the in-flight text is outside the boundary')
+  // ⚠️ Not keyed by the text (it rebuilt the streaming reply's code blocks and reset their sideways scroll / codex);
+  //    another message (not just another text: hiding thinking can move a same-text row in / codex round 2) resets it
+  assert.doesNotMatch(t, /<Safe key=/)
+  assert.match(t, /if \(!error \|\| failedOn\.current\?\.source === source\) return\n\s*failedOn\.current = undefined\n\s*resetError\(\)/)
 })
