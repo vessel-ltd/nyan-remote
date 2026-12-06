@@ -80,7 +80,7 @@ test('★ screen: autowrap off keeps a long line on its row; a resize keeps the 
 })
 
 /** Runs the relay in a pty around a fake child (`name` decides whether the relay keeps a screen) */
-async function relayWith(t: { after(fn: () => void): void }, name: string) {
+async function relayWith(t: { after(fn: () => void | Promise<void>): void }, name: string) {
   const dir = mkdtempSync(join(tmpdir(), 'nyan-relay-screen-'))
   mkdirSync(join(dir, 'bin'))
   const child = join(dir, 'bin', name)
@@ -93,13 +93,18 @@ async function relayWith(t: { after(fn: () => void): void }, name: string) {
     env: { ...process.env, NYAN_REMOTE_STATE_DIR: dir, RELAY_LOG: join(dir, 'relay.log') },
   })
   proc.stdout.resume()
-  t.after(() => {
-    try {
-      proc.kill('SIGKILL')
-    } catch {
-      /* gone */
+  let relayPid = 0
+  t.after(async () => {
+    // killing `script` alone leaves the relay running for a moment, still writing into dir (ENOTEMPTY on CI)
+    for (const kill of [() => proc.kill('SIGKILL'), () => relayPid > 0 && process.kill(relayPid, 'SIGKILL')]) {
+      try {
+        kill()
+      } catch {
+        /* gone */
+      }
     }
-    rmSync(dir, { recursive: true, force: true })
+    if (proc.exitCode === null && proc.signalCode === null) await new Promise((r) => proc.once('exit', r))
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
   })
   let reg: { socket: string; screen?: boolean; pid: number } | undefined
   for (let i = 0; i < 80 && !reg; i++) {
@@ -109,8 +114,10 @@ async function relayWith(t: { after(fn: () => void): void }, name: string) {
     if (f) reg = JSON.parse(readFileSync(join(panes, f), 'utf8')) as { socket: string; screen?: boolean; pid: number }
   }
   assert.ok(reg, 'the relay registered')
+  // the relay is the child's parent
+  relayPid = Number(readFileSync(`/proc/${reg!.pid}/stat`, 'utf8').split(') ')[1]!.split(' ')[1])
   await sleep(300)
-  return { reg: reg!, keys }
+  return { reg: reg!, keys, relayPid }
 }
 
 function ask(sock: string, bytes: Buffer): Promise<string> {
@@ -164,9 +171,7 @@ test('★★ screen: never breaks the relay — a wide character on a one-column
 })
 
 test('★★ right after a resize the screen is not answered (agy redraws for it: a snapshot then could mix two views)', { skip: !hasScript || !hasPython }, async (t) => {
-  const { reg } = await relayWith(t, 'agy')
-  // the relay is the child's parent
-  const relayPid = Number(readFileSync(`/proc/${reg.pid}/stat`, 'utf8').split(') ')[1]!.split(' ')[1])
+  const { reg, relayPid } = await relayWith(t, 'agy')
   process.kill(relayPid, 'SIGWINCH')
   await sleep(100)
   assert.equal(await ask(reg.socket, Buffer.from([0x02])), '', 'not readable just after the resize')

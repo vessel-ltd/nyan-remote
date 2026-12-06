@@ -72,7 +72,7 @@ print(r._REJECT_PATH)
     assert.equal(j.count, 2, 'not counting')
     assert.ok(!('text' in j) && !('body' in j), 'writes the body (§6.2)')
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
   }
 })
 
@@ -98,7 +98,7 @@ r.note_rejected(501)
     // ⚠️ undefined if absent (do not conclude "not rejected")
     assert.equal(readRejected(dir, 78), undefined)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
   }
 })
 
@@ -120,7 +120,7 @@ print(open(r._REJECT_PATH).read())
     assert.equal(fd, '-1', 'the refused connection was not closed')
     assert.equal(JSON.parse(line2 ?? '{}').count, 1, '⚠️⚠️ refused but no record (invisible from the screen)')
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
   }
 })
 
@@ -135,7 +135,7 @@ print(r.admit(a, conns), len(conns), os.path.exists(r._REJECT_PATH))
 `)
     assert.equal(out, 'True 1 False')
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
   }
 })
 
@@ -170,7 +170,7 @@ test('★★★★★ keystrokes written to the socket actually reach the child 
     } catch {
       /* already finished */
     }
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
   })
 
   // ★ wait until the injection socket exists (⚠️ connecting before that means this check sees nothing)
@@ -231,7 +231,7 @@ test('★★★★★ a paste is typed only while the child has bracketed paste 
     } catch {
       /* already finished */
     }
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
   })
   const registration = (): Record<string, unknown> | undefined => {
     try {
@@ -316,7 +316,7 @@ test('★★★★★ a paste is judged when it is about to be written, not when
     } catch {
       /* already finished */
     }
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
   })
   const lines = (): string[] => {
     try {
