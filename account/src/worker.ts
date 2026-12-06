@@ -348,6 +348,21 @@ function deps(env: Env): Deps {
         const u = j.user
         return typeof u?.id === 'number' && typeof u.login === 'string' ? { id: u.id, login: u.login } : undefined
       },
+      // ★ GitHub's "Delete an app token" (204). ⚠️ Not `/grant`: that would revoke every token the user gave the app
+      revokeToken: async (token) => {
+        const res = await fetch(`https://api.github.com/applications/${encodeURIComponent(env.GITHUB_CLIENT_ID)}/token`, {
+          method: 'DELETE',
+          headers: {
+            ...GH_HEADERS,
+            'content-type': 'application/json',
+            authorization: `Basic ${btoa(`${env.GITHUB_CLIENT_ID}:${env.GITHUB_CLIENT_SECRET}`)}`,
+          },
+          body: JSON.stringify({ access_token: token }),
+          // ⚠️ Best effort, so never hold the sign-in up for long (a timeout is logged like any other failure)
+          signal: AbortSignal.timeout(3000),
+        })
+        if (res.status !== 204) throw new Error(`GitHub answered ${res.status}`)
+      },
       exchange: async (code) => {
         const res = await fetch('https://github.com/login/oauth/access_token', {
           method: 'POST',

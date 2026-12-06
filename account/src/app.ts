@@ -36,6 +36,24 @@ export interface GithubApi {
   checkToken(token: string): Promise<{ id: number; login: string } | undefined>
   /** Web sign-in: code → token (⚠️ undefined on failure) */
   exchange(code: string): Promise<string | undefined>
+  /**
+   * ★★ Revoke the token at GitHub once its owner is known (2026-12-06 / #34 = review ACC-4).
+   *   ⚠️ We never store it, but GitHub kept it valid (an OAuth App token does not expire): whoever held it (the
+   *      device-code phishing of #9) could sign in again and again to add machines to that account, and nothing on
+   *      our side could end it. ⇒ Revoked right after the check, so it cannot be used again once this sign-in is
+   *      through (⚠️ sign-ins sent at the same moment can each pass the check first: that burst is bounded by the
+   *      rate limit and the machine limit, and removing those machines then holds). Throws on failure (logged).
+   */
+  revokeToken(token: string): Promise<void>
+}
+
+/** ★ Best effort: a sign-in does not fail because GitHub did not take the revocation (logged, without the token) */
+async function revokeGithubToken(d: Deps, token: string): Promise<void> {
+  try {
+    await d.github.revokeToken(token)
+  } catch (e) {
+    console.warn(`[login] could not revoke the GitHub token: ${e instanceof Error ? e.message : String(e)}`)
+  }
 }
 
 export interface Deps {
@@ -511,6 +529,7 @@ export async function handle(req: Request, d: Deps): Promise<Response> {
       if (!token || token.length > 512) return json({ error: 'bad-request' }, 400)
       const gh = await d.github.checkToken(token)
       if (!gh) return json({ error: 'github' }, 401)
+      await revokeGithubToken(d, token)
       const acct = await upsertAccount(d, gh)
       await d.store.pruneMachines(acct.id, d.now() - MACHINE_FORGET_MS)
       const credential = toBase64Url(d.random(32))
@@ -584,6 +603,7 @@ export async function handle(req: Request, d: Deps): Promise<Response> {
       const token = await d.github.exchange(code)
       const gh = token ? await d.github.checkToken(token) : undefined
       if (!gh) return redirect('/?e=login')
+      await revokeGithubToken(d, token!)
       const acct = await upsertAccount(d, gh)
       const session = await makeSession(d.config.sessionSecret, acct.id, Math.floor(d.now() / 1000))
       const h = new Headers({ location: '/' })

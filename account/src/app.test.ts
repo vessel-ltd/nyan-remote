@@ -39,6 +39,9 @@ async function rig() {
     replayStatus?: number
   } = {}
   const relay: { down?: boolean } = {}
+  /** GitHub tokens we asked GitHub to revoke (#34) */
+  const revoked: string[] = []
+  const github: { revokeFails?: boolean } = {}
   const d: Deps = {
     store,
     loginRateLimit: { limit: async () => ({ success: true }) },
@@ -87,6 +90,10 @@ async function rig() {
       // ★ Only tokens of our app reveal their owner (`gho_elsewhere` = a real token another app holds)
       checkToken: async (tok) => (tok === 'gho_good' ? { id: 42, login: 'nyan' } : tok === 'gho_other' ? { id: 7, login: 'other' } : undefined),
       exchange: async (code) => (code === 'good-code' ? 'gho_good' : code === 'elsewhere' ? 'gho_elsewhere' : undefined),
+      revokeToken: async (tok) => {
+        revoked.push(tok)
+        if (github.revokeFails) throw new Error('GitHub answered 500')
+      },
     },
     signLicense: (l: License) => signLicense(l, keys.privateKey),
     releaseMachine: async (acct, key, mid) => {
@@ -123,6 +130,8 @@ async function rig() {
     openCount: () => [...sessions.values()].filter((v) => v.status === 'open').length,
     stripeHooks,
     relay,
+    revoked,
+    github,
     advance: (ms: number) => {
       clock += ms
     },
@@ -1468,4 +1477,32 @@ test('★★ a notification during a slow read stops the stale result from being
   r.advance(RECHECK_MS + 1)
   assert.deepEqual(await runUpkeep(r.d), { synced: 1, busy: 0, failed: 0 })
   assert.deepEqual(written, ['active'], '⚠️⚠️ the stale `unpaid` was written before the re-read')
+})
+
+test('★★ a GitHub token is revoked once its owner is known, on both sign-ins; a failed revocation does not block (#34)', async () => {
+  const r = await rig()
+  const warn = console.warn
+  const warned: string[] = []
+  console.warn = (m: string) => void warned.push(m)
+  try {
+    assert.equal((await login(r)).res.status, 200)
+    assert.deepEqual(r.revoked, ['gho_good'], 'the CLI sign-in revokes its token')
+    assert.equal((await login(r, 'gho_elsewhere')).res.status, 401)
+    assert.deepEqual(r.revoked, ['gho_good'], 'a token that is not ours is not sent back to GitHub')
+
+    const start = await r.call('/auth/github')
+    const state = new URL(start.headers.get('location')!).searchParams.get('state')!
+    const cb = await r.call(`/auth/github/callback?code=good-code&state=${state}`, { headers: { cookie: `nr_oauth_state=${state}` } })
+    assert.equal(cb.status, 303)
+    assert.deepEqual(r.revoked, ['gho_good', 'gho_good'], 'the web sign-in revokes its token')
+
+    r.github.revokeFails = true
+    const again = await login(r)
+    assert.equal(again.res.status, 200, 'GitHub refusing the revocation does not fail the sign-in')
+    assert.equal(typeof again.body.credential, 'string')
+    assert.equal(warned.length, 1)
+    assert.equal(warned[0]!.includes('gho_good'), false, 'the log does not carry the token')
+  } finally {
+    console.warn = warn
+  }
 })

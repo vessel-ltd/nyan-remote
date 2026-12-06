@@ -235,6 +235,8 @@ export class UploadStore {
    */
   readonly #held = new Map<string, { size: number; closed: boolean }>()
   #lastSweep = 0
+  /** Drops not finished yet (`close` waits for them) */
+  readonly #dropping = new Set<Promise<void>>()
   #timer: ReturnType<typeof setInterval> | undefined
 
   constructor(dir: () => string = () => uploadsDir(), now: () => number = Date.now) {
@@ -252,6 +254,21 @@ export class UploadStore {
   stopSweeping(): void {
     if (this.#timer) clearInterval(this.#timer)
     this.#timer = undefined
+  }
+
+  /**
+   * ★ Stop the timer and close every part's handle, the drops already under way included (2026-12-06 / #35).
+   * ⚠️ On Node 26 a handle left to the garbage collector is an error, not a warning: a store that is thrown away
+   *    with uploads still open (tests do) must be closed first. The agent's store lives as long as the agent.
+   * ⚠️ For after the last request has settled: a `start` or an expiry still running when `close` is called can leave a
+   *    handle it does not wait for (codex). The tests close in `t.after`, once every call has been awaited.
+   */
+  async close(): Promise<void> {
+    this.stopSweeping()
+    // ⚠️ Each drop waits in its upload's chain (behind a chunk being written), so wait for the chains first
+    const open = [...this.#uploads.values()].filter((u) => u.state === 'open')
+    await Promise.allSettled(open.map((u) => this.#serial(u, () => this.#drop(u))))
+    while (this.#dropping.size > 0) await Promise.allSettled([...this.#dropping])
   }
 
   /** `POST /uploads`. ⚠️ Every number is checked, and the room reserved, **before** the first await (rule 5) */
@@ -522,7 +539,14 @@ export class UploadStore {
     this.#uploads.delete(u.id)
   }
 
-  async #drop(u: Upload): Promise<void> {
+  #drop(u: Upload): Promise<void> {
+    const run = this.#dropNow(u)
+    this.#dropping.add(run)
+    void run.finally(() => this.#dropping.delete(run)).catch(() => undefined)
+    return run
+  }
+
+  async #dropNow(u: Upload): Promise<void> {
     this.#hold(u)
     const fh = u.fh
     u.fh = undefined

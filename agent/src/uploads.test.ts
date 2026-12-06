@@ -13,9 +13,14 @@ const sha = (b: Buffer): string => createHash('sha256').update(b).digest('hex')
 
 async function storeIn(t: { after: (fn: () => Promise<void>) => void }, now = () => Date.now()): Promise<{ dir: string; store: UploadStore }> {
   const root = await mkdtemp(join(tmpdir(), 'nyan-uploads-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
   const dir = join(root, 'nyan-remote', 'uploads')
-  return { dir, store: new UploadStore(() => dir, now) }
+  const store = new UploadStore(() => dir, now)
+  // ⚠️ Close before removing: an open part left to the garbage collector fails the run on Node 26 (#35)
+  t.after(async () => {
+    await store.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  return { dir, store }
 }
 
 /** Upload `bytes` as `name` in chunks; returns the finish result */
@@ -244,4 +249,16 @@ test('★ a part left by a previous run is removed before anything is accepted (
   const names = await readdir(dir)
   assert.equal(names.includes(`.part-${'c'.repeat(32)}`), false)
   assert.equal(names.filter((n) => n.startsWith('.part-')).length, 1, 'only the new upload\'s part')
+})
+
+test('★ close() drops the uploads still open: their handles close and their parts go (#35, Node 26)', async (t) => {
+  const { dir, store } = await storeIn(t)
+  store.startSweeping()
+  const bytes = Buffer.concat([PNG, Buffer.alloc(UPLOAD_CHUNK_BYTES + 3, 1)])
+  const { id } = await store.start('device:aaaa', { name: 'a.png', size: bytes.length, sha256: sha(bytes) })
+  await store.chunk('device:aaaa', id, { offset: 0, data: bytes.subarray(0, UPLOAD_CHUNK_BYTES).toString('base64') })
+  assert.equal((await readdir(dir)).filter((n) => n.startsWith('.part-')).length, 1, 'the part is on disk while open')
+  await store.close()
+  assert.deepEqual((await readdir(dir)).filter((n) => n.startsWith('.part-')), [], 'its part was removed')
+  assert.equal(await status(store.chunk('device:aaaa', id, { offset: UPLOAD_CHUNK_BYTES, data: '' })), 404, 'the upload is gone')
 })
