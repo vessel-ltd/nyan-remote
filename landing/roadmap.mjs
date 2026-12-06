@@ -5,6 +5,7 @@
 /** @type {ReadonlyArray<{ title: string, text: string }>} */
 export const ROADMAP = [
   { title: 'Codex, more of it', text: 'closed Codex sessions as history, and the other kinds of Codex approval (file changes, network access, questions).' },
+  { title: 'Post-quantum end-to-end encryption', text: 'a hybrid handshake (P-256 plus ML-KEM) as a new protocol version, first against recording, then for device identity.' },
   { title: 'Phone apps', text: 'native apps for iPhone and Android.' },
   { title: 'Desktop', text: 'installable desktop apps for Windows, macOS and Linux (the web app already shows two panes on a wide screen).' },
   { title: 'Windows without WSL', text: 'run the agent on Windows directly.' },

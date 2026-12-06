@@ -207,7 +207,9 @@ Three ways to connect, chosen **per machine**, so a mesh of several PCs can mix 
   registration. Revoking a device takes effect on connections that are already open.
 - **Over `relay`, traffic is end-to-end encrypted** between the phone and the agent (ECDH P-256 +
   AES-GCM, with per-direction keys, transcript-bound key derivation, and replay protection). The
-  whole implementation is one file, `shared/crypto.ts`, shared by both sides.
+  whole implementation is one file, `shared/crypto.ts`, shared by both sides. This layer is not
+  post-quantum yet (on our hosts, the TLS around it uses a hybrid post-quantum key exchange on connections
+  that negotiate it); where it stands and the plan are in [SECURITY.md](SECURITY.md#cryptography-and-post-quantum-status).
   **Over `local` there is no second layer**: requests go straight to your agent over HTTPS, so you
   are trusting TLS and your own network — which is the point of that route, since nothing goes
   through a relay. (Notifications go through your browser's push service on every route, encrypted.)
@@ -388,6 +390,7 @@ How it works:
 ## Roadmap
 
 - **Codex, more of it** — closed Codex sessions as history, and the other kinds of Codex approval (file changes, network access, questions).
+- **Post-quantum end-to-end encryption** — a hybrid handshake (P-256 plus ML-KEM) as a new protocol version, first against recording, then for device identity.
 - **Phone apps** — native apps for iPhone and Android.
 - **Desktop** — installable desktop apps for Windows, macOS and Linux (the web app already shows two panes on a wide screen).
 - **Windows without WSL** — run the agent on Windows directly.

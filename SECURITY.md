@@ -50,7 +50,7 @@ Reports that go beyond these limits are especially welcome.
 
 ## Cryptography and post-quantum status
 
-As of 2026-12-04:
+As of 2026-12-06:
 
 - **Transport (TLS).** The relay, the web app, the account service and this website are served by Cloudflare over
   TLS 1.3. Between your device and Cloudflare, a client that offers the hybrid post-quantum key exchange
@@ -70,9 +70,33 @@ As of 2026-12-04:
   The protection assumes the app you run is genuine: code served from `app.nyan-remote.app` runs with your phone's key.
 - **This layer is not yet post-quantum.** Someone who recorded the handshake and the encrypted traffic at the relay
   could, in principle, decrypt it with a future quantum computer.
+- **The findings announced on 2026-12-05.** Anthropic and OpenAI said that, while testing unreleased models, they had
+  found weaknesses in the mathematics of some widely used cryptography. They did not say which algorithms, said the
+  findings are not an immediate threat to the public, and said NIST's post-quantum standards are not affected. What it
+  means here, as far as we can tell:
+  - On the network: traffic recorded from a connection that actually negotiated the hybrid key exchange above stays
+    confidential through its ML-KEM half even if the classical half were broken. This covers recording only, not the
+    authentication of the server, and not connections from older clients or to a relay you host yourself that did
+    not negotiate it.
+  - Inside TLS, the end-to-end layer, the device and machine keys, the relay's key-ownership proofs and the keys PCs
+    in a team use rest on P-256 alone. If P-256 turned out to be affected, two different things follow. Reading a
+    recorded session would take its handshake and its ciphertext as seen inside TLS at the relay (by Cloudflare or
+    us) and a break that recovers the session's key-exchange secrets, the per-connection ones included. Recovering a
+    long-lived private key, which can be done offline from its public key, would let someone pose as that phone,
+    machine or team PC on a live connection, to the relay and to its peers. Revoking a phone's key ends that on each
+    machine you revoke it on (`nyan devices`, or from another phone); a machine's key ends only when you replace it,
+    which means pairing its phones again.
+  - We are not moving the long-lived keys to P-384 or another curve in the meantime: the affected algorithms are not
+    public, so a larger curve of the same kind may not help, and replacing the keys that pairing pins means pairing
+    every phone again. We would rather make that change once, for the post-quantum version.
 - **Plan.** Add a hybrid handshake (P-256 plus ML-KEM) as a new protocol version; the handshake already carries a
   version byte. This waits for ML-KEM in the WebCrypto of the browsers we support, Safari on iPhone in particular,
   so that the phone's private key stays non-extractable and we don't ship an unaudited cryptography library.
+  Because of the findings above, we are also evaluating a faster path: keep the long-lived keys as they are (the
+  phone's stays non-extractable P-256) and add ML-KEM only for the keys made fresh for each connection, from a reviewed
+  JavaScript or WebAssembly implementation, until Safari has ML-KEM. That would protect new sessions against
+  recording without pairing again, but proving who is on the other end would still rest on P-256 until the
+  long-lived keys move too. Not decided yet.
   Later: device identity (P-256 keys), the relay key-ownership proofs (P-256 ECDH with HKDF-SHA256) and plan tickets
   (Ed25519 signatures).
 - **Push notifications** use the Web Push encryption standard (RFC 8291, P-256), which we cannot change on our side.
