@@ -1,11 +1,11 @@
-// ★★ Teams across PCs from the phone (2026-11-30 / docs/TEAM.md §12 / beta, Plus).
+// ★★ Teams across PCs from the phone (2026-11-30 / docs/TEAM.md §12 / beta; open without Plus since 2026-12-06).
 //
 // A team is made on its lead's PC as always (§11). The phone then adds sessions **on another PC** to it: it is the one
 // party both PCs already trust, so it introduces them — once — and they talk over the relay from then on, without it:
 //   1. the member PC (B): `peerInvite` — "let the lead's PC (its key, from this phone's QR) reach these sessions"
 //   2. the lead's PC (A): `teamAddPeers` — "these sessions on B join the team"; A dials B and claims the invite
 //   ⚠️ If 2 fails, the invite is cancelled on B (it would expire by itself in 3 minutes anyway).
-// ⚠️ Both PCs need the `team-peer` mark (a relay, and Plus on ours) and a relay this phone knows (from its QR): agents
+// ⚠️ Both PCs need the `team-peer` mark (a relay) and a relay this phone knows (from its QR): agents
 //    meet only over relays in this beta. No mark ⇒ no menu item (fail-closed).
 
 import type { AgentFeature, SessionSummary } from '../../../shared/types.ts'

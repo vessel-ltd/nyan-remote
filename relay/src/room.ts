@@ -34,14 +34,15 @@ import { PLAN_LIMITS, type LicenseCheck } from '../../shared/license.ts'
  * ★★ How many phones can hang off one agent (the basis of the device limit in §14.1.1.5).
  *
  * ⚠️⚠️ **The limit lives on the relay side** (on the agent side it would be removed in the OSS).
- * ★ On our relay a room takes its plan's value (Free 2 / Plus 5, from a ticket or the free tier); this is the ceiling, and the
+ * ★ On our relay a room takes its plan's value (Free 3 / Plus 5, from a ticket or the free tier); this is the ceiling, and the
  *   whole allowance on a self-hosted relay.
  */
 export const MAX_DEVICES = 8
 
 /**
  * ★★ The free tier without sign-in (2026-09-27 / docs/BILLING.md): a room without a plan ticket takes this many phones,
- *   and each phone may use **one** such room (counted per phone key in `phoneLedger.ts`, after the phone proved its key).
+ *   and each phone may use `PLAN_LIMITS.free.maxMachines` such rooms (3 from 2026-12-06; counted per phone key in `phoneLedger.ts`,
+ *   after the phone proved its key).
  */
 export const FREE_ROOM_DEVICES = PLAN_LIMITS.free.maxDevices
 
@@ -138,7 +139,8 @@ export const REASON = {
   notAdmitted: 'Not accepted by the agent / agent が認めませんでした（登録されていない端末かもしれません）',
   // ★ The free tier without sign-in (2026-09-27). ⚠️ Each includes the fix
   updateApp: 'Update the app to connect without sign-in / アプリを更新してください',
-  freeUsed: 'Free: one machine per phone. Plus for more / 無料はマシン1台まで。2台目からは Plus',
+  // ★ 2026-12-06: no paid plan at relaunch ⇒ no "Plus for more"; the number comes from the plan table
+  freeUsed: `Free: up to ${PLAN_LIMITS.free.maxMachines} machines per phone / 無料はスマホ1台につきマシン${PLAN_LIMITS.free.maxMachines}台まで`,
   planChanged: 'The machine plan changed; reconnect / マシンのプランが変わりました。繋ぎ直してください',
   ledgerDown: 'Could not check the free slot; try again / 無料の枠を確かめられません。やり直してください',
   freeMoved: 'This phone now uses another machine for free / この端末は別のマシンを無料で使うことにしました',

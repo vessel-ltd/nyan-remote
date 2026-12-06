@@ -1,9 +1,10 @@
 // ★★ Per-phone ledger of "machines used on the free tier" (2026-09-27 / the free tier without sign-in / docs/BILLING.md §2.2).
+//   ★ 2026-12-06 (no paid plan at relaunch): 3 machines per phone (`PLAN_LIMITS.free`), was 1.
 //   ⚠️ Decisions live only in these pure functions (the Phones DO in `worker.ts` just wires reads and writes = runs from `npm test`).
 //
 // ★ Why per phone: without sign-in, relay sees only keys. Machine keys are free to make (so counting machines per account
 //   needs an account), but **a phone's key is the phone's identity in the app**: a second key means a second app install,
-//   which loses the one-screen view of every machine = the very thing the app is for. So "one machine per phone" is the free tier
+//   which loses the one-screen view of every machine = the very thing the app is for. So "N machines per phone" is the free tier
 //   that needs no account, and it is loose on purpose (CLAUDE.md §1.95).
 // ★ Rooms with a plan ticket (signed-in machines) are not counted here (their limits live in the account ledger / `ledger.ts`);
 //   connecting to one **releases** it from this ledger, so a machine that later signs in stops holding the phone's free slot.
@@ -78,8 +79,11 @@ export function phoneSweepAt(prev: PhoneLedger): number | undefined {
 /**
  * ★ May this phone use this machine (`agentKey`) on the free tier?
  *   - `licensed` (the room has a plan ticket) ⇒ pass, and **release** the room from this ledger (it is counted by the account instead)
- *   - `takeover` ⇒ the free slot **moves** here: every other room is dropped (returned in `moved`) and this one is claimed
- *     (★ the user's own act — pairing a machine, or "use this machine for free" — decides which machine is the free one / 2026-09-27)
+ *   - `takeover` ⇒ this room is claimed, and when that leaves more than `max` rooms, the **least recently used** other rooms
+ *     (⚠️ "used" = the last successful claim, i.e. when a connection started: traffic on an open connection does not refresh it)
+ *     are dropped (returned in `moved`) until `max` remain
+ *     (★ the user's own act — pairing a machine, or "use this machine for free" — decides which machines are the free ones / 2026-09-27;
+ *      with `max` above 1 (2026-12-06) only what does not fit moves, never every other room)
  *   - already claimed ⇒ pass if within the `max` oldest claims (update the time). Otherwise refuse (time unchanged)
  *   - not claimed with a free slot ⇒ add and pass
  *   - not claimed with all slots full ⇒ refuse (ledger unchanged apart from pruning)
@@ -92,10 +96,14 @@ export function claimRoom(prev: PhoneLedger, agentKey: string, licensed: boolean
     return { ok: true, ledger, moved: [], ...(had ? { released: true } : {}) }
   }
   if (takeover) {
-    const moved = Object.keys(ledger.rooms).filter((k) => k !== agentKey)
-    for (const k of moved) delete ledger.rooms[k]
     const kept = ledger.rooms[agentKey]
     ledger.rooms[agentKey] = { first: kept?.first ?? now, last: now }
+    // ⚠️ Oldest use first; ties by key (the same ledger always gives the same answer)
+    const others = Object.entries(ledger.rooms)
+      .filter(([k]) => k !== agentKey)
+      .sort(([ka, a], [kb, b]) => a.last - b.last || (ka < kb ? -1 : 1))
+    const moved = others.slice(0, Math.max(0, others.length + 1 - Math.max(1, max))).map(([k]) => k)
+    for (const k of moved) delete ledger.rooms[k]
     return { ok: true, ledger, moved }
   }
   const found = ledger.rooms[agentKey]

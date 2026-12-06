@@ -73,7 +73,7 @@ export async function health(): Promise<AgentHealth> {
       'agy-files',
       'agy-approve',
       'agy-auto-approve',
-      // ★ Teams across PCs (docs/TEAM.md §12 / beta): only while this PC may link (a relay, and Plus on ours)
+      // ★ Teams across PCs (docs/TEAM.md §12 / beta): only while this PC may link (it uses a relay; no Plus check since 2026-12-06)
       ...(peerPlan() === 'ok' ? (['team-peer'] as const) : []),
     ],
     // ★ The device key for ③. ⚠️ **Omitted** when unusable (the PWA then fails to match and

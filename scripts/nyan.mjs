@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hints, LAUNCHD_LABEL, launchdLogPath, recentLogLines, serviceKind } from './lib/service.mjs'
 import { t } from '../shared/i18n.ts'
+import { PLAN_LIMITS } from '../shared/license.ts'
 import { initCliLang } from './lib/lang.mjs'
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -159,18 +160,18 @@ export function helpDetail() {
 `,
     ),
     login: t(
-      `nyan login — Plus のためにログインする（nyan-team relay でマシンを増やす）
+      `nyan login — nyan-team のアカウントにログインする（いまは要りません）
 
   GitHub でログインし、このマシンをアカウントに登録します（ブラウザでコードを入れます）。
-  無料（アカウント不要）: スマホ1台につきマシン1台・マシン1台につきスマホ2台。
-  Plus（$2.99/月・$24/年）: マシン5台・スマホ5台。
+  いまは有料のプランがありません。nyan-team relay はアカウントなしで無料です
+  （スマホ1台につきマシン${PLAN_LIMITS.free.maxMachines}台・マシン1台につきスマホ${PLAN_LIMITS.free.maxDevices}台）。
   ⚠️ Tailscale や自分の relay で使うなら要りません。
 `,
-      `nyan login — sign in for Plus (more machines on the nyan-team relay)
+      `nyan login — sign in to a nyan-team account (not needed now)
 
   Signs in with GitHub and registers this machine to your account (you enter a code in the browser).
-  Free (no account): one machine per phone, 2 phones per machine.
-  Plus ($2.99/month or $24/year): 5 machines, 5 phones.
+  There is no paid plan right now: the nyan-team relay is free without an account
+  (${PLAN_LIMITS.free.maxMachines} machines per phone, ${PLAN_LIMITS.free.maxDevices} phones per machine).
   ⚠️ Not needed with Tailscale or your own relay.
 `,
     ),
@@ -189,13 +190,13 @@ export function helpDetail() {
 `,
     ),
     account: t(
-      `nyan account — プランと上限
+      `nyan account — ログインの様子
 
-  いまのプラン・使えるマシンとスマホの数・relay が受け付けているかを出します。
+  このマシンがログインしているか、しているならそのプラン・台数と relay が受け付けているかを出します。
 `,
-      `nyan account — plan and limits
+      `nyan account — sign-in state
 
-  Shows your plan, how many machines and phones you can use, and whether the relay accepts this machine.
+  Shows whether this machine is signed in and, if it is, its plan, limits and whether the relay accepts it.
 `,
     ),
     uninstall: t(
@@ -242,9 +243,9 @@ export function helpText() {
   nyan pending     承認待ちがあるか
   nyan keys        打鍵の入口の確認
   nyan team        管理役のセッションからほかのセッションを使う（/nyan-team）
-  nyan login       Plus のためにログインする（GitHub・マシンを増やす）
+  nyan login       アカウントにログインする（いまは要りません）
   nyan logout      ログアウトする（このマシンをアカウントから外す）
-  nyan account     プランと上限
+  nyan account     ログインの様子
   nyan uninstall   このマシンから外す（鍵と登録は残す。--purge で全部）
   nyan version     版
   nyan help <コマンド>  そのコマンドの詳しい使い方（nyan <コマンド> --help でも同じ）
@@ -262,9 +263,9 @@ export function helpText() {
   nyan pending     whether an approval is pending
   nyan keys        check the keystroke path
   nyan team        direct other sessions from a lead session (/nyan-team)
-  nyan login       sign in for Plus (GitHub; more machines)
+  nyan login       sign in to an account (not needed now)
   nyan logout      sign out (removes this machine from the account)
-  nyan account     plan and limits
+  nyan account     sign-in state
   nyan uninstall   remove from this machine (keeps keys and registrations; --purge removes all)
   nyan version     version
   nyan help <command>  detailed usage (same as nyan <command> --help)

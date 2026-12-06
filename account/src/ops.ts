@@ -4,6 +4,10 @@
 //   ★★ Moved to Workers Paid ($5/month) on 2026-09-25 ⇒ the daily free tier (100k) is gone, so watch **the monthly included amount**:
 //      ① if the projection of any kind for this month (average so far × days in month) looks set to exceed the included amount, once that month
 //      ② a daily spike (`spikeDailyRequests`) once that day (a sign of overuse, runaway or attack)
+//      ③ ★ one relay room far above everyone else (`roomSpikeDaily`) once that day (2026-12-06 / no paid plan, HANDOFF 5.0-ef)
+//         ⚠️⚠️ Only **Cloudflare's own count** (messages per Durable Object, by Cloudflare's object id). The relay's code still
+//            logs and stores nothing, and nothing new is stored here (user decision: record within the rules we have).
+//         ⚠️ No automatic stop yet: the alert tells the operators, who decide (the limit comes later if rooms like this appear).
 // ⚠️ Decisions live here (runs from `npm test`). Cloudflare's hooks (D1, email, GraphQL) are wired in `worker.ts`.
 // ⚠️ Only counts are shown (no personal GitHub names or machine names).
 
@@ -24,6 +28,21 @@ export interface UsageDay {
   doMessages: number
   /** Seconds the Durable Objects were awake */
   activeSec: number
+  /**
+   * ★ The busiest Durable Object that day by WebSocket messages it sent (= frames the relay passed on), as Cloudflare
+   *   counts them. `id` is Cloudflare's object id (not a machine key), `ns` its namespace id.
+   *   ⚠️ Only today and yesterday (`ROOMS_QUERY` asks each day on its own) ⇒ absent on older days.
+   */
+  topRoom?: RoomDay
+}
+
+/** ★ The busiest Durable Object of one day (`ROOMS_QUERY`) */
+export interface RoomDay {
+  date: string
+  id: string
+  /** Namespace id (⚠️ every namespace of the account is counted; today only relay rooms send WebSocket messages) */
+  ns: string
+  messages: number
 }
 
 export interface Stats {
@@ -53,6 +72,11 @@ export const WS_MESSAGES_PER_REQUEST = 20
 
 /** ★ Default daily spike threshold (requests = worker + DO). ⚠️ Currently just under 200k even on busy days */
 export const DEFAULT_SPIKE_DAILY = 300_000
+/**
+ * ★ Default threshold for one relay room in a day (WebSocket messages). ⚠️ Our own busiest room was 30k–163k a day
+ *   (2026-11-28 to 12-06, three PCs with teams) ⇒ about 20× that.
+ */
+export const DEFAULT_ROOM_SPIKE_DAILY = 3_000_000
 
 export const dayTotal = (d: UsageDay) => Object.values(d.workers).reduce((a, b) => a + b, 0) + d.durableObjects
 
@@ -90,11 +114,17 @@ export function monthUsage(days: UsageDay[], now: number): MonthUsage {
 
 const n = (v: number) => v.toLocaleString('en-US')
 
+/** ★ A threshold from the settings, or the default when it is not a positive number */
+export const usableThreshold = (v: number, fallback: number) => (Number.isFinite(v) && v > 0 ? v : fallback)
+
 /**
  * ★★ What to report (a). Once per `key` (the caller checks with `alerted` / `markAlert`).
  *   ① month: kinds whose projection exceeds the included amount (once that month) ② day: spikes (once that day)
  */
-export function usageAlerts(days: UsageDay[], now: number, spikeDaily: number): { key: string; subject: string; text: string }[] {
+export function usageAlerts(days: UsageDay[], now: number, spikeDailySetting: number, roomSpikeSetting: number = DEFAULT_ROOM_SPIKE_DAILY): { key: string; subject: string; text: string }[] {
+  // ⚠️ A broken setting (`Number('3_000_000')` is NaN) falls back to the default: NaN made every room alert (codex)
+  const spikeDaily = usableThreshold(spikeDailySetting, DEFAULT_SPIKE_DAILY)
+  const roomSpikeDaily = usableThreshold(roomSpikeSetting, DEFAULT_ROOM_SPIKE_DAILY)
   const m = monthUsage(days, now)
   const out: { key: string; subject: string; text: string }[] = []
   for (const k of KINDS) {
@@ -122,6 +152,25 @@ export function usageAlerts(days: UsageDay[], now: number, spikeDaily: number): 
         `  Durable Objects: ${n(today.durableObjects)}`,
         ...Object.entries(today.workers).map(([k, v]) => `  ${k}: ${n(v)}`),
         `  errors: ${today.errors}`,
+        '',
+        'Details: https://account.nyan-team.app/admin',
+      ].join('\n'),
+    })
+  }
+  // ③ One room far above the others (a tunnel-like use, a runaway loop). Cloudflare's count only (see the top)
+  //   ⚠️ Yesterday too: a room that passes the line after the last hourly run of the day is caught the next hour (codex)
+  const yesterday = new Date(now - 86400e3).toISOString().slice(0, 10)
+  for (const room of [yesterday, date].map((x) => days.find((y) => y.date === x)?.topRoom)) {
+    if (!room || !(room.messages >= roomSpikeDaily)) continue
+    out.push({
+      key: `room:${room.date}`,
+      subject: `[nyan-team] One relay room passed ${n(room.messages)} messages in a day (${room.date})`,
+      text: [
+        `Busiest relay room on UTC ${room.date}: ${n(room.messages)} WebSocket messages (alert at ${n(roomSpikeDaily)})`,
+        `Cloudflare object id: ${room.id.slice(0, 16)}… (namespace ${room.ns.slice(0, 8)}…)`,
+        '',
+        'This is Cloudflare’s own count; the relay stores nothing about it. There is no automatic stop yet.',
+        'Cloudflare dashboard → Workers → nyan-relay → Durable Objects shows the object.',
         '',
         'Details: https://account.nyan-team.app/admin',
       ].join('\n'),
@@ -166,6 +215,41 @@ export const USAGE_QUERY = `query($a:String!,$s:Date!){viewer{accounts(filter:{a
  p: durableObjectsPeriodicGroups(limit:1000, filter:{date_geq:$s}){ sum{activeTime} dimensions{date} }
 }}}`
 
+/**
+ * ★ The busiest Durable Object of today (`t`) and of yesterday (`y`), each day asked on its own
+ *   (⚠️ one top-N over the month let busy older days push today out / codex). A separate request from `USAGE_QUERY`:
+ *   if Cloudflare refuses this one, the usage alerts and `/admin` still work.
+ */
+export const ROOMS_QUERY = `query($a:String!,$t:Date!,$y:Date!){viewer{accounts(filter:{accountTag:$a}){
+ t: durableObjectsPeriodicGroups(limit:1, filter:{date:$t}, orderBy:[sum_outboundWebsocketMsgCount_DESC]){ sum{outboundWebsocketMsgCount} dimensions{date objectId namespaceId} }
+ y: durableObjectsPeriodicGroups(limit:1, filter:{date:$y}, orderBy:[sum_outboundWebsocketMsgCount_DESC]){ sum{outboundWebsocketMsgCount} dimensions{date objectId namespaceId} }
+}}}`
+
+/** ★ Read `ROOMS_QUERY`'s answer: the busiest room per day (⚠️ never throws: broken rows and answers give nothing) */
+export function parseRooms(j: unknown): RoomDay[] {
+  const a = (j as { data?: { viewer?: { accounts?: unknown[] } } } | null)?.data?.viewer?.accounts?.[0] as Record<string, unknown> | undefined
+  const best = new Map<string, RoomDay>()
+  for (const alias of ['t', 'y']) {
+    const rows = a?.[alias]
+    for (const x of Array.isArray(rows) ? (rows as { sum?: { outboundWebsocketMsgCount?: unknown }; dimensions?: Record<string, unknown> }[]) : []) {
+      const messages = x?.sum?.outboundWebsocketMsgCount
+      const { date, objectId: id, namespaceId: ns } = x?.dimensions ?? {}
+      if (typeof messages !== 'number' || !Number.isFinite(messages) || typeof date !== 'string' || typeof id !== 'string') continue
+      const prev = best.get(date)
+      if (!prev || messages > prev.messages) best.set(date, { date, id, ns: typeof ns === 'string' ? ns : '', messages })
+    }
+  }
+  return [...best.values()]
+}
+
+/** ★ Put each day's busiest room on that day (⚠️ only days already in `days`) */
+export function withRooms(days: UsageDay[], rooms: RoomDay[]): UsageDay[] {
+  return days.map((d) => {
+    const r = rooms.find((x) => x.date === d.date)
+    return r ? { ...d, topRoom: r } : d
+  })
+}
+
 /** ★ The `/admin` page (⚠️ no scripts, counts only) */
 const ADMIN_NOTICE: Record<string, string> = {
   sent: 'Test email sent. Check your inbox (and spam).',
@@ -179,7 +263,7 @@ export function adminPage(o: { stats: Stats; usage: UsageDay[] | string; spikeDa
     typeof o.usage === 'string'
       ? `<p class="card">Cloudflare usage: ${esc(o.usage)}</p>`
       : monthTable(monthUsage(o.usage, o.now)) +
-        `<table><tr><th>Date (UTC)</th><th>Total</th><th>DO</th><th>Workers</th><th>Errors</th><th>DO active</th></tr>${[...o.usage]
+        `<table><tr><th>Date (UTC)</th><th>Total</th><th>DO</th><th>Workers</th><th>Errors</th><th>DO active</th><th>Busiest room</th></tr>${[...o.usage]
           .reverse()
           .slice(0, 14)
           .map((d) => {
@@ -189,7 +273,7 @@ export function adminPage(o: { stats: Stats; usage: UsageDay[] | string; spikeDa
               Object.entries(d.workers)
                 .map(([k, v]) => `${k.replace(/^nyan-/, '')} ${n(v)}`)
                 .join(', '),
-            )}</td><td>${n(d.errors)}</td><td>${n(d.activeSec)}s</td></tr>`
+            )}</td><td>${n(d.errors)}</td><td>${n(d.activeSec)}s</td><td>${d.topRoom ? n(d.topRoom.messages) : '—'}</td></tr>`
           })
           .join('')}</table>`
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

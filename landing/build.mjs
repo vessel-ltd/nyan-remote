@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// ★ Build the landing, pricing and legal pages (2026-09-24 / item 6 of docs/BILLING.md §5). `node landing/build.mjs` ⇒ `landing/public/`
+// ★ Build the landing and legal pages (2026-09-24 / item 6 of docs/BILLING.md §5). `node landing/build.mjs` ⇒ `landing/public/`
+//   ★ 2026-12-06 (user decision): no paid plan at relaunch ⇒ no price table and no Plus here. The billing base stays dormant
+//     (account pages, Stripe, `PLAN_LIMITS.plus`); the limits shown are the free row of `PLAN_LIMITS`.
 //   ★★ **The site is English only** (2026-09-25 / user decision: show no trace of Japanese to foreign users).
 //   ⚠️ The only exception is **the Japanese version of the Specified Commercial Transactions Act notice**, `/ja/legal/law/` (Japanese consumers need it in Japanese).
 //      It is linked only from the English notice page (nowhere else).
@@ -46,7 +48,6 @@ const REPO = 'https://github.com/vessel-ltd/nyan-team'
 const SUPPORT = 'support@nyan-team.app'
 const SUPPORT_FORM = `${ACCOUNT}/#support`
 const FREE = PLAN_LIMITS.free
-const PLUS = PLAN_LIMITS.plus
 
 const SITE = 'https://nyan-team.app'
 
@@ -139,7 +140,7 @@ function home(lang) {
 <h1>${t('<span>いつもの claude と codex のまま、</span><span>スマホから。</span>', '<span>Keep running claude&nbsp;and&nbsp;codex.</span> <span>Use them from your phone.</span>')}</h1>
 <p class="lead">${t('もう始めてある Claude Code と Codex のセッションを、全部のアカウント・全部のマシンから、1つの画面に。', 'The Claude Code and Codex sessions you already started, from every account and every machine, in one place.')}</p>
 <p class="chips"><span>${t('tmux なし', 'No tmux')}</span><span>${t('SSH なし', 'No SSH')}</span><span>${t('起動し直しなし', 'No relaunching')}</span></p>
-<p><a class="btn" href="#install">${t('はじめる', 'Get started')}</a> <a class="btn ghost" href="#pricing">${t('料金', 'Pricing')}</a></p>
+<p><a class="btn" href="#install">${t('はじめる', 'Get started')}</a> <a class="btn ghost" href="${REPO}">GitHub</a></p>
 <p class="small dim">${t(`無料から始められます・<a href="${REPO}">オープンソース（MIT）</a>・E2E で暗号化`, `Free to start · <a href="${REPO}">Open source (MIT)</a> · End-to-end encrypted`)}</p>
 </div>
 <figure class="phone hero-shot"><img class="peek" src="/icon.png" width="512" height="512" alt=""><img src="/shots/list.png" width="390" height="780" alt="${t('2台のマシンと2つのアカウントのセッションが1つの一覧に', 'Sessions from two machines and two accounts in one list')}"></figure>
@@ -193,13 +194,12 @@ function home(lang) {
 <p>${t(`スマホで <a href="${APP}">${APP.replace('https://', '')}</a> を開いてホーム画面に追加し、<strong>ホーム画面から開いてから</strong> QR を読みます。`, `On your phone, open <a href="${APP}">${APP.replace('https://', '')}</a> and add it to your home screen, then <strong>open it from there</strong> and scan the QR code.`)}</p>
 <p class="dim">${t('iPhone ではこの順番が大事です（ホーム画面のアプリは Safari とデータが別なので、Safari のタブでペアリングしても引き継がれません）。ブラウザのまま使うなら、そのままペアリングして構いません。', 'On iPhone the order matters: the Home Screen app keeps its data apart from Safari, so a pairing done in a Safari tab does not carry over. To use it in the browser instead, just pair there.')}</p>
 
-<h2 id="pricing">${t('料金', 'Pricing')}</h2>
+<h2 id="pricing">${t('料金', 'Cost')}</h2>
 <div class="grid">
-<div class="card"><h3>Free</h3><p class="price">$0</p><p>${t(`スマホ1台につきマシン ${FREE.maxMachines}台・マシン1台につきスマホ ${FREE.maxDevices}台（こちらの relay）`, `${FREE.maxMachines} machine per phone, ${FREE.maxDevices} phones per machine (our relay)`)}</p><p class="dim">${t('アカウント不要・機能は全部使えます。QR を読んだマシンが無料の1台になります', 'No account · all features included. The machine you pair last is your free one')}</p></div>
-<div class="card"><h3>Plus</h3><p class="price">$2 / ${t('月', 'month')}</p><p>${t('年払い $24（年に1回の請求）', 'billed $24 yearly')}</p><p class="dim">${t('または月払い $2.99 / 月', 'or $2.99 month-to-month')}</p><p>${t(`マシン ${PLUS.maxMachines}台・スマホ ${PLUS.maxDevices}台`, `${PLUS.maxMachines} machines, ${PLUS.maxDevices} phones`)}</p><p><a class="btn" href="${ACCOUNT}">${t('アカウントへ', 'Go to account')}</a></p></div>
-<div class="card"><h3>${t('自分で運用', 'Self-hosted')}</h3><p class="price">$0</p><p>${t('Tailscale か、自分の Cloudflare の relay。台数の制限なし・アカウント不要', 'Tailscale or your own Cloudflare relay. No limits, no account')}</p><p><a href="${REPO}">GitHub</a></p></div>
+<div class="card"><h3>nyan-team relay</h3><p class="price">$0</p><p>${t(`スマホ1台につきマシン ${FREE.maxMachines}台・マシン1台につきスマホ ${FREE.maxDevices}台`, `${FREE.maxMachines} machines per phone, ${FREE.maxDevices} phones per machine`)}</p><p class="dim">${t('アカウント不要・機能は全部使えます', 'No account · all features included')}</p></div>
+<div class="card"><h3>${t('自分で運用', 'Self-hosted')}</h3><p class="price">$0</p><p>${t('Tailscale か、自分の Cloudflare の relay。マシンの台数の制限なし・アカウント不要', 'Tailscale or your own Cloudflare relay. No machine limit, no account')}</p><p><a href="${REPO}">GitHub</a></p></div>
 </div>
-<p class="dim">${t('価格は税込み・米ドルです（日本円のカードでは、カード会社の換算レートが適用されます）。いつでも解約でき、次の更新日から請求されません。', 'Prices are in US dollars and include tax. Cancel anytime; you will not be charged from the next renewal.')}</p>
+<p class="dim">${t('nyan-team relay の運用にはお金がかかっています。いまは常識的な範囲の利用なら無料です。費用が増えたら、制限を設けるか、たくさん使う人向けに有料のプランを足すかもしれません。自分の relay や Tailscale で使うのは、ずっと無料です。', 'Our relay costs money to run. It’s free within fair use for now; if costs grow, we may set limits or add a paid plan for heavy use. Running your own relay or using Tailscale stays free.')}</p>
 <h2 id="soon">${t('これから', 'Roadmap')}</h2>
 <ul class="roadmap">
 ${ROADMAP.map((r) => `<li><strong>${esc(r.title)}</strong> ${esc(r.text.charAt(0).toUpperCase() + r.text.slice(1))}</li>`).join('\n')}
@@ -217,14 +217,11 @@ function law(lang) {
     [t('所在地', 'Address'), c.address],
     [t('電話番号', 'Phone'), t(`請求があった場合は遅滞なく開示いたします（${SUPPORT} までご連絡ください）`, `Disclosed without delay upon request (write to ${SUPPORT}).`)],
     [t('メールアドレス', 'Email'), SUPPORT],
-    [t('販売価格', 'Price'), t('料金ページに表示（税込・米ドル）: Plus 月額 $2.99・年額 $24', 'Shown on the pricing page (tax included, US dollars): Plus $2.99/month or $24/year.')],
-    [t('通貨', 'Currency'), t('米ドルでの請求です。日本円のカードでお支払いの場合、カード会社の換算レートと手数料が適用されます', 'Charged in US dollars. If your card is in another currency, your card issuer’s exchange rate and fees apply.')],
+    // ★ 2026-12-06: no paid plan at relaunch ⇒ no payment, cancellation or refund rows (they would describe nothing on sale).
+    //   ⚠️ If a paid plan comes back, put those rows back here (git history before 2026-12-06 has the wording) before selling.
+    [t('販売価格', 'Price'), t('現在、有料のプランはありません（本サービスは無料でご利用いただけます）', 'There is no paid plan at present (the Service is free of charge).')],
     [t('商品代金以外の必要料金', 'Additional fees'), t('インターネットの通信料金はお客様のご負担です', 'Internet connection fees are borne by the customer.')],
-    [t('支払方法', 'Payment method'), t('クレジットカード・デビットカード（Stripe）', 'Credit or debit card (Stripe)')],
-    [t('支払時期', 'Payment timing'), t('お申し込み時にお支払い。以後は更新日（毎月または毎年）に自動で請求します', 'Charged at sign-up, then automatically on each renewal date (monthly or yearly).')],
-    [t('サービスの提供時期', 'Service delivery'), t('決済の完了後、すぐにご利用いただけます（PC で nyan account を打つとその場で反映されます。打たなくても1時間以内に反映されます）', 'Available right after payment (run nyan account on your PC to apply it at once; otherwise it applies within an hour).')],
-    [t('解約', 'Cancellation'), t('アカウントの画面からいつでも解約できます。次の更新日以降は請求されません。期間の途中の解約による日割りの返金はありません', 'Cancel anytime from the account page. You will not be charged from the next renewal. No prorated refunds for the remainder of a period.')],
-    [t('返品・返金', 'Returns and refunds'), t('デジタルサービスの性質上、お支払い後の返金は原則としてお受けしておりません。不具合によりご利用いただけない場合はお問い合わせください', 'Due to the nature of digital services, payments are generally non-refundable. If you cannot use the service because of a defect, please contact us.')],
+    [t('有料のプランについて', 'Paid plans'), t('有料のプランを始めるときは、その前に支払方法・支払時期・提供時期・解約・返金の条件をこのページに載せます', 'If we add a paid plan, we will list its payment method and timing, delivery, cancellation and refund terms on this page before selling it.')],
     [t('動作環境', 'Requirements'), t('PC: WSL・macOS・Linux（Node.js 24・一度は使った Claude Code）／スマホ: iOS 16.4 以降の Safari、または Android の Chrome', 'PC: WSL, macOS or Linux (Node.js 24, Claude Code used at least once) / Phone: Safari on iOS 16.4 or later, or Chrome on Android')],
   ]
   return page(
@@ -247,14 +244,14 @@ function terms(lang) {
     lang === 'ja' ? '/ja/legal/terms/' : '/legal/terms/',
     t('利用規約 — nyan-team', 'Terms of Service — nyan-team'),
     `<h1>${t('利用規約', 'Terms of Service')}</h1>
-<p>${t(`この規約は、${c}（以下「当社」）が提供する nyan-team のホスティングサービス（こちらの relay・アカウント・有料プラン。以下「本サービス」）の利用条件を定めます。`, `These terms govern your use of the hosted services for nyan-team (our relay, accounts and paid plans; the "Service") provided by ${c} ("we").`)}</p>
+<p>${t(`この規約は、${c}（以下「当社」）が提供する nyan-team のホスティングサービス（こちらの relay とアカウント。以下「本サービス」）の利用条件を定めます。`, `These terms govern your use of the hosted services for nyan-team (our relay and accounts; the "Service") provided by ${c} ("we").`)}</p>
 ${s(t('1. 本サービスとソフトウェア', '1. The Service and the software'),
   t('nyan-team のソフトウェア（agent・アプリ・relay のコード）は MIT ライセンスで公開されており、その利用にはそのライセンスが適用されます。この規約は、当社が運営するホスティングサービスの利用に適用されます。', 'The nyan-team software (agent, app and relay code) is published under the MIT License, which governs its use. These terms apply to the hosted services we operate.'))}
 ${s(t('2. アカウント', '2. Accounts'),
   t('本サービスの一部は GitHub のアカウントでのログインが必要です。アカウントとマシンの合言葉の管理はお客様の責任で行ってください。', 'Parts of the Service require signing in with a GitHub account. You are responsible for keeping your account and machine credentials secure.'))}
-${s(t('3. プランと料金', '3. Plans and fees'),
-  t(`無料プランではマシン ${FREE.maxMachines}台・スマホ ${FREE.maxDevices}台まで、Plus ではマシン ${PLUS.maxMachines}台・スマホ ${PLUS.maxDevices}台までご利用いただけます。Plus の料金は料金ページに表示のとおりで、Stripe を通じて更新日ごとに自動で請求されます。`, `The free plan allows up to ${FREE.maxMachines} machine and ${FREE.maxDevices} phones; Plus allows up to ${PLUS.maxMachines} machines and ${PLUS.maxDevices} phones. Plus fees are as shown on the pricing page and are charged automatically through Stripe on each renewal date.`),
-  t('解約はアカウントの画面からいつでもでき、次の更新日以降は請求されません。期間の途中の解約による日割りの返金はありません。当社は、30日前までに通知することで料金とプランの内容を変更できます。', 'You can cancel anytime from the account page and will not be charged from the next renewal. There are no prorated refunds. We may change fees or plan contents with 30 days’ notice.'))}
+${s(t('3. 料金', '3. Fees'),
+  t(`本サービスは現在無料です。こちらの relay では、スマホ1台につきマシン ${FREE.maxMachines}台・マシン1台につきスマホ ${FREE.maxDevices}台まで、常識的な範囲でご利用いただけます。`, `The Service is currently free of charge. On our relay you can use up to ${FREE.maxMachines} machines per phone and ${FREE.maxDevices} phones per machine, within fair use.`),
+  t('relay の運用には費用がかかります。費用が増えた場合、当社は、30日前までに通知することで、利用の制限を設けたり、たくさん使う方向けの有料プランを追加したりすることがあります。', 'Our relay costs money to run. If costs grow, we may set usage limits or add a paid plan for heavy use, with 30 days’ notice.'))}
 ${s(t('4. 禁止事項', '4. Prohibited use'),
   t('本サービスを、法令に反する目的、他人の権利を侵害する目的、relay を大容量のファイル転送や本来の目的以外の中継に使う目的、または本サービスの運営を妨げる方法で利用してはなりません。当社は、これに当たると判断した場合、事前の通知なく利用を制限または停止できます。', 'You may not use the Service for unlawful purposes, to infringe others’ rights, to use the relay for bulk file transfer or relaying unrelated to its purpose, or in any way that disrupts its operation. We may restrict or suspend use without notice if we determine this applies.'))}
 ${s(t('5. 保証の否認', '5. No warranty'),
@@ -289,7 +286,7 @@ ${li([
   t('GitHub のアカウントの id と表示名（ログインのため）。GitHub のトークンは確認に一度使うだけで保存しません。パスワードは受け取りません', 'Your GitHub account id and username (for sign-in). GitHub tokens are used once for verification and not stored. We do not receive your password'),
   t('登録したマシンの名前・公開鍵・最後に使った日時（台数の管理のため）。マシンの合言葉はハッシュだけを保存します', 'Names, public keys and last-used times of your registered machines (to manage limits). Machine credentials are stored only as hashes'),
   t('Stripe の顧客 id と契約の状態（お支払いのため）。Stripe の顧客を作るときに、お支払いとアカウントを結び付けるため GitHub のユーザー名とアカウントの id を Stripe に渡します。お支払いの際に入力された情報（カード・メールアドレス・名前・請求先の住所）は Stripe が当社に代わって処理し、当社の Stripe のアカウントに保持されます。当社はそれを自社のデータベースには写しません。Stripe から届く決済の通知にそれが含まれることがありますが、契約の状態を読み直すためだけに使い、保存しません', 'Your Stripe customer id and subscription status (for billing). When we create your Stripe customer, we give Stripe your GitHub username and account id so payments can be matched to your account. The details you enter at checkout (card, email address, name and billing address) are processed by Stripe on our behalf and kept in our Stripe account; we do not copy them into our own database. Payment notifications from Stripe may include them; we use them only to re-read your subscription status and do not store them'),
-  t('当社の relay の無料プランを使うスマホについて: スマホの公開鍵と、そのスマホが無料で使ったマシンの公開鍵、最初と最後に使った日時（1台のスマホで無料のマシンを1台に数えるため）。名前やアカウントは記録しませんが、<code>nyan login</code> したマシンなら、その公開鍵はアカウントのマシンの公開鍵と同じです', 'For phones that use our relay on the free plan: the phone’s public key, the public keys of the machines it used for free, and when it first and last used each (so each phone gets one free machine). No name or account is recorded with it, but a machine signed in with <code>nyan login</code> has the same public key in your account'),
+  t('当社の relay の無料プランを使うスマホについて: スマホの公開鍵と、そのスマホが無料で使ったマシンの公開鍵、最初と最後に使った日時（1台のスマホで無料で使えるマシンの台数を数えるため）。名前やアカウントは記録しませんが、<code>nyan login</code> したマシンなら、その公開鍵はアカウントのマシンの公開鍵と同じです', 'For phones that use our relay on the free plan: the phone’s public key, the public keys of the machines it used for free, and when it first and last used each (to count the free machines of each phone). No name or account is recorded with it, but a machine signed in with <code>nyan login</code> has the same public key in your account'),
   t('アカウントの画面のお問い合わせフォームを使った場合: 本文と、入力された名前と返信先のメールアドレス（どちらも任意）に、GitHub のユーザー名と id・アカウントの id・プラン・マシンの台数を添えて、Cloudflare Email Routing を通じて当社のサポート用のメールボックスへメールで送ります（お問い合わせに答えるため）。メールは当社のやり取りの記録としてそのメールボックスに残ります', 'If you use the contact form on the account page: your message and the name and reply address you enter (both optional), together with your GitHub username and id, account id, plan and number of machines. They are emailed to our support mailbox through Cloudflare Email Routing so we can answer you, and the email stays in that mailbox as our record of the conversation'),
   t('当社にメールを送った場合: 本文・送信元のアドレス・名前（メールに含まれていれば）。Cloudflare Email Routing を通じて当社のサポート用のメールボックスに届き、お問い合わせに答えるため、やり取りの記録としてそこに残ります', 'If you email us: your message, your address and your name (if the email includes it). It reaches our support mailbox through Cloudflare Email Routing and stays there as our record of the conversation, so we can answer you'),
   t('当社のすべてのサービス（relay・アプリの配布元・アカウント・このサイト）への接続と要求の記録（時刻・要求先・送受信の量・IP アドレスなど。障害の調査と不正な利用の防止のため。Cloudflare の記録として短期間だけ残ります）。ログインの試行は不正を防ぐため IP アドレスごとに数えますが、その数は保存しません', 'Connection and request logs for all our services (the relay, the app, the account service and this website): times, addresses requested, traffic volume, IP addresses and similar; for troubleshooting and abuse prevention; kept briefly in Cloudflare’s logs. Sign-in attempts are counted per IP address to limit abuse; those counts are not stored'),

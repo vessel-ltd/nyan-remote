@@ -14,6 +14,7 @@ import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 import { ACCOUNT_ORIGIN, GITHUB_CLIENT_ID } from '../shared/distribution.ts'
 import { t } from '../shared/i18n.ts'
+import { PLAN_LIMITS } from '../shared/license.ts'
 import { agentUrl, initCliLang } from './lib/lang.mjs'
 import { isMain } from './lib/isMain.mjs'
 import { openUrl } from './lib/openUrl.mjs'
@@ -272,7 +273,8 @@ export async function account(f = fetch) {
     if (readAccount()) {
       console.log(t('ログインは済んでいます。agent が拾うまで最大1分です（少し待ってから、もう一度 nyan account）', 'You are signed in. The agent picks it up within a minute (wait a moment, then run nyan account again)'))
     } else {
-      console.log(t('ログインしていません（無料: スマホ1台につきマシン1台。マシンを増やすなら Plus: nyan login）', 'Not signed in (Free: one machine per phone. For more machines, Plus: nyan login)'))
+      // ★ 2026-12-06: no paid plan ⇒ not being signed in is the normal state (no upsell)
+      console.log(t(`ログインしていません（要りません: nyan-team relay はスマホ1台につきマシン${PLAN_LIMITS.free.maxMachines}台まで無料）`, `Not signed in (not needed: the nyan-team relay is free for up to ${PLAN_LIMITS.free.maxMachines} machines per phone)`))
     }
     if (a.problem) console.log(`  ${a.problem}`)
     return 0
@@ -282,7 +284,7 @@ export async function account(f = fetch) {
   console.log(t(`プラン:     ${plan}（マシン ${a.maxMachines ?? '?'}台・スマホ ${a.maxDevices ?? '?'}台まで）`, `Plan:     ${plan} (up to ${a.maxMachines ?? '?'} machines, ${a.maxDevices ?? '?'} phones)`))
   const relay = {
     ok: t('受け付けられています', 'accepted'),
-    'machine-limit': t('⚠️ マシンの台数の上限です（アカウントの画面で外すか Plus に）', '⚠️ machine limit reached (remove one on the account page or upgrade)'),
+    'machine-limit': t('⚠️ マシンの台数の上限です（アカウントの画面で外してください）', '⚠️ machine limit reached (remove one on the account page)'),
     invalid: t('⚠️ 利用券が通りません', '⚠️ usage ticket rejected'),
     expired: t('⚠️ 利用券が切れています', '⚠️ usage ticket expired'),
     revoked: t('⚠️ このマシンはアカウントから外されました（nyan login し直してください）', '⚠️ this machine was removed from the account (run nyan login again)'),

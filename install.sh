@@ -387,7 +387,7 @@ fi
 #      and the issued one-time token stayed **alive for 5 minutes**.
 #   ⇒ Only print instructions. People who want to register type `npm run pair` themselves (it exits once scanned).
 printf '\n%s\n\n' "$(tr2 '✅ 入りました。' '✅ Installed.')"
-# ★ Our hosted relay (the default) needs no account for one machine per phone (2026-09-27); `nyan login` is for Plus ⇒ say so, after pairing
+# ★ Our hosted relay (the default) needs no account (2026-09-27; no paid plan from 2026-12-06, 3 machines per phone) ⇒ say so, after pairing
 # ★ 2026-09-24: point to `nyan`, which works from anywhere (`scripts/lib/cli.mjs`; from a new shell).
 #   ⚠️ For machines where `nyan` could not be placed (another tool uses the name), also list the form with the path
 if [ -z "$SERVICE" ]; then
@@ -395,7 +395,7 @@ if [ -z "$SERVICE" ]; then
 else
   printf '%s\n' "$(tr2 '★ スマホを登録するには（新しいシェルで）: nyan pair' '★ To register a phone (in a new shell): nyan pair')"
 fi
-printf '%s\n' "$(tr2 '   （アカウントは要りません。nyan-team relay で複数の PC を使うなら Plus: nyan login）' '   (No account needed. For several PCs on the nyan-team relay, Plus: nyan login)')"
+printf '%s\n' "$(tr2 '   （アカウントは要りません）' '   (No account needed)')"
 printf '%s\n' "$(tr2 "   （nyan が使えないときは: cd ${HOME_DIR} && npm run pair）" "   (if nyan is not available: cd ${HOME_DIR} && npm run pair)")"
 printf '%s\n' "$(tr2 '★ 更新は: nyan update ／ 様子は: nyan status' '★ To update: nyan update / status: nyan status')"
 # ⚠️ mac uses zsh (`install-relay.mjs` also detects zsh and writes `.zshrc`), so

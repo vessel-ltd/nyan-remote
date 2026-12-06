@@ -15,7 +15,7 @@
 
 import { toBase64Url } from '../../shared/crypto.ts'
 import { licenseFor, PLAN_LIMITS, type License } from '../../shared/license.ts'
-import { adminPage, DEFAULT_SPIKE_DAILY, usageAlerts, type UsageDay } from './ops.ts'
+import { adminPage, DEFAULT_ROOM_SPIKE_DAILY, DEFAULT_SPIKE_DAILY, usageAlerts, type UsageDay } from './ops.ts'
 import { accountPage, landingPage, SUPPORT_NAME_MAX } from './pages.ts'
 import { cookieOf, makeSession, readSession, SESSION_COOKIE, SESSION_TTL_SEC, setCookie, STATE_COOKIE } from './session.ts'
 import { machineGroups, OPEN_STATUSES, planOf, RECHECK_MS, summarize, type AccountRow, type LeaseKind, type Store } from './store.ts'
@@ -94,8 +94,17 @@ export interface Deps {
     adminGithubIds?: number[]
     /** ★ Request count reported as a daily spike (worker + DO) */
     spikeDailyRequests?: number
+    /** ★ Messages of one relay room in a day reported as a spike (Cloudflare's count / `ops.ts` ③) */
+    roomSpikeDaily?: number
     /** Where alerts go (display only = the real recipient is the send_email setting) */
     alertTo?: string
+    /**
+     * ★★ Plus is on sale (2026-12-06 / user decision: relaunch with no paid plan). Off by default (`SELL_PLUS=1` turns it on).
+     *   Off: the page offers no Checkout and `POST /billing/checkout` makes none. ⚠️ Everything else keeps working
+     *   (accounts that pay keep "Manage billing", webhooks and re-reads run, tickets are issued) = switching it back on
+     *   needs no re-pairing and no migration.
+     */
+    sellPlus?: boolean
   }
 }
 
@@ -106,9 +115,10 @@ export interface Deps {
  */
 export async function runOps(d: Deps): Promise<number | 'off'> {
   if (!d.ops?.sendAlert) return 'off'
-  const days = await d.ops.usage(new Date(d.now()).getUTCDate())
+  // ⚠️ +1: yesterday too (on the 1st it is last month), for a room that passed the line late yesterday
+  const days = await d.ops.usage(new Date(d.now()).getUTCDate() + 1)
   let sent = 0
-  for (const a of usageAlerts(days, d.now(), d.config.spikeDailyRequests ?? DEFAULT_SPIKE_DAILY)) {
+  for (const a of usageAlerts(days, d.now(), d.config.spikeDailyRequests ?? DEFAULT_SPIKE_DAILY, d.config.roomSpikeDaily ?? DEFAULT_ROOM_SPIKE_DAILY)) {
     if (await d.store.alerted(a.key)) continue
     await d.ops.sendAlert(a.subject, a.text)
     await d.store.markAlert(a.key, d.now())
@@ -657,7 +667,7 @@ export async function handle(req: Request, d: Deps): Promise<Response> {
       )
     }
     if (method === 'GET' && path === '/') {
-      if (!acct) return html(landingPage(url.searchParams.get('e') === 'login'))
+      if (!acct) return html(landingPage(url.searchParams.get('e') === 'login', d.config.sellPlus === true))
       await d.store.pruneMachines(acct.id, d.now() - MACHINE_FORGET_MS)
       // ★ Back from a paid Checkout (`successUrl`): re-read now (2026-11-26 / codex: with the webhook endpoint down, a paying
       //   customer stayed Free and the cron had no reason to look). ⚠️ Best effort: a busy or failing read stays pending
@@ -682,6 +692,7 @@ export async function handle(req: Request, d: Deps): Promise<Response> {
           notice: url.searchParams.get('n') ?? undefined,
           admin: (d.config.adminGithubIds ?? []).includes(acct.githubId),
           now: d.now(),
+          sellPlus: d.config.sellPlus === true,
         }),
       )
     }
@@ -705,6 +716,8 @@ export async function handle(req: Request, d: Deps): Promise<Response> {
       if (raw === undefined) return new Response('too large', { status: 413 })
       const form = new URLSearchParams(raw)
       if (path === '/billing/checkout') {
+        // ★ Not on sale (2026-12-06): no Checkout at all (an old tab or a hand-made POST gets the notice, never a charge)
+        if (d.config.sellPlus !== true) return redirect('/?n=not-sold')
         const choice = String(form.get('price') ?? '')
         if (!(PRICE_CHOICES as readonly string[]).includes(choice)) return redirect('/?n=bad-price')
         // ⚠️⚠️ **Only the one lease holder** checks "no subscription, no open Checkout" and creates one (codex round 27, high #2:

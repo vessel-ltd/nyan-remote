@@ -21,11 +21,9 @@
 
 import { createHash, randomBytes } from 'node:crypto'
 import { fingerprint, fromBase64Url, importPublicKey, sameBytes, toBase64Url } from '../../shared/crypto.ts'
-import { isOurRelay } from '../../shared/distribution.ts'
 import { isRelayBase } from '../../shared/relayFrame.ts'
 import { connectRelayCarrier, type CarrierLine } from '../../web/src/transport/relayCarrier.ts'
 import type { Wire } from '../../web/src/transport/wire.ts'
-import { accountHealth } from './account.ts'
 import { config } from './config.ts'
 import { agentKeyAsDevice, agentPublicRaw } from './deviceKey.ts'
 
@@ -70,16 +68,15 @@ export function resetPeersForTest(): void {
 }
 
 /**
- * ★ Whether this PC may link to other PCs for teams (beta, Plus — user decision 2026-11-30): on our relay, a Plus
- *   ticket; on a relay of one's own, always (own relays are free / CLAUDE.md §1.95). No relay ⇒ no link (agents meet
+ * ★ Whether this PC may link to other PCs for teams (beta): whenever it uses a relay. No relay ⇒ no link (agents meet
  *   only over relays in this beta).
+ * ★★ 2026-12-06 (user decision, no paid plan): no Plus check on our relay any more (it was 2026-11-30 to 12-06).
+ *   ⚠️ It never protected anything: this check runs in the agent, which is open source. The relay does the limiting:
+ *   a team line is a phone wire of the other PC's room (a slot there, and an entry in the free ledger under this PC's
+ *   key), or — with a Plus ticket — a PC line of that account (`relay/src/room.ts` `#tryPeer`), as before.
  */
-export function peerPlan(): 'ok' | 'no-relay' | 'plan' {
-  const relay = config().relayUrl ?? ''
-  if (!isRelayBase(relay)) return 'no-relay'
-  if (!isOurRelay(relay)) return 'ok'
-  const a = accountHealth()
-  return a.plan === 'plus' && typeof a.exp === 'number' && a.exp * 1000 > Date.now() ? 'ok' : 'plan'
+export function peerPlan(): 'ok' | 'no-relay' {
+  return isRelayBase(config().relayUrl ?? '') ? 'ok' : 'no-relay'
 }
 
 /**

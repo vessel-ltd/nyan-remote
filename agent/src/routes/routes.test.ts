@@ -200,7 +200,8 @@ test('★★★ /health actually returns the feature flags (checking only the co
   })
   const h = await health()
   // ★ plus the agy mark, always on (2026-11-19 / docs/AGY.md); Codex's only while Codex support is on (off here)
-  assert.deepEqual(h.features, [...AGENT_FEATURES, 'agy-log-follow', 'agy-send', 'agy-interrupt', 'agy-question', 'agy-question-answer', 'agy-child-approve', 'agy-compact', 'agy-clear', 'agy-files', 'agy-approve', 'agy-auto-approve'], '/health does not return the flags (no buttons appear)')
+  // ★ and `team-peer`: the default config uses our relay, and teams across PCs need no Plus since 2026-12-06
+  assert.deepEqual(h.features, [...AGENT_FEATURES, 'agy-log-follow', 'agy-send', 'agy-interrupt', 'agy-question', 'agy-question-answer', 'agy-child-approve', 'agy-compact', 'agy-clear', 'agy-files', 'agy-approve', 'agy-auto-approve', 'team-peer'], '/health does not return the flags (no buttons appear)')
   assert.ok((h.features?.length ?? 0) > 0, 'flags are empty (the trap where 0 items is still green)')
 })
 

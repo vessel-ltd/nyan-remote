@@ -15,7 +15,7 @@ type Bin = Parameters<Subtle['digest']>[1]
 
 /** ★ Limits per plan (**this one table**. The pricing page, relay and the UI all read the same values) */
 export const PLAN_LIMITS = {
-  free: { maxMachines: 1, maxDevices: 2 },
+  free: { maxMachines: 3, maxDevices: 3 },
   plus: { maxMachines: 5, maxDevices: 5 },
 } as const
 

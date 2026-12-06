@@ -67,7 +67,7 @@ nyan-team is for the cases they leave out:
 | Agents other than Claude Code | — | 13 agents | Codex (experimental) |
 | Phone app | Claude app | iOS / Android apps | web app (add to Home Screen) |
 | Self-host the relay | — | ✓ | ✓ (your Cloudflare account, or Tailscale) |
-| Price | included in your plan | free | nyan-team relay: free for 1 machine, Plus $2.99/month or $24/year; Tailscale or your own relay: free |
+| Price | included in your plan | free | free (nyan-team relay within fair use; Tailscale or your own relay) |
 
 <sub>From their public docs as of 2026-09-29 (our column as of 2026-12-04). "Not documented" means we could not find it in their docs, not that it is
 missing. If something here is wrong or out of date, please [open an issue](https://github.com/vessel-ltd/nyan-team/issues).</sub>
@@ -98,7 +98,7 @@ Then, in a new terminal:
 nyan pair      # shows a QR code; scan it with https://app.nyan-team.app on your phone
 ```
 
-No account is needed: the hosted relay is free for one machine per phone (see [Hosting the relay](#hosting-the-relay)).
+No account is needed: the hosted relay is free for up to 3 machines per phone (see [Hosting the relay](#hosting-the-relay)).
 
 On iPhone, add the app to the Home Screen first and scan from the Home Screen app: it keeps its data apart
 from Safari, so a pairing done in a Safari tab does not carry over. (The app shows these steps on first launch.)
@@ -238,18 +238,16 @@ only for sessions you started through its shim.
 
 ## Hosting the relay
 
-The default relay is operated by us:
+The default relay is operated by us. It needs no account and has no paid plan: it is free for up to **3 machines per
+phone and 3 phones per machine**, and every feature works on it.
 
-| Plan | Price | Limits |
-|---|---|---|
-| **Free** | $0, no account | 1 machine per phone, 2 phones per machine |
-| **Plus** | $2.99/month or $24/year | 5 machines, 5 phones |
+Our relay costs money to run. It's free within fair use for now; if costs grow, we may set limits or add a paid plan
+for heavy use. Running your own relay or using Tailscale stays free.
 
-Free is counted per phone: each phone can use one machine through our relay without signing in (the phone proves its
-key to the relay, which remembers that phone key and the machine it used for free until 30 days after their last use;
-see the [privacy policy](https://nyan-team.app/legal/privacy/)). Pairing another machine moves your free machine to it, and the
-connections page can move it back with one tap. For several machines on one phone, sign in on each PC with `nyan login`
-and manage your plan at <https://account.nyan-team.app>. Every feature works on the free plan.
+The machines are counted per phone: the phone proves its key to the relay, which remembers that phone key and the
+machines it used until 30 days after their last use (see the [privacy policy](https://nyan-team.app/legal/privacy/)).
+Pairing a fourth machine frees the one used least recently, and the connections page can move a slot back with one tap.
+
 If you would rather not depend on our relay, there are two alternatives, both free,
 without an account and without limits. Both are set **per machine** in `~/.nyan-remote/config.json`
 (`relayUrl`); restart the agent after changing it
@@ -419,7 +417,7 @@ why it exists.
 
 - **Bugs and feature requests:** [open an issue](https://github.com/vessel-ltd/nyan-team/issues/new/choose)
 - **Questions and ideas:** [Discussions](https://github.com/vessel-ltd/nyan-team/discussions)
-- **Billing and your account:** the contact form on [your account page](https://account.nyan-team.app/#support)
+- **Your account (if you signed in):** the contact form on [your account page](https://account.nyan-team.app/#support)
 - **Security problems:** please report privately — see [SECURITY.md](SECURITY.md)
 
 ## License

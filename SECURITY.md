@@ -67,7 +67,7 @@ As of 2026-12-06:
   This keeps the contents of your sessions from the relay: from Cloudflare, which runs the servers, and from us,
   who deploy the relay's code. What the relay does see is listed under "Assumptions and known limitations" above;
   besides that, it keeps the phone's first handshake message (public values only) until the phone has proved its key,
-  stores which machines and phones use it and, for Plus, which machines belong to the same account (to count plan
+  stores which machines and phones use it and, for signed-in machines, which machines belong to the same account (to count plan
   limits; the plan ticket a machine presents is readable by the relay), and Cloudflare's request logs include connection
   details such as the machine's public key. The relay's code does not store or log the encrypted session traffic.
   The protection assumes the app you run is genuine: code served from `app.nyan-team.app` runs with your phone's key.

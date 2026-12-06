@@ -1,6 +1,6 @@
 // ★★ The "Plan" row in settings (2026-09-24 / billing / docs/BILLING.md §2.4). The decision is here; the screen (Endpoints.tsx) only renders it.
 //   Input is each machine's `/health` `account` (⚠️ an external value ⇒ its shape is checked here).
-// ⚠️ Having no account is a normal state (Tailscale, your own relay) ⇒ do not phrase it as a reproach.
+// ⚠️ Having no account is the normal state (no paid plan from 2026-12-06; Tailscale, your own relay) ⇒ such machines get no row.
 // ⚠️ Old agents (that do not return `account`) are not shown.
 
 import { t } from '../../../shared/i18n.ts'
@@ -21,10 +21,9 @@ export function planRows(machines: readonly { name: string; account: unknown }[]
     const a = m.account
     if (typeof a !== 'object' || a === null) continue
     const o = a as Record<string, unknown>
-    if (o['signedIn'] !== true) {
-      out.push({ machine: m.name, text: t('Free（ログインなし）· スマホ1台につきマシン1台まで。増やすなら PC で nyan login（Plus）', 'Free (not signed in) · one machine per phone. For more, run nyan login on the PC (Plus)'), warn: false })
-      continue
-    }
+    // ★ 2026-12-06 (no paid plan at relaunch): a machine without sign-in has no plan to show ⇒ no row
+    //   (the free tier needs no account; the billing base stays dormant, so signed-in machines still get their row).
+    if (o['signedIn'] !== true) continue
     const plan = o['plan'] === 'plus' ? 'Plus' : o['plan'] === 'free' ? 'Free' : t('プラン不明', 'Unknown plan')
     const machinesMax = num(o['maxMachines'])
     const phones = num(o['maxDevices'])
@@ -35,7 +34,7 @@ export function planRows(machines: readonly { name: string; account: unknown }[]
     const relay = str(o['relay'])
     const warnText =
       relay === 'machine-limit'
-        ? t('⚠️ マシンの台数の上限です（アカウントで外すか Plus に）', '⚠️ Machine limit reached (remove one in your account or upgrade to Plus)')
+        ? t('⚠️ マシンの台数の上限です（アカウントの画面で外してください）', '⚠️ Machine limit reached (remove one on the account page)')
         : relay === 'invalid' || relay === 'expired'
           ? t('⚠️ relay が受け付けていません（PC で nyan account）', '⚠️ The relay did not accept this machine (run nyan account on the PC)')
           : str(o['problem'])

@@ -45,6 +45,7 @@ import {
   peerAlive,
   peerGrant,
   peerOf,
+  peerPlan,
   releasePeer,
   resetPeersForTest,
   peerRequest,
@@ -359,8 +360,21 @@ test('★★ B: join needs the phone’s invite for that PC and team; the names 
   const inv = addInvite({ fp: p.fp, team: 'aaaabbbb', sessions: ['nope'], procs: [], by: 'device:x' })
   grantPeer(p, `invite:${inv.id}`)
   const base = { team: 'aaaabbbb', boot: BOOT_ID, names: ['m3'], leader: { short: 'c-1', machine: 'pc-a' } }
-  // ⚠️ Not Plus here (tests have no relay ticket) ⇒ refused before anything
-  assert.equal(await status(peerJoin(ctx(p.fp, { ...base, invite: inv.id }))), 402)
+  // ★ No Plus here (tests have no relay ticket) on our relay: not refused for the plan any more (2026-12-06), so the
+  //   invite is looked at — its session is not running ⇒ 409, nothing joined
+  assert.equal(await status(peerJoin(ctx(p.fp, { ...base, invite: inv.id }))), 409)
+})
+
+test('★★ teams across PCs need a relay, not Plus (2026-12-06: no paid plan; the relay does the limiting)', async (t) => {
+  await boot(t)
+  // ★ The default config uses our relay and nobody is signed in ⇒ allowed, and `/health` carries the mark
+  assert.equal(peerPlan(), 'ok', '⚠️⚠️ our relay without a ticket still refuses teams across PCs')
+  // ★ No relay (Tailscale only) ⇒ no link
+  const { readFile, writeFile } = await import('node:fs/promises')
+  const file = join(process.env['NYAN_REMOTE_STATE_DIR']!, 'config.json')
+  await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), relayUrl: '' }))
+  await loadConfig()
+  assert.equal(peerPlan(), 'no-relay')
 })
 
 test('★★ B: the periodic check ends a hosted team its lead’s PC no longer leads, quietly', async (t) => {

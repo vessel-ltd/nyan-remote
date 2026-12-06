@@ -76,7 +76,6 @@ function label(v: unknown, max = 40): string {
 
 const PLAN_TEXT = {
   'no-relay': () => t('この PC は relay を使っていないので、ほかの PC とチームを組めません（ベータ: relay だけ）', 'This PC does not use a relay, so it cannot team up with other PCs (beta: relay only).'),
-  plan: () => t('ほかの PC とのチームは Plus の機能です（ベータ）', 'Teams across PCs are a Plus feature (beta).'),
 } as const
 
 function planOk(): void {

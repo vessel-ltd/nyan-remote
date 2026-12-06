@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import { test } from 'node:test'
-import { importLicensePublicKey, signLicense, verifyLicense, type License } from '../../shared/license.ts'
+import { importLicensePublicKey, PLAN_LIMITS, signLicense, verifyLicense, type License } from '../../shared/license.ts'
 import { AGENT_KEY_HEADER, ATTEMPT_SETTLE_MS, handle, loginBucket, MACHINE_FORGET_MS, MACHINE_REFUSE_MS, MAX_MACHINE_CREDENTIALS, runUpkeep, sha256b64, SUPPORT_MARK_KEEP_MS, UPKEEP_SYNC_LIMIT, CHECKOUT_WATCH_MS, THANKS_REREAD_MS, UPKEEP_BUDGET_MS, type Deps } from './app.ts'
 import { makeSession, SESSION_COOKIE } from './session.ts'
 import { memoryStore, PLAN_GRACE_MS, planOf, RECHECK_MS, summarize } from './store.ts'
@@ -112,6 +112,8 @@ async function rig() {
       sessionSecret: 'test-session-secret-0123456789',
       webhookSecret: 'whsec_test',
       prices: { 'usd-month': 'price_um', 'usd-year': 'price_uy' },
+      // ★ The billing tests below run with Plus on sale (the dormant base keeps working); off is tested on its own
+      sellPlus: true as boolean,
     },
   }
   const callAt = (origin: string, path: string, init: RequestInit = {}) => {
@@ -228,7 +230,7 @@ test('★★ nyan login → passphrase → ticket (Free, signature verifies)', a
   const lic = await license(r, body.credential)
   const got = (await lic.json()) as { license: string; plan: string; maxMachines: number }
   assert.equal(got.plan, 'free')
-  assert.equal(got.maxMachines, 1)
+  assert.equal(got.maxMachines, PLAN_LIMITS.free.maxMachines)
   const v = await verifyLicense(got.license, r.pub, T / 1000)
   assert.ok(v.ok && v.license.acct === body.account.id)
   assert.ok(v.ok && v.license.key === KEY, '⚠️⚠️ the ticket is not addressed to the key of this machine')
@@ -385,6 +387,26 @@ test('★★ page forms check Origin (other sites cannot trigger them)', async (
   assert.match(ok.headers.get('location') ?? '', /^https:\/\/checkout\.stripe\.com\/c\/cs_test_/)
   assert.deepEqual(r.calls.filter((c) => !c.startsWith('expire:')), [`checkout:price_uy:cus_1:${body.account.id}`], '⚠️ the second time does not recreate the customer')
   assert.equal(r.openCount(), 1, '★ the previous attempt is closed (only the last one can be paid)')
+})
+
+test('★★ Plus not on sale (2026-12-06, the default): no offer, no Checkout, no customer; an account that pays keeps "Manage billing"', async () => {
+  const r = await rig()
+  r.d.config.sellPlus = false
+  const { body } = await login(r)
+  const cookie = await sessionCookie(r, body.account.id)
+  const page = await (await r.call('/', { headers: { cookie } })).text()
+  assert.doesNotMatch(page, /billing\/checkout|\$2\.99|\$24/, '⚠️⚠️ the page still sells Plus')
+  assert.doesNotMatch(await (await r.call('/')).text(), /\(Plus\)|nyan login/, '⚠️ the signed-out page still points to Plus')
+  r.calls.length = 0
+  const res = await r.call('/billing/checkout', { method: 'POST', body: new URLSearchParams({ price: 'usd-year' }), headers: { cookie, origin: ORIGIN } })
+  assert.equal(res.headers.get('location'), '/?n=not-sold')
+  assert.deepEqual(r.calls, [], '⚠️⚠️ a hand-made POST reached Stripe while Plus is not sold')
+  assert.equal(r.store.accounts.get(body.account.id)!.stripeCustomer ?? null, null)
+  assert.match(await (await r.call('/?n=not-sold', { headers: { cookie } })).text(), /There is no paid plan right now/)
+  // ★ Someone who already pays still reaches the portal (dormant, not deleted)
+  r.store.accounts.get(body.account.id)!.stripeCustomer = 'cus_paid'
+  r.store.accounts.get(body.account.id)!.subscriptionCount = 1
+  assert.match(await (await r.call('/', { headers: { cookie } })).text(), /action="\/billing\/portal"/, '⚠️⚠️ a paying account lost "Manage billing"')
 })
 
 test('★★ starting a first purchase in two tabs at once still gives one customer (codex round 26, high #7)', async () => {
@@ -931,6 +953,65 @@ test('★ group the Cloudflare answer by day, and throw on a wrong shape', async
   assert.throws(() => parseUsage({ errors: [{}] }))
 })
 
+test('★★ the busiest relay room per day comes from Cloudflare\'s count, and one far above the rest alerts once that day (2026-12-06)', async () => {
+  const { parseRooms, parseUsage, usageAlerts, withRooms, DEFAULT_ROOM_SPIKE_DAILY } = await import('./ops.ts')
+  const row = (m: unknown, date: string, id: string) => ({ sum: { outboundWebsocketMsgCount: m }, dimensions: { date, objectId: id, namespaceId: 'n'.repeat(32) } })
+  // ★ Today and yesterday each come in their own list; the winner is not first and broken rows are skipped
+  const rooms = parseRooms({
+    data: {
+      viewer: {
+        accounts: [
+          {
+            t: [row('x', '2026-12-06', 'c'.repeat(64)), null, row(90_000, '2026-12-06', 'b'.repeat(64)), row(3_500_000, '2026-12-06', 'a'.repeat(64))],
+            y: [row(3_200_000, '2026-12-05', 'd'.repeat(64)), { sum: {}, dimensions: {} }],
+          },
+        ],
+      },
+    },
+  })
+  assert.deepEqual(
+    rooms.sort((x, y) => (x.date < y.date ? -1 : 1)).map((r) => [r.date, r.id[0], r.messages]),
+    [['2026-12-05', 'd', 3_200_000], ['2026-12-06', 'a', 3_500_000]],
+  )
+  // ⚠️ A broken or refused answer gives no rooms and never throws (the usage alerts must still run)
+  for (const bad of [null, {}, { data: null, errors: [{}] }, { data: { viewer: { accounts: [{ t: 'x' }] } } }]) assert.deepEqual(parseRooms(bad), [])
+  const base = { w: [], d: [], p: ['2026-12-04', '2026-12-05', '2026-12-06'].map((date) => ({ sum: { activeTime: 0 }, dimensions: { date } })) }
+  const usage = parseUsage({ data: { viewer: { accounts: [base] } } })
+  // ⚠️ A room on a day outside the usage is not invented as a new day
+  const days = withRooms(usage, [...rooms, { date: '2026-12-07', id: 'e'.repeat(64), ns: '', messages: 9e9 }])
+  assert.deepEqual(days.map((d) => d.date), ['2026-12-04', '2026-12-05', '2026-12-06'])
+  const now = Date.UTC(2026, 11, 6, 12)
+  const alerts = usageAlerts(days, now, Number.MAX_SAFE_INTEGER)
+  // ★ Yesterday too (a room that passed the line after the last run of the day)
+  assert.deepEqual(alerts.map((a) => a.key), ['room:2026-12-05', 'room:2026-12-06'])
+  assert.match(alerts[1]!.text, /Cloudflare’s own count; the relay stores nothing/)
+  assert.match(alerts[1]!.text, /aaaaaaaaaaaaaaaa… \(namespace nnnnnnnn…\)/)
+  assert.doesNotMatch(alerts[1]!.text, /a{20}/, '⚠️ the whole object id in the mail (a short prefix is enough to find it)')
+  // ⚠️ Older days are not looked at (the busiest of the day before yesterday does not alert)
+  const old = withRooms(usage, [{ date: '2026-12-04', id: 'f'.repeat(64), ns: '', messages: 9e9 }])
+  assert.deepEqual(usageAlerts(old, now, Number.MAX_SAFE_INTEGER), [])
+  // ★ Under the threshold: nothing; the default is far above our own busiest room (163k a day)
+  assert.deepEqual(usageAlerts(days, now, Number.MAX_SAFE_INTEGER, 4_000_000), [])
+  assert.deepEqual(usageAlerts(days, now, Number.MAX_SAFE_INTEGER, 3_300_000).map((a) => a.key), ['room:2026-12-06'])
+  assert.ok(DEFAULT_ROOM_SPIKE_DAILY >= 10 * 163_331)
+  // ⚠️ A broken setting falls back to the default (NaN let a 42k room alert and used up the day's key / codex round 2)
+  const quiet = withRooms(usage, [{ date: '2026-12-06', id: 'a'.repeat(64), ns: '', messages: 42_000 }])
+  for (const bad of [NaN, 0, -1, Infinity]) assert.deepEqual(usageAlerts(quiet, now, bad, bad), [], String(bad))
+
+  // ★ Through the hourly run: asks for yesterday too, and sends each day's room alert once
+  const { runOps } = await import('./app.ts')
+  const r = await rig()
+  r.d.now = () => now
+  r.d.config.spikeDailyRequests = Number.MAX_SAFE_INTEGER
+  let asked = 0
+  const sent: string[] = []
+  r.d.ops = { usage: async (n) => ((asked = n), days), sendAlert: async (s) => void sent.push(s) }
+  assert.equal(await runOps(r.d), 2)
+  assert.equal(asked, 7, '⚠️ yesterday must be in the days asked for')
+  assert.equal(await runOps(r.d), 0, '⚠️ the same room alert sent twice')
+  assert.equal(sent.length, 2)
+})
+
 test('★★ /admin test email: operators only, sent on success, failed on failure', async () => {
   const r = await rig()
   const me = await login(r)
@@ -1034,7 +1115,7 @@ test('★★ the page counts machines, not sign-ins: three sign-ins of one PC ar
   await login(r, 'gho_good', KEY2)
   const cookie = await sessionCookie(r, a.body.account.id)
   const page = await (await r.call('/', { headers: { cookie } })).text()
-  assert.match(page, /2 machines signed in · 1 can connect/, '⚠️⚠️ the page counts sign-ins as machines')
+  assert.match(page, new RegExp(`2 machines signed in · ${PLAN_LIMITS.free.maxMachines} can connect`), '⚠️⚠️ the page counts sign-ins as machines')
   assert.equal((page.match(/action="\/machines\/revoke"/g) ?? []).length, 2, 'one row per machine')
   assert.match(page, new RegExp(`name="key" value="${KEY}"`), 'the form names the machine by its key')
   // ⚠️ A stale page: the newest sign-in it showed may be gone by now; the key still names the machine (codex)

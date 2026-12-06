@@ -150,8 +150,8 @@ issuing = false
 // ★ If Ctrl-C was pressed while issuing, cancel here and exit (now that the id is known, it can be cancelled)
 if (stopAsked > 0) await stopNow()
 
-// ★ No sign-in gate here any more (2026-09-27): our relay takes one machine per phone without an account (docs/BILLING.md).
-//   `nyan login` is for Plus (more machines); the relay says so on the phone when it refuses.
+// ★ No sign-in gate here any more (2026-09-27): our relay takes N machines per phone without an account (docs/BILLING.md;
+//   N = 3 and no paid plan from 2026-12-06). The relay says so on the phone when it refuses.
 
 /**
  * Draw the QR. ⚠️ **`undefined` if it cannot be drawn** (do not fail here = fall back to pasting).
@@ -188,12 +188,12 @@ const asText = choice?.mode === 'text'
 console.log('')
 // ★ The phone-side entry point (built in step 5b on 2026-09-08. ⚠️ it used to say "not available yet")
 // ⚠️⚠️ **Keep this in step with the implementation** (on 2026-09-19 it was lying on a real machine).
-//    ⚠️ iOS Safari has no `BarcodeDetector`, so **only pasting works** (that is expected).
+//    ★ iOS Safari has no `BarcodeDetector`; since 2026-09-24 the PWA reads the QR with its own decoder (`web/src/ui/scan.ts`).
 console.log(t('スマホの PWA で「⚙ 設定」→「＋ マシンを追加」を開き、', 'In the phone PWA, open "⚙ Settings" → "+ Add machine", then'))
 console.log(
   t(
-    'QR を「カメラで読み取る」で読むか、下の nyan://… を貼り付けます（⚠️ iPhone は貼り付けのみ）',
-    'scan the QR with "Scan with camera", or paste the nyan://… text below (⚠️ iPhone: paste only)',
+    'QR を「カメラで読み取る」で読むか、下の nyan://… を貼り付けます',
+    'scan the QR with "Scan with camera", or paste the nyan://… text below',
   ),
 )
 // ⚠️⚠️ **People who cannot scan need to know what to do** (do not just print it and stop).

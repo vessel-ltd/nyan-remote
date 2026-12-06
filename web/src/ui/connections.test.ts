@@ -25,7 +25,7 @@ test('★★★ route names are our relay / your relay (host) / Tailscale (⚠�
 test('★★★ line 2 is "route · state" (checking while unknown = never reads as healthy)', () => {
   assert.deepEqual(machineSummary(relayEp, undefined), { text: '自分の relay（relay.example） ・ 確認中…', tone: 'wait' })
   assert.deepEqual(machineSummary(relayEp, { state: 'ok' }), { text: '自分の relay（relay.example） ・ 応答あり', tone: 'ok' })
-  assert.deepEqual(machineSummary(relayEp, { state: 'free-used' }), { text: '自分の relay（relay.example） ・ 無料枠は別のマシン', tone: 'off' })
+  assert.deepEqual(machineSummary(relayEp, { state: 'free-used' }), { text: '自分の relay（relay.example） ・ 無料の枠がいっぱい', tone: 'off' })
   assert.deepEqual(machineSummary(localEp, { state: 'ng', detail: '時間切れ' }), {
     text: 'Tailscale 経由 ・ 応答なし（時間切れ）',
     tone: 'ng',

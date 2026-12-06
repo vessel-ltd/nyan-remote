@@ -71,6 +71,12 @@ function rig(
   o: {
     licenses?: Record<string, LicenseCheck>
     selfHosted?: boolean
+    /**
+     * ★ Machines per phone on the free tier in this rig (2026-12-06: the real value went 1 → 3). The scenarios below were
+     *   written as "a second machine is refused"; they keep that shape with 1 (the default here). The real value is checked
+     *   on its own (`phoneLedger.test.ts` and the test that uses `FREE_MACHINES_PER_PHONE`).
+     */
+    freeMachines?: number
     duringClaim?: () => void
     duringClaimAsync?: () => Promise<void>
     /** ★ The per-phone ledger (real `phoneLedger.ts`). Pass the same map to two rigs = two rooms seen by the same phones */
@@ -138,7 +144,7 @@ function rig(
       if (typeof o.phoneLedgerDown === 'function' ? o.phoneLedgerDown() : o.phoneLedgerDown) return 'unavailable'
       rooms.set(agentKey, room)
       // ★ The ledger commits at once (a Durable Object does), the **answer** may travel slowly (the hook holds it)
-      const r = claimRoom(phones.get(dkey) ?? { rooms: {} }, agentKey, licensed, now, undefined, takeover)
+      const r = claimRoom(phones.get(dkey) ?? { rooms: {} }, agentKey, licensed, now, o.freeMachines ?? 1, takeover)
       // ★ Same order as the Phones DO: the rooms left (and a room released by a Plus connect) are told **before** the ledger is written
       for (const left of r.moved) rooms.get(left)?.phoneFreeMoved(dkey)
       if (r.released) room.phoneFreeReleased(dkey, connId)
@@ -524,7 +530,7 @@ test('★★ device limit (⚠️ lives on the relay side, applied to **wires th
   for (let i = 0; i < MAX_DEVICES; i++) await agentReplies(r, agent, (await joinDevice(r)).connId)
   assert.equal(r.room.admitDevice().ok, false)
   // ★ Our relay, a room without a ticket: the free tier (⚠️ from the plan table)
-  assert.equal(FREE_ROOM_DEVICES, 2)
+  assert.equal(FREE_ROOM_DEVICES, 3)
   const f = rig()
   const fa = await becomeAgent(f, await generateDeviceKey())
   for (let i = 0; i < FREE_ROOM_DEVICES; i++) await agentReplies(f, fa, (await freePhone(f)).connId)
@@ -2053,6 +2059,24 @@ test('★★ only a Plus room counts PCs apart (a Free ticket: the machine line 
   assert.equal(line.socket.closed, undefined)
   assert.equal(line.socket.tag()?.peer, undefined, '⚠️⚠️ a PC line counted apart in a Free room')
   assert.equal(roomy.machineChecks(), 0, '⚠️ asked the account ledger outside Plus')
+})
+
+test('★★ a room without any ticket takes a team line as a free phone: a slot, an entry under the PC key, no account asked (2026-12-06)', async () => {
+  // ★ Teams across PCs without sign-in (no paid plan): the agent no longer refuses them, so this is the path on our relay
+  const r = rig()
+  const agent = await becomeAgent(r, await generateDeviceKey())
+  for (let i = 0; i < FREE_ROOM_DEVICES - 1; i++) await agentReplies(r, agent, (await freePhone(r)).connId)
+  const pc = await generateDeviceKey()
+  const line = await dialPc(r, pc)
+  assert.equal(line.socket.closed, undefined, `⚠️⚠️ the team line was refused: ${line.socket.closed?.reason ?? ''}`)
+  assert.equal(line.socket.tag()?.peer, undefined, '⚠️⚠️ a team line counted apart without a Plus ticket')
+  assert.equal(r.machineChecks(), 0, '⚠️ asked the account ledger without a ticket')
+  assert.equal(r.phones.has(await keyOf(pc)), true, '⚠️⚠️ the team line skipped the free ledger (its PC key)')
+  await agentReplies(r, agent, line.connId)
+  // ★ It took the last phone slot: the next phone is refused with the device limit
+  const next = r.room.admitDevice()
+  assert.equal(next.ok, false, '⚠️⚠️ the team line did not take a phone slot')
+  assert.equal(!next.ok && next.text, deviceLimitReason(FREE_ROOM_DEVICES))
 })
 
 test('★★ k=1 in a full Plus room that is not a PC: refused before the phone ledger is asked', async () => {

@@ -41,14 +41,18 @@ details>summary{cursor:pointer;font-weight:600;font-size:1.05rem;margin:28px 0 8
 </main></body></html>`
 }
 
-export function landingPage(loginFailed: boolean): string {
+export function landingPage(loginFailed: boolean, sellPlus = false): string {
   return page(
     `<h1>${HOME}</h1>
 <p class="dim">Account and plan</p>
 ${loginFailed ? `<p class="card">Sign-in failed. Please try again.</p>` : ''}
 <p><a class="btn primary" href="/auth/github">Sign in with GitHub</a></p>
 <p class="dim">To contact support, sign in and use the form on your account page.</p>
-<p class="dim">No account is needed for the free tier (one machine per phone on our relay), nor with Tailscale or your own relay. To use several machines from one phone (Plus), sign in here and on each PC with <code>nyan login</code>.</p>`,
+${
+  sellPlus
+    ? `<p class="dim">No account is needed for the free tier (${PLAN_LIMITS.free.maxMachines} machines per phone on our relay), nor with Tailscale or your own relay. For more (Plus), sign in here and on each PC with <code>nyan login</code>.</p>`
+    : `<p class="dim">No account is needed: our relay is free (${PLAN_LIMITS.free.maxMachines} machines per phone), and so are Tailscale and your own relay. There is no paid plan right now.</p>`
+}`,
   )
 }
 
@@ -56,6 +60,7 @@ const NOTICE: Record<string, string> = {
   thanks: 'Thank you! Your plan is now Plus. Run nyan account on your PC to apply it now (otherwise it applies within an hour).',
   revoked: 'The machine was removed.',
   'bad-price': 'That price is not available.',
+  'not-sold': 'There is no paid plan right now. Nothing was charged.',
   'support-sent': 'Sent. We will reply to the email address you gave (or on GitHub if you left none).',
   'support-empty': 'The message is empty.',
   'support-email': 'That email address does not look right.',
@@ -99,7 +104,7 @@ export function billingLine(a: AccountRow, now: number): string {
 }
 
 export function accountPage(
-  o: { account: AccountRow; plan: Plan; machines: MachineRow[]; notice?: string; admin?: boolean; now?: number },
+  o: { account: AccountRow; plan: Plan; machines: MachineRow[]; notice?: string; admin?: boolean; now?: number; sellPlus?: boolean },
 ): string {
   const lim = PLAN_LIMITS[o.plan]
   // ⚠️ Own keys only (`n=constructor` would otherwise print `function Object() …` / codex)
@@ -128,7 +133,9 @@ export function accountPage(
   const upgrade =
     o.plan === 'plus' || (o.account.subscriptionCount ?? 0) > 0
       ? `${dup}<form method="post" action="/billing/portal"><button>Manage billing / cancel</button></form>`
-      : `<p>Plus: 5 machines and 5 phones</p>
+      : o.sellPlus !== true
+        ? '' // ★ 2026-12-06: not on sale ⇒ no offer (accounts that pay still get "Manage billing" above)
+        : `<p>Plus: ${PLAN_LIMITS.plus.maxMachines} machines and ${PLAN_LIMITS.plus.maxDevices} phones</p>
 <div class="row">
 ${[
   // ★ Yearly first, shown per month with the yearly charge right beside it (2026-09-27 / user decision; never hide the $24)

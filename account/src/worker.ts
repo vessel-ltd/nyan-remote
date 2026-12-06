@@ -5,7 +5,7 @@ import { fromBase64Url } from '../../shared/crypto.ts'
 import { signLicense, type License } from '../../shared/license.ts'
 import { EmailMessage } from 'cloudflare:email'
 import { handle, PRICE_CHOICES, runOps, runUpkeep, type Deps, type PriceChoice } from './app.ts'
-import { parseUsage, USAGE_QUERY } from './ops.ts'
+import { parseRooms, parseUsage, ROOMS_QUERY, USAGE_QUERY, withRooms } from './ops.ts'
 import { PLAN_GRACE_MS, type AccountRow, type LeaseKind, type MachineRow, type Store } from './store.ts'
 import { stripeApi } from './stripe.ts'
 
@@ -45,6 +45,10 @@ export interface Env {
   ALERT_FROM?: string
   /** ⚠️ secret: recipient (an address verified in Email Routing / never written in code) */
   ALERT_TO?: string
+  /** ★ Messages of one relay room in a day that send an alert (default `DEFAULT_ROOM_SPIKE_DAILY`) */
+  ROOM_SPIKE_DAILY?: string
+  /** ★ `1` = Plus is on sale (2026-12-06: unset = not sold / `sellPlus`) */
+  SELL_PLUS?: string
   /** ★ Sending via Email Routing (⚠️ without it, alerts only go to the log) */
   ALERT_EMAIL?: SendEmail
 }
@@ -280,15 +284,25 @@ function d1Store(db: D1Database): Store {
 /** ★ Cloudflare usage (GraphQL Analytics / ⚠️ read-only token) */
 async function cfUsage(env: Env, days: number) {
   if (!env.CF_ANALYTICS_TOKEN || !env.CF_ACCOUNT_ID) throw new Error('not configured')
-  const since = new Date(Date.now() - (days - 1) * 86400e3).toISOString().slice(0, 10)
-  const res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
-    method: 'POST',
-    headers: { authorization: `Bearer ${env.CF_ANALYTICS_TOKEN}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ query: USAGE_QUERY, variables: { a: env.CF_ACCOUNT_ID, s: since } }),
-    signal: AbortSignal.timeout(10_000),
-  })
-  if (!res.ok) throw new Error(`analytics ${res.status}`)
-  return parseUsage(await res.json())
+  const ask = async (query: string, variables: Record<string, string>) => {
+    const res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${env.CF_ANALYTICS_TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ query, variables: { a: env.CF_ACCOUNT_ID!, ...variables } }),
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!res.ok) throw new Error(`analytics ${res.status}`)
+    return res.json()
+  }
+  const day = (back: number) => new Date(Date.now() - back * 86400e3).toISOString().slice(0, 10)
+  const usage = parseUsage(await ask(USAGE_QUERY, { s: day(days - 1) }))
+  // ⚠️ A separate request: if this one fails, the usage above still counts (codex)
+  try {
+    return withRooms(usage, parseRooms(await ask(ROOMS_QUERY, { t: day(0), y: day(1) })))
+  } catch (e) {
+    console.error('[ops] busiest-room query failed', e instanceof Error ? e.message : e)
+    return usage
+  }
 }
 
 /**
@@ -396,7 +410,10 @@ function deps(env: Env): Deps {
         .map((x) => Number(x.trim()))
         .filter((x) => Number.isInteger(x) && x > 0),
       ...(env.SPIKE_DAILY_REQUESTS ? { spikeDailyRequests: Number(env.SPIKE_DAILY_REQUESTS) } : {}),
+      ...(env.ROOM_SPIKE_DAILY ? { roomSpikeDaily: Number(env.ROOM_SPIKE_DAILY) } : {}),
       ...(env.ALERT_TO ? { alertTo: env.ALERT_TO } : {}),
+      // ★ Plus is not sold unless turned on (2026-12-06 / `Deps['config'].sellPlus`)
+      sellPlus: env.SELL_PLUS === '1',
     },
     ops: {
       usage: (days) => cfUsage(env, days),

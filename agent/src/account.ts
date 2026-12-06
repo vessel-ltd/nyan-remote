@@ -261,7 +261,7 @@ export const accountLicensing: Licensing = {
   },
   report: (status) => {
     if (state.relay !== status) {
-      if (status === 'machine-limit') console.warn(t('[account] relay: このプランで使えるマシンの台数を超えています（アカウントの画面でマシンを外すか、Plus にしてください）', '[account] relay: this plan’s machine limit is reached (remove a machine on the account page, or upgrade to Plus)'))
+      if (status === 'machine-limit') console.warn(t('[account] relay: このプランで使えるマシンの台数を超えています（アカウントの画面でマシンを外してください）', '[account] relay: this plan’s machine limit is reached (remove a machine on the account page)'))
       else if (status !== 'ok') console.warn(t(`[account] relay が利用券を受け付けません（${status}）`, `[account] The relay did not accept the usage ticket (${status})`))
       else console.log(t('[account] relay が利用券を受け付けました', '[account] The relay accepted the usage ticket'))
     }

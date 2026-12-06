@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { ACCOUNT_ORIGIN } from '../../../shared/distribution.ts'
 import { planRows } from './plan.ts'
+import { PLAN_LIMITS } from '../../../shared/license.ts'
 import type { PeerCandidate } from '../../../shared/types.ts'
 import {
   loadEndpoints,
@@ -27,6 +28,9 @@ import { type UnlinkOutcome, unlinkText } from './pairRun.ts'
 import { staleTwinText } from './pairing.ts'
 import { sendsPending } from './Composer.tsx'
 import { isTwoPanes, useWide } from './layout.ts'
+
+/** ★ Machines per phone on the nyan-team relay's free tier (from the plan table; the relay enforces it) */
+const FREE_MACHINES = PLAN_LIMITS.free.maxMachines
 
 /**
  * ★ **The raw text stored** in `localStorage` (⚠️ not parsed or formatted / codex round 5, low #1).
@@ -469,12 +473,14 @@ export function Endpoints({
                 </button>
                 {open ? (
                   <div class="machinedetail">
-                    {/* ★ The free tier is one machine per phone; this machine can become that one at a tap (2026-09-27 / user decision) */}
+                    {/* ★ The free tier is N machines per phone; this machine can take a slot at a tap (2026-09-27 / user decision;
+                        N = 3 and no paid plan from 2026-12-06: the way to more machines is Tailscale or your own relay)
+                        ⚠️ The relay knows when each connection started, not when it was last used (codex): say "started", not "used" */}
                     {p?.state === 'free-used' ? (
                       <div class="pushmsg first offlinehelp">
                         {t(
-                          '無料はスマホ1台につきマシン1台で、この端末の無料枠はいま別のマシンが使っています。このマシンに移すか、複数のマシンを使うなら PC で nyan login（Plus）。',
-                          'The free tier is one machine per phone, and this phone’s free slot is another machine right now. Move it here, or run nyan login on the PC for several machines (Plus).',
+                          `nyan-team relay は、スマホ1台につきマシン${FREE_MACHINES}台まで無料です。いまは別のマシンで埋まっています。このマシンを使うと、このスマホが最後に繋ぎ始めてから一番時間がたっているマシンが外れます。もっと使うなら Tailscale か自分の relay で。`,
+                          `The nyan-team relay is free for up to ${FREE_MACHINES} machines per phone, and they are all taken. Using this one drops the machine this phone last started a connection to longest ago. For more, use Tailscale or your own relay.`,
                         )}
                         <div class="epbtns">
                           <button
@@ -502,7 +508,7 @@ export function Endpoints({
                             <code>nyan status</code> {t('— 動いているか・relay に繋がっているか', '— is it running and connected to the relay')}
                           </li>
                           <li>
-                            <code>nyan account</code> {t('— Plus のマシンの台数の上限に当たっていないか', '— is the machine limit of the plan in the way')}
+                            <code>nyan account</code> {t('— ログインしているなら、プランの台数の上限に当たっていないか', '— if signed in, is the plan’s machine limit in the way')}
                           </li>
                           <li>
                             <code>nyan devices</code> {t('— スマホの台数の上限に達していないか', '— has the phone limit been reached')}
