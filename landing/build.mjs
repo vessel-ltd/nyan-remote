@@ -21,8 +21,11 @@ const COMPANY = {
   en: { name: 'Vessel Ltd.', manager: 'Kosuke Osawa', address: '5-3-10 Koyama, Shinagawa-ku, Tokyo 142-0062, Japan' },
 }
 const UPDATED = '2026-09-25'
-/** The privacy policy alone was updated later (Codex sessions 2026-11-15; support form, Stripe, phone ledger, logs and retention 2026-11-26 / review ACC-2 and ACC-3; Cloudflare Web Analytics on this site 2026-12-04) */
-const PRIVACY_UPDATED = '2026-12-04'
+/** The terms alone were updated later (the email address for people without an account 2026-12-06 / pre-release review polish 5) */
+const TERMS_UPDATED = '2026-12-06'
+/** The privacy policy alone was updated later (Codex sessions 2026-11-15; support form, Stripe, phone ledger, logs and retention 2026-11-26 / review ACC-2 and ACC-3; Cloudflare Web Analytics on this site 2026-12-04;
+ *  the email address for people without an account 2026-12-06 / pre-release review polish 5) */
+const PRIVACY_UPDATED = '2026-12-06'
 /** The README's Codex section (what turning it on changes, and how to turn it off) */
 const README_CODEX = 'https://github.com/vessel-ltd/nyan-remote#codex-sessions-experimental'
 /** ★ The README's list of what the installer changes (pre-release review B-1 / 2026-12-04) */
@@ -33,7 +36,10 @@ const REPO = 'https://github.com/vessel-ltd/nyan-remote'
 /**
  * ★ Contacting the operator (2026-09-25 / user decision: avoid spam).
  *   - paying or signed-in users ⇒ the form on the account page (`SUPPORT_FORM`)
- *   - the email address appears **only in the legal notice** (required by law / forwarded to the operator's mailbox via Email Routing)
+ *   - the email address appears in the legal notice (required by law / forwarded to the operator's mailbox via Email Routing)
+ *     ★ 2026-12-06 (pre-release review polish 5): also in the terms and the privacy policy, for people **without an account**.
+ *       The free plan needs no account, so the form alone left them no way to write about their data without signing in.
+ *       ⚠️ The site's header and footer still show only the form (the address is not spread further).
  */
 const SUPPORT = 'support@nyan-remote.app'
 const SUPPORT_FORM = `${ACCOUNT}/#support`
@@ -233,8 +239,8 @@ ${s(t('7. 規約の変更', '7. Changes'),
   t('当社は、必要に応じてこの規約を変更できます。重要な変更は本サイトでお知らせします。変更後に本サービスを利用した場合、変更後の規約に同意したものとみなします。', 'We may change these terms as needed and will announce material changes on this site. Continued use after a change means you accept the updated terms.'))}
 ${s(t('8. 準拠法と裁判所', '8. Governing law and jurisdiction'),
   t('この規約は日本法に準拠し、本サービスに関する紛争は東京地方裁判所を第一審の専属的合意管轄裁判所とします。', 'These terms are governed by the laws of Japan, and the Tokyo District Court has exclusive jurisdiction in the first instance over disputes relating to the Service.'))}
-${s(t('9. お問い合わせ', '9. Contact'), `Use the contact form on your <a href="${SUPPORT_FORM}">account page</a>.`)}
-<p class="dim">${t('最終更新', 'Last updated')}: ${UPDATED}</p>`,
+${s(t('9. お問い合わせ', '9. Contact'), `Use the contact form on your <a href="${SUPPORT_FORM}">account page</a>. Without an account, write to <a href="mailto:${SUPPORT}">${SUPPORT}</a>.`)}
+<p class="dim">${t('最終更新', 'Last updated')}: ${TERMS_UPDATED}</p>`,
   )
 }
 
@@ -259,6 +265,7 @@ ${li([
   t('Stripe の顧客 id と契約の状態（お支払いのため）。Stripe の顧客を作るときに、お支払いとアカウントを結び付けるため GitHub のユーザー名とアカウントの id を Stripe に渡します。お支払いの際に入力された情報（カード・メールアドレス・名前・請求先の住所）は Stripe が当社に代わって処理し、当社の Stripe のアカウントに保持されます。当社はそれを自社のデータベースには写しません。Stripe から届く決済の通知にそれが含まれることがありますが、契約の状態を読み直すためだけに使い、保存しません', 'Your Stripe customer id and subscription status (for billing). When we create your Stripe customer, we give Stripe your GitHub username and account id so payments can be matched to your account. The details you enter at checkout (card, email address, name and billing address) are processed by Stripe on our behalf and kept in our Stripe account; we do not copy them into our own database. Payment notifications from Stripe may include them; we use them only to re-read your subscription status and do not store them'),
   t('当社の relay の無料プランを使うスマホについて: スマホの公開鍵と、そのスマホが無料で使ったマシンの公開鍵、最初と最後に使った日時（1台のスマホで無料のマシンを1台に数えるため）。名前やアカウントは記録しませんが、<code>nyan login</code> したマシンなら、その公開鍵はアカウントのマシンの公開鍵と同じです', 'For phones that use our relay on the free plan: the phone’s public key, the public keys of the machines it used for free, and when it first and last used each (so each phone gets one free machine). No name or account is recorded with it, but a machine signed in with <code>nyan login</code> has the same public key in your account'),
   t('アカウントの画面のお問い合わせフォームを使った場合: 本文と、入力された名前と返信先のメールアドレス（どちらも任意）に、GitHub のユーザー名と id・アカウントの id・プラン・マシンの台数を添えて、Cloudflare Email Routing を通じて当社のサポート用のメールボックスへメールで送ります（お問い合わせに答えるため）。メールは当社のやり取りの記録としてそのメールボックスに残ります', 'If you use the contact form on the account page: your message and the name and reply address you enter (both optional), together with your GitHub username and id, account id, plan and number of machines. They are emailed to our support mailbox through Cloudflare Email Routing so we can answer you, and the email stays in that mailbox as our record of the conversation'),
+  t('当社にメールを送った場合: 本文・送信元のアドレス・名前（メールに含まれていれば）。Cloudflare Email Routing を通じて当社のサポート用のメールボックスに届き、お問い合わせに答えるため、やり取りの記録としてそこに残ります', 'If you email us: your message, your address and your name (if the email includes it). It reaches our support mailbox through Cloudflare Email Routing and stays there as our record of the conversation, so we can answer you'),
   t('当社のすべてのサービス（relay・アプリの配布元・アカウント・このサイト）への接続と要求の記録（時刻・要求先・送受信の量・IP アドレスなど。障害の調査と不正な利用の防止のため。Cloudflare の記録として短期間だけ残ります）。ログインの試行は不正を防ぐため IP アドレスごとに数えますが、その数は保存しません', 'Connection and request logs for all our services (the relay, the app, the account service and this website): times, addresses requested, traffic volume, IP addresses and similar; for troubleshooting and abuse prevention; kept briefly in Cloudflare’s logs. Sign-in attempts are counted per IP address to limit abuse; those counts are not stored'),
 ])}
 ${s(t('3. 第三者', '3. Third parties'),
@@ -266,7 +273,7 @@ ${s(t('3. 第三者', '3. Third parties'),
 ${s(t('4. 削除', '4. Deletion'),
   t('アカウントの画面でマシンを外すと、そのマシンのすべてのログイン（合言葉のハッシュを含む）が削除されます。<code>nyan logout</code> はそのログインを削除します。90日使われなかったマシンの情報も自動で削除します。relay の台数の記録は、マシンを外したときか、30日使われなかったときに消えます。スマホが無料で使ったマシンの記録は、30日使われなかったときに消えます。アカウント全体の削除はお問い合わせフォームからご依頼ください。アカウント・マシンと Stripe の顧客を削除します。relay の記録は上のとおり30日使われなければ消えます。決済の記録は、法令で求められる期間だけ Stripe と当社が保持します。', 'Removing a machine on the account page deletes all its sign-ins (including the credential hashes); <code>nyan logout</code> deletes that sign-in. Machines unused for 90 days are also deleted automatically. The relay’s machine count forgets a machine when you remove it or after 30 days unused, and its record of the machines a phone used for free forgets each machine after 30 days unused. To delete your whole account, ask through the contact form: we delete your account, its machines and your Stripe customer; the relay’s records are forgotten after 30 days unused, as above. Payment records are kept by Stripe and by us only for as long as the law requires.'))}
 ${s(t('5. お問い合わせ', '5. Contact'),
-  t(`${c}（アカウントの画面のお問い合わせフォーム）`, `${c} — use the contact form on your <a href="${SUPPORT_FORM}">account page</a>.`))}
+  t(`${c}（アカウントの画面のお問い合わせフォーム。アカウントが無い場合は <a href="mailto:${SUPPORT}">${SUPPORT}</a>）`, `${c} — use the contact form on your <a href="${SUPPORT_FORM}">account page</a>, or, without an account, write to <a href="mailto:${SUPPORT}">${SUPPORT}</a>.`))}
 <p class="dim">${t('最終更新', 'Last updated')}: ${PRIVACY_UPDATED}</p>`,
   )
 }

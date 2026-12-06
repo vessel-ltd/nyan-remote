@@ -1,7 +1,8 @@
 # Security policy
 
-nyan-remote lets a phone send keystrokes and approvals to Claude Code sessions on your computers,
-so we treat security reports as our top priority.
+nyan-remote lets a phone send keystrokes and approvals to Claude Code, Codex and agy (Antigravity CLI)
+sessions on your computers, and lets one session lead others as a team, so we treat security reports
+as our top priority.
 
 ## Reporting a vulnerability
 
@@ -20,9 +21,11 @@ We are happy to credit you in the release notes if you wish.
 - the relay (`relay/`) at `relay.nyan-remote.app`
 - the account and billing service (`account/`) at `account.nyan-remote.app`
 - the end-to-end encryption and pairing (`shared/`)
+- the Codex and agy integrations, and `/nyan-team` (a session leading other sessions, including on your other PCs)
 
 Especially interesting: anything that lets someone other than the owner read a session,
-type into it, answer an approval, pair a device, or use a paid plan without paying.
+type into it, answer an approval, pair a device, or use a paid plan without paying; and anything that lets
+one member of a team do more on another PC than that PC's own rules allow.
 
 ## Assumptions and known limitations
 

@@ -482,3 +482,77 @@ test('★ a missing or old Node says where to get it (2026-10-02 / Claude Code u
     assert.match(CODE.slice(at, at + d.length + 40), /\$NODE_HINT"/, `a Node check does not print the hint: ${d}`)
   }
 })
+
+test('★★ a file cut short by the network runs nothing (#37 / curl | bash runs what has arrived)', async () => {
+  const { spawnSync } = await import('node:child_process')
+  const { mkdtempSync, readdirSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  // ★ The whole body is main(), and the last line that runs is the call
+  const lines = CODE.split('\n').filter((l) => l.trim() !== '')
+  assert.equal(lines.at(-1), 'main "$@"', '⚠️⚠️ something runs after main, or main is not called last')
+  assert.match(CODE, /^set -euo pipefail\n+main\(\) \{$/m, '⚠️⚠️ steps run before main() is defined')
+  // ★ Pipe cut copies to bash, as curl | bash does. ⚠️ Everything points into a throwaway folder, so a run that wrongly
+  //   goes ahead stops at the missing tarball and touches nothing real.
+  const base = mkdtempSync(join(tmpdir(), 'nyan-cut-'))
+  try {
+    const env = {
+      PATH: process.env.PATH,
+      HOME: base,
+      NYAN_REMOTE_NO_SERVICE: '1',
+      NYAN_REMOTE_TARBALL: join(base, 'missing.tar.gz'),
+      NYAN_REMOTE_HOME: join(base, 'app'),
+      NYAN_REMOTE_STATE_DIR: join(base, 'state'),
+    }
+    const full = Buffer.from(SH)
+    for (const share of [0.1, 0.25, 0.5, 0.75, 0.9, 0.99]) {
+      const cut = full.subarray(0, Math.floor(full.length * share))
+      const r = spawnSync('bash', [], { input: cut, env, encoding: 'utf8' })
+      assert.notEqual(r.status, 0, `cut at ${share}: bash did not fail`)
+      assert.equal(r.stdout, '', `⚠️⚠️ cut at ${share}: steps ran (${r.stdout.slice(0, 80)})`)
+      assert.deepEqual(readdirSync(base), [], `⚠️⚠️ cut at ${share}: something was written`)
+    }
+    // ★ The whole file does run (the check above is not green only because nothing ever runs)
+    const r = spawnSync('bash', [], { input: full, env, encoding: 'utf8' })
+    assert.match(r.stdout + r.stderr, /missing\.tar\.gz/, 'the full file did not run')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('★★ a first install that stops after placing the tree says how to start over (#43 polish 7)', async () => {
+  const { spawnSync } = await import('node:child_process')
+  const start = SH.indexOf('PLACED=\non_exit() {')
+  assert.ok(start > 0, 'on_exit not found (the test itself is outdated)')
+  const fn = SH.slice(start, SH.indexOf('\n}\n', start) + 3)
+  assert.match(CODE, /^trap on_exit EXIT$/m)
+  // ⚠️ No INT/TERM trap: it changed how the steps stop (a shell-only signal during `systemctl stop` / codex round 2)
+  assert.doesNotMatch(CODE, /^trap .*\b(INT|TERM)\b/m)
+  // ⚠️ The real, absolute paths (a relative NYAN_REMOTE_HOME would point the pasted line elsewhere / codex round 2)
+  assert.ok(CODE.indexOf('HOME_PHYS="$(phys') < CODE.indexOf('trap on_exit EXIT'), 'HOME_PHYS is not known when the trap is set')
+  // ⚠️ Set only after the fresh install's mv (an update or an earlier stop has nothing new to remove)
+  const fresh = CODE.indexOf('mv "$TMP/nyan-remote" "$HOME_DIR"\n  PLACED=1')
+  assert.ok(fresh > CODE.indexOf('mv "$HOME_DIR" "$OLD"'), '⚠️ PLACED is not set right after the fresh install places the tree')
+  assert.equal(CODE.split('PLACED=1').length, 2, '⚠️ PLACED is set somewhere else too')
+  const script = ({ placed = true, service = '1', home = '/home/user/nyan-remote', state = '', tail = '' }) =>
+    `${state ? `export NYAN_REMOTE_STATE_DIR=${JSON.stringify(state)}\n` : ''}${TR2_FN}\nTMP=$(mktemp -d)\nSERVICE=${service}\nHOME_PHYS=${JSON.stringify(home)}\nSTATE_PHYS=${JSON.stringify(state || '/home/user/.nyan-remote')}\n${fn}\ntrap on_exit EXIT\n${placed ? 'PLACED=1' : ''}\n${tail}`
+  const run = (o) => spawnSync('bash', ['-c', script(o)], { encoding: 'utf8' })
+  /** ★ The printed line as the shell will read it when pasted (⚠️ a path with a space must stay one argument) */
+  const pasted = (stderr) => {
+    const line = stderr.split('\n').find((l) => /^ {3}(NYAN_REMOTE_STATE_DIR=.* )?node /.test(l))
+    assert.ok(line, `no command line in: ${stderr}`)
+    return spawnSync('bash', ['-c', `eval "set -- ${line.trim().replace(/"/g, '\\"')}"; printf '%s\\n' "$@"`], { encoding: 'utf8' }).stdout.trim().split('\n')
+  }
+  const failed = run({ tail: 'exit 1' })
+  assert.equal(failed.status, 1, 'the exit code changed')
+  assert.match(failed.stderr, /途中で止まりました/)
+  // ⚠️ --force: after "The agent did not start" the pending check cannot ask the agent and would stop (codex)
+  assert.deepEqual(pasted(failed.stderr), ['node', '/home/user/nyan-remote/scripts/uninstall.mjs', '--force'])
+  assert.equal(run({ placed: false, tail: 'exit 1' }).stderr, '', '⚠️ speaks although nothing was placed')
+  assert.equal(run({ tail: 'exit 0' }).stderr, '', '⚠️ speaks after a successful install')
+  // ⚠️ Spaces stay inside one argument, and a state directory given by hand goes along (codex)
+  const spaced = run({ home: '/h/Work Tools/app', state: '/srv/my state', tail: 'exit 1' })
+  assert.deepEqual(pasted(spaced.stderr), ['NYAN_REMOTE_STATE_DIR=/srv/my state', 'node', '/h/Work Tools/app/scripts/uninstall.mjs', '--force'])
+  // ⚠️ Without a service (a trial run) it says nothing: uninstall.mjs could find another install's unit (codex)
+  assert.equal(run({ service: '', tail: 'exit 1' }).stderr, '', '⚠️ points a trial run at uninstall.mjs')
+})

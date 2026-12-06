@@ -20,6 +20,13 @@
 #                                    it always fails with a fake HOME = that part cannot be tested)
 set -euo pipefail
 
+# ★★ **The whole body is one function, called on the last line** (2026-12-06 / pre-release review L-1, #37).
+#   ⚠️⚠️ `curl … | bash` runs what has arrived so far: a connection cut half-way ran the first half of the steps
+#      (e.g. stopped the agent for an update and never started it again). bash reads a function to its closing
+#      brace before running any of it, so a cut file now fails as a syntax error and runs nothing.
+#   ⚠️ The body is not indented on purpose (the unit heredoc ends at column 0, and install.test.mjs reads lines as they are).
+main() {
+
 # ★★★★ Language of the messages (2026-09-24): NYAN_LANG > LC_ALL > LC_MESSAGES > LANG (the first non-empty one).
 #   `ja*` => Japanese, anything else (unset / C) => English (same rule as shared/i18n.ts `langFromEnv`).
 case "${NYAN_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in
@@ -151,7 +158,28 @@ esac
 
 # ── ② Fetch and extract ─────────────────────────────────────────────────────────
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+# ★★ A first install that stops after the tree is placed says how to start over (2026-12-06 / pre-release review polish 7).
+#   ⚠️ Otherwise the tree (and a unit that keeps restarting) stays, and the second try stops at "already exists".
+#   ⚠️ `nyan` is not on PATH yet, so name uninstall.mjs by its path. It keeps the state directory (no re-pairing).
+#   ⚠️ `--force`: the usual failure is "The agent did not start" (no hook-token), where the pending check cannot ask the
+#      agent and would stop; a first install that never ran has no approval to lose (codex).
+#   ⚠️ The real, absolute paths and %q (a relative path or a space would point the pasted line elsewhere / codex).
+#   ⚠️ Said only with a service: without one (a trial run) the "Installed:" line already names the tree, and uninstall.mjs
+#      finds a service by its unit, which could be another install's (codex).
+#   ⚠️ No INT/TERM trap: it changed how the steps stop (codex round 2). So Ctrl-C mostly says nothing; when it does (in a
+#      shell step such as the wait for the agent) the install really did stop part-way, and the advice holds.
+PLACED=
+on_exit() {
+  local rc=$?
+  rm -rf "$TMP"
+  [ "$rc" -ne 0 ] && [ -n "$PLACED" ] && [ -n "$SERVICE" ] || return 0
+  local env_prefix=""
+  [ -z "${NYAN_REMOTE_STATE_DIR:-}" ] || env_prefix="NYAN_REMOTE_STATE_DIR=$(printf '%q' "$STATE_PHYS") "
+  printf '\n%s\n' "$(tr2 '✗ インストールは途中で止まりました。やり直すには、上の理由を直してから:' '✗ The install stopped part-way. To start over, fix the reason above, then:')" >&2
+  printf '   %snode %q --force\n' "$env_prefix" "$HOME_PHYS/scripts/uninstall.mjs" >&2
+  printf '%s\n' "$(tr2 '   （入れたものを外します。状態ディレクトリは残します）そのあと、インストールの1行をもう一度。' '   (removes what was placed; keeps the state directory), then run the install line again.')" >&2
+}
+trap on_exit EXIT
 say "$(tr2 "取得します: $TARBALL" "Downloading: $TARBALL")"
 if [ -f "$TARBALL" ]; then
   cp "$TARBALL" "$TMP/n.tar.gz"
@@ -213,6 +241,7 @@ if [ -n "$UPDATING" ]; then
   say "$(tr2 "前の版は ${OLD} に置いてあります（次に更新すると自動で消えます。戻すときはこれを使います）" "The previous version is kept at ${OLD} (removed automatically on the next update; use it to roll back)")"
 else
   mv "$TMP/nyan-remote" "$HOME_DIR"
+  PLACED=1
   VER="$(head -1 "$HOME_DIR/RELEASE" 2>/dev/null || tr2 '不明' 'unknown')"
   say "$(tr2 "入れました: ${HOME_DIR}（版 ${VER}）" "Installed: ${HOME_DIR} (version ${VER})")"
 fi
@@ -385,3 +414,8 @@ fi
 #   ⚠️⚠️ This used to say "copy vapid.json from the first machine".
 #      Now the phone holds **a separate subscription per machine**, so the keys need not match
 #      (one subscription per Service Worker registration (scope) / HANDOFF 5.0-bt).
+
+}
+
+# ⚠️ Keep this the last line (see the top: nothing runs until the whole file has arrived)
+main "$@"
