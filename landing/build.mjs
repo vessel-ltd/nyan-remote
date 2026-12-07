@@ -152,8 +152,8 @@ function home(lang) {
     `<section class="hero">
 <div class="text">
 <h1>${t('もうレート制限で止まらない。', 'Never stop at a rate limit again.')}</h1>
-<p class="lead">${t('Claude Code・Codex・agy（Google Antigravity CLI）のセッションが、いま払っているプランのまま、いつものターミナルで1つのチームとして動きます。メンバーがプランの上限で止まったら、リーダーが誰に引き継ぐかをあなたに聞きます。スマホから5時間・週の上限を決めておけば、超えたときは聞かずに仕事を移します。', 'Your Claude Code, Codex and agy (Google Antigravity CLI) sessions work as one team, on the plans you already pay for, in the terminals you already use. When a member stops at its plan limit, the lead asks you who takes over. Set a 5-hour or weekly cap from your phone, and past it the lead moves the work without asking.')}</p>
-<p class="cta"><a class="btn" href="#install">${t('はじめる', 'Get started')}</a><a class="btn ghost" href="#demo">${t('<span aria-hidden="true">▶</span> 引き継ぎを見る', '<span aria-hidden="true">▶</span> Watch a handover')}</a></p>
+<p class="lead">${t('Claude Code・Codex・agy（Google Antigravity CLI）のセッションが、いま払っているプランのまま、いつものターミナルで1つのチームとして動きます。Claude Code か Codex のメンバーがプランの上限で止まったら、リーダーが誰に引き継ぐかをあなたに聞きます。スマホから5時間・週の上限を決めておけば、超えたときは聞かずに仕事を移します。', 'Your Claude Code, Codex and agy (Google Antigravity CLI) sessions work as one team, on the plans you already pay for, in the terminals you already use. When a Claude Code or Codex member stops at its plan limit, the lead asks you who takes over. Set a 5-hour or weekly cap from your phone, and past it the lead moves the work without asking.')}</p>
+<p class="cta"><a class="btn" href="#install">${t('はじめる', 'Get started')}</a><a class="btn ghost" href="#demo">${t('<span aria-hidden="true">&#x25B6;&#xFE0E;</span> 引き継ぎを見る', '<span aria-hidden="true">&#x25B6;&#xFE0E;</span> Watch a handover')}</a></p>
 <pre class="hero-cmd"><code>curl -fsSL ${APP}/install.sh | bash</code></pre>
 <p class="small dim">${t(`無料・アカウント不要・<a href="${REPO}">オープンソース（MIT）</a>・E2E で暗号化`, `Free · No account · <a href="${REPO}">Open source (MIT)</a> · End-to-end encrypted`)}</p>
 </div>
@@ -168,24 +168,25 @@ function home(lang) {
 <div class="pillars four">
 <div class="card"><h3>${t('上限が来ても仕事は進む', 'At the limit, the work moves on')}</h3><p>${t('Claude Code か Codex のメンバーがプランの上限で止まると、リーダーが誰に引き継ぐかをあなたに聞きます。ログインごとに5時間・週の上限をスマホから決めておけば、メンバーの報告で超えたと分かったとき、リーダーが聞かずに仕事を移します。リーダー自身は引き継げないので、いちばん余裕のあるログインに置きます。', 'When a Claude Code or Codex member stops at its plan limit, the lead asks you who takes over. Set a 5-hour or weekly cap on a login from your phone, and once a member’s report shows it past the cap, the lead moves the work without asking. The lead cannot hand itself over, so put it on the login with the most room.')}</p></div>
 <div class="card"><h3>${t('ツールもログインも混ぜて', 'Mix tools and logins')}</h3><p>${t('Claude Code・Codex・agy のどれもリーダーにもメンバーにもなれます。同じツールの2つのログインも、別々のメンバーにできます。引き継ぐメンバーには、リーダーが引き継ぎ書を渡すので、前のメンバーが止まった所から始めます。', 'Claude Code, Codex and agy can each lead or be a member, and so can two logins of the same tool. The member that takes over gets a handover brief, so it starts where the last one stopped.')}</p></div>
-<div class="card"><h3>${t('始めてあるセッションのまま', 'Your sessions, as they are')}</h3><p>${t('新しい起動コマンドも SSH も要りません。どの端末でも（tmux でもそうでなくても）<code>claude</code>・<code>codex</code>・<code>agy</code> をいつもどおりに。メンバーの承認はそれぞれの PC の決まりのままで、リーダーが代わりに答えるのは、あなたが許した3時間か24時間だけです。', 'Nothing new to launch and no SSH: keep typing <code>claude</code>, <code>codex</code> and <code>agy</code> in any terminal, tmux or not. Each member keeps its own approval rules; the lead answers its command approvals only for the 3 or 24 hours you allow.')}</p></div>
+<div class="card"><h3>${t('始めてあるセッションのまま', 'Your sessions, as they are')}</h3><p>${t('新しい起動コマンドも SSH も要りません。どの端末でも（tmux でもそうでなくても）<code>claude</code>・<code>codex</code>・<code>agy</code> をいつもどおりに。メンバーの承認はそれぞれの PC の決まりのままで、リーダーが代わりに答えるのは、あなたが許した3時間か24時間だけです。', 'Nothing new to launch and no SSH: keep typing <code>claude</code>, <code>codex</code> and <code>agy</code> in any terminal, tmux or not. Each member keeps its own approval rules; the lead answers the member’s command approvals only for the 3 or 24 hours you allow.')}</p></div>
 <div class="card"><h3>${t('オープンソースで、中身は見せない', 'Open source and private')}</h3><p>${t(`PC の agent・Web アプリ・relay は全部 MIT のオープンソースで、<a href="${REPO}">GitHub</a> で読めます。PC はポートを開けません。セッションの中身はスマホと PC の間で E2E で暗号化され、relay には読めません。Tailscale や自分の relay でも使えます。`, `The agent on your PC, the web app and the relay are open source (MIT) — <a href="${REPO}">read them on GitHub</a>. Your PC opens no port, and session content is end-to-end encrypted between your phone and your PC, so the relay cannot read it. Or use Tailscale or your own relay.`)}</p></div>
 </div>
 
 <h2>${t('スマホでできること', 'On your phone')}</h2>
-<div class="split">
-<figure class="phone"><img src="/shots/usage.png" width="362" height="702" loading="lazy" alt="${esc(t('スマホに Claude・Codex・agy のプランの上限。Codex には週80%の上限、Claude には上限を設定しているところ', 'Plan limits of Claude, Codex and agy on the phone, with a weekly cap of 80% on Codex and a cap being set for Claude'))}"></figure>
-<ul class="also">
+<div class="phones">
+<figure class="phone"><a href="/shots/approval.png"><img src="/shots/approval.png" width="390" height="780" loading="lazy" alt="${esc(t('スマホで承認に答える: 「Allow Bash to run?」に許可か拒否', 'Answering an approval on the phone: "Allow Bash to run?" with Allow and Deny'))}"></a><figcaption>${t('承認に答える', 'Answer approvals')}</figcaption></figure>
+<figure class="phone"><a href="/shots/usage.png"><img src="/shots/usage.png" width="362" height="702" loading="lazy" alt="${esc(t('スマホに Claude・Codex・agy のプランの上限。Codex には週80%の上限、Claude には上限を設定しているところ', 'Plan limits of Claude, Codex and agy on the phone, with a weekly cap of 80% on Codex and a cap being set for Claude'))}"></a><figcaption>${t('プランの上限と、決めた上限', 'Plan limits and caps')}</figcaption></figure>
+</div>
+<ul class="also" role="list">
+<li><strong>${t('承認と質問', 'Approvals and questions')}</strong> ${t('許可も、選択肢への回答も、その場で（Codex の一部の選択は PC だけ）。', 'Allow, deny, or pick an answer right there (a few Codex choices stay on the PC).')}</li>
 <li><strong>${t('プランの上限と、決めた上限', 'Plan limits and caps')}</strong> ${t('ログインごとの5時間と週の使用量（各ツールが報告するとおり）。チームの上限もここで決めます。', 'Each login’s 5-hour and weekly use, as each tool reports it. Set the team’s caps here.')}</li>
 <li><strong>${t('全部のセッションを1つの一覧に', 'Every session in one list')}</strong> ${t('ペアリングしたマシンと、その全部のプロファイルの Claude Code・Codex・agy のセッション。承認待ちが先頭に来ます。', 'Claude Code, Codex and agy sessions from your paired machines and all their profiles. Pending approvals come first.')}</li>
-<li><strong>${t('通知', 'Notifications')}</strong> ${t('ターンが終わったとき、セッションが呼んでいるとき（iPhone・Android）。', 'When a turn ends or a session needs you, on iPhone and Android.')}</li>
-<li><strong>${t('承認と質問', 'Approvals and questions')}</strong> ${t('許可も、選択肢への回答も、その場で（Codex の一部の選択は PC だけ）。', 'Allow, deny, or pick an answer right there (a few Codex choices stay on the PC).')}</li>
+<li><strong>${t('通知', 'Notifications')}</strong> ${t('ターンが終わったとき、セッションが呼んでいるとき（iPhone はホーム画面に追加したアプリで・Android）。', 'When a turn ends or a session needs you, on Android and on iPhone (from the Home Screen app).')}</li>
 <li><strong>${t('返事と停止', 'Reply and stop')}</strong> ${t('セッションにメッセージを送ったり、動いているターンを止めたり。', 'Send a session a message, or stop a running turn.')}</li>
 <li><strong>${t('条件つきの自動承認', 'Auto-approve, on your terms')}</strong> ${t('1つのセッションを3時間か24時間だけ。オンの間はずっと見えていて、1タップで止まります。', 'One session, for 3 or 24 hours. Always visible, one tap to turn off.')}</li>
 <li><strong>${t('ストアは要らない', 'No app store')}</strong> ${t('ホーム画面に追加する Web アプリ（iOS 16.4 以降の Safari・Android の Chrome）。PC のブラウザでも使えます。', 'A web app for your home screen (Safari on iOS 16.4+, Chrome on Android), or a PC browser.')}</li>
 <li><strong>${t('ねこ', 'A cat')}</strong> ${t('7匹から選べて、セッションが動いている間だけ走ります。', 'Pick one of seven. It runs while a session is working.')}</li>
 </ul>
-</div>
 
 <h2 id="install">${t('はじめかた', 'Get started')}</h2>
 <h3>${t('1. PC に入れる', '1. Install')}</h3>
@@ -204,9 +205,9 @@ function home(lang) {
 
 <h2 id="pricing">${t('料金', 'Cost')}</h2>
 <p>${t(`<strong>無料です。</strong>nyan-team relay はアカウント不要・機能は全部使えて、スマホ1台につきマシン ${FREE.maxMachines}台・マシン1台につきスマホ ${FREE.maxDevices}台まで。Tailscale か<a href="${README_HOSTING}">自分の Cloudflare の relay</a> なら台数の制限もありません。`, `<strong>Free.</strong> The nyan-team relay needs no account and has every feature, for ${FREE.maxMachines} machines per phone and ${FREE.maxDevices} phones per machine. With Tailscale or <a href="${README_HOSTING}">your own Cloudflare relay</a> there is no machine limit either.`)}</p>
-<p class="dim">${t('relay の運用にはお金がかかっています。いまは常識的な範囲の利用なら無料で、費用が増えたら制限を設けるか、たくさん使う人向けに有料のプランを足すかもしれません。自分の relay や Tailscale は、ずっと無料です。', 'Our relay costs money to run. It’s free within fair use for now; if costs grow, we may set limits or add a paid plan for heavy use. Your own relay or Tailscale stays free.')}</p>
+<p class="dim">${t('relay の運用にはお金がかかっています。いまは常識的な範囲の利用なら無料で、費用が増えたら制限を設けるか、たくさん使う人向けに有料のプランを足すかもしれません。自分の relay や Tailscale には、こちらからお金はかかりません。', 'Our relay costs money to run. It’s free within fair use for now; if costs grow, we may set limits or add a paid plan for heavy use. We charge nothing for your own relay or Tailscale.')}</p>
 <h2 id="soon">${t('これから', 'Roadmap')}</h2>
-<ul class="roadmap">
+<ul class="roadmap" role="list">
 ${ROADMAP.map((r) => `<li><strong>${esc(r.title)}</strong></li>`).join('\n')}
 </ul>
 <p class="small dim">${t(`<a href="${README_ROADMAP}">README に詳しく</a>`, `<a href="${README_ROADMAP}">Details in the README</a>`)}</p>

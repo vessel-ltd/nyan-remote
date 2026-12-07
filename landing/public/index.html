@@ -20,8 +20,8 @@
 <main><section class="hero">
 <div class="text">
 <h1>Never stop at a rate limit again.</h1>
-<p class="lead">Your Claude Code, Codex and agy (Google Antigravity CLI) sessions work as one team, on the plans you already pay for, in the terminals you already use. When a member stops at its plan limit, the lead asks you who takes over. Set a 5-hour or weekly cap from your phone, and past it the lead moves the work without asking.</p>
-<p class="cta"><a class="btn" href="#install">Get started</a><a class="btn ghost" href="#demo"><span aria-hidden="true">▶</span> Watch a handover</a></p>
+<p class="lead">Your Claude Code, Codex and agy (Google Antigravity CLI) sessions work as one team, on the plans you already pay for, in the terminals you already use. When a Claude Code or Codex member stops at its plan limit, the lead asks you who takes over. Set a 5-hour or weekly cap from your phone, and past it the lead moves the work without asking.</p>
+<p class="cta"><a class="btn" href="#install">Get started</a><a class="btn ghost" href="#demo"><span aria-hidden="true">&#x25B6;&#xFE0E;</span> Watch a handover</a></p>
 <pre class="hero-cmd"><code>curl -fsSL https://app.nyan-team.app/install.sh | bash</code></pre>
 <p class="small dim">Free · No account · <a href="https://github.com/vessel-ltd/nyan-team">Open source (MIT)</a> · End-to-end encrypted</p>
 </div>
@@ -36,24 +36,25 @@
 <div class="pillars four">
 <div class="card"><h3>At the limit, the work moves on</h3><p>When a Claude Code or Codex member stops at its plan limit, the lead asks you who takes over. Set a 5-hour or weekly cap on a login from your phone, and once a member’s report shows it past the cap, the lead moves the work without asking. The lead cannot hand itself over, so put it on the login with the most room.</p></div>
 <div class="card"><h3>Mix tools and logins</h3><p>Claude Code, Codex and agy can each lead or be a member, and so can two logins of the same tool. The member that takes over gets a handover brief, so it starts where the last one stopped.</p></div>
-<div class="card"><h3>Your sessions, as they are</h3><p>Nothing new to launch and no SSH: keep typing <code>claude</code>, <code>codex</code> and <code>agy</code> in any terminal, tmux or not. Each member keeps its own approval rules; the lead answers its command approvals only for the 3 or 24 hours you allow.</p></div>
+<div class="card"><h3>Your sessions, as they are</h3><p>Nothing new to launch and no SSH: keep typing <code>claude</code>, <code>codex</code> and <code>agy</code> in any terminal, tmux or not. Each member keeps its own approval rules; the lead answers the member’s command approvals only for the 3 or 24 hours you allow.</p></div>
 <div class="card"><h3>Open source and private</h3><p>The agent on your PC, the web app and the relay are open source (MIT) — <a href="https://github.com/vessel-ltd/nyan-team">read them on GitHub</a>. Your PC opens no port, and session content is end-to-end encrypted between your phone and your PC, so the relay cannot read it. Or use Tailscale or your own relay.</p></div>
 </div>
 
 <h2>On your phone</h2>
-<div class="split">
-<figure class="phone"><img src="/shots/usage.png" width="362" height="702" loading="lazy" alt="Plan limits of Claude, Codex and agy on the phone, with a weekly cap of 80% on Codex and a cap being set for Claude"></figure>
-<ul class="also">
+<div class="phones">
+<figure class="phone"><a href="/shots/approval.png"><img src="/shots/approval.png" width="390" height="780" loading="lazy" alt="Answering an approval on the phone: &quot;Allow Bash to run?&quot; with Allow and Deny"></a><figcaption>Answer approvals</figcaption></figure>
+<figure class="phone"><a href="/shots/usage.png"><img src="/shots/usage.png" width="362" height="702" loading="lazy" alt="Plan limits of Claude, Codex and agy on the phone, with a weekly cap of 80% on Codex and a cap being set for Claude"></a><figcaption>Plan limits and caps</figcaption></figure>
+</div>
+<ul class="also" role="list">
+<li><strong>Approvals and questions</strong> Allow, deny, or pick an answer right there (a few Codex choices stay on the PC).</li>
 <li><strong>Plan limits and caps</strong> Each login’s 5-hour and weekly use, as each tool reports it. Set the team’s caps here.</li>
 <li><strong>Every session in one list</strong> Claude Code, Codex and agy sessions from your paired machines and all their profiles. Pending approvals come first.</li>
-<li><strong>Notifications</strong> When a turn ends or a session needs you, on iPhone and Android.</li>
-<li><strong>Approvals and questions</strong> Allow, deny, or pick an answer right there (a few Codex choices stay on the PC).</li>
+<li><strong>Notifications</strong> When a turn ends or a session needs you, on Android and on iPhone (from the Home Screen app).</li>
 <li><strong>Reply and stop</strong> Send a session a message, or stop a running turn.</li>
 <li><strong>Auto-approve, on your terms</strong> One session, for 3 or 24 hours. Always visible, one tap to turn off.</li>
 <li><strong>No app store</strong> A web app for your home screen (Safari on iOS 16.4+, Chrome on Android), or a PC browser.</li>
 <li><strong>A cat</strong> Pick one of seven. It runs while a session is working.</li>
 </ul>
-</div>
 
 <h2 id="install">Get started</h2>
 <h3>1. Install</h3>
@@ -72,9 +73,9 @@
 
 <h2 id="pricing">Cost</h2>
 <p><strong>Free.</strong> The nyan-team relay needs no account and has every feature, for 3 machines per phone and 3 phones per machine. With Tailscale or <a href="https://github.com/vessel-ltd/nyan-team#hosting-the-relay">your own Cloudflare relay</a> there is no machine limit either.</p>
-<p class="dim">Our relay costs money to run. It’s free within fair use for now; if costs grow, we may set limits or add a paid plan for heavy use. Your own relay or Tailscale stays free.</p>
+<p class="dim">Our relay costs money to run. It’s free within fair use for now; if costs grow, we may set limits or add a paid plan for heavy use. We charge nothing for your own relay or Tailscale.</p>
 <h2 id="soon">Roadmap</h2>
-<ul class="roadmap">
+<ul class="roadmap" role="list">
 <li><strong>Codex, more of it</strong></li>
 <li><strong>Post-quantum end-to-end encryption</strong></li>
 <li><strong>Phone apps</strong></li>

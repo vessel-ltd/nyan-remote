@@ -26,8 +26,8 @@ p,li{overflow-wrap:anywhere}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:0}
 .btn{display:inline-block;line-height:1.2;padding:12px 18px;border-radius:10px;border:1px solid var(--acc);background:var(--acc);color:var(--on-acc);text-decoration:none;font-weight:600}
 .btn.ghost{background:transparent;color:var(--acc)}
-.btn:hover{filter:brightness(1.08)}
-.btn.ghost:hover{filter:none;background:color-mix(in srgb,var(--acc) 12%,transparent)}
+.btn:hover{filter:brightness(.9)}
+.btn.ghost:hover{filter:none;background:color-mix(in srgb,var(--acc) 7%,transparent)}
 pre{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow-x:auto;white-space:pre}
 /* ★ The install command wraps on a phone instead of hiding `| bash` off screen */
 @media (max-width:480px){pre{white-space:pre-wrap;overflow-wrap:anywhere}}
@@ -57,7 +57,7 @@ footer a{color:inherit}
 /* ★ The cat peeks over the top-right corner of the team picture (empty there, so it covers nothing) */
 .hero-shot{position:relative}
 .hero-shot .peek{position:absolute;top:-18px;right:-10px;width:76px;height:auto;border-radius:18px;z-index:1;box-shadow:0 8px 24px rgb(0 0 0 / .25);transform:rotate(6deg)}
-.phone img{display:block;width:260px;height:auto;border-radius:28px;border:6px solid #2b3440;background:#0d1117;box-shadow:0 0 0 1px var(--line),0 12px 40px rgb(0 0 0 / .25)}
+.phone img{display:block;width:240px;aspect-ratio:390/780;object-fit:cover;object-position:top;height:auto;border-radius:28px;border:6px solid #2b3440;background:#0d1117;box-shadow:0 0 0 1px var(--line),0 12px 40px rgb(0 0 0 / .25)}
 /* ★ Narrow phones: a smaller cat */
 @media (max-width:480px){.hero-shot .peek{width:52px;border-radius:12px;top:-12px;right:-4px}}
 
@@ -69,12 +69,9 @@ footer a{color:inherit}
 .pillars.four{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
 
 /* ★ On your phone: picture + a plain list (not boxes) */
-.split{display:grid;grid-template-columns:auto 1fr;gap:48px;align-items:start}
 .also{list-style:none;padding:0;margin:0}
 .also li{padding:10px 0;border-top:1px solid var(--line)}
-.also li:first-child{border-top:0}
 .also strong{display:block}
-@media (max-width:760px){.split{grid-template-columns:1fr;gap:24px}.split .phone{justify-self:center}}
 
 /* ★ Roadmap: a short list, deliberately lighter than the features */
 /* ★ The headline is one sentence: balanced when it wraps (never one word alone on a line) */
@@ -85,10 +82,21 @@ footer a{color:inherit}
 /* ★ The install line sits in the hero too (dev-tool pages show it first / 2026-12-07 review) */
 .hero .hero-cmd{margin:0 0 12px;max-width:600px}
 /* ★ Prose below the hero keeps a readable line length on a wide screen (it ran ~130 characters) */
-main > .hero ~ :is(p,ul,pre),.demo figcaption{max-width:72ch}
-/* ★ The phone shot stays in view beside the long list instead of leaving a blank column */
-@media (min-width:761px){.split .phone{position:sticky;top:24px}}
+main > .hero ~ :is(p,ul:not(.also),pre),.demo figcaption{max-width:72ch}
 /* ★ Roadmap: titles only, one compact row (the details are in the README) */
 .roadmap{list-style:none;padding:0;margin:0 0 8px;display:flex;flex-wrap:wrap;gap:8px}
 .roadmap li{background:var(--chip);border-radius:999px;padding:4px 12px;font-size:.95rem;line-height:1.5}
 .roadmap strong{font-weight:600}
+/* ★ Two phone shots side by side, approval first (what the phone adds), then usage (2026-12-07 / codex + agy picked two).
+   On a phone they stay side by side (no swipe: the second would go unseen); each links to the full image. */
+.phones{display:flex;justify-content:center;gap:28px;margin:8px 0 28px}
+.phones .phone{min-width:0;text-align:center}
+.phones figcaption{margin-top:10px;font-weight:600;font-size:.95rem}
+.also{columns:2;column-gap:48px}
+.also li{break-inside:avoid}
+@media (max-width:760px){.also{columns:1}}
+@media (max-width:600px){.phones{gap:12px}.phones .phone{flex:1}.phones .phone img{width:100%;border-width:4px;border-radius:18px}.phones figcaption{font-size:.85rem}}
+/* ★ Linked screenshots: the link is a block, so the keyboard focus ring frames the image (final check 2026-12-07) */
+.shot > a,.phone > a{display:block;border-radius:14px}
+.phone > a{border-radius:28px}
+@media (max-width:600px){.phones .phone > a{border-radius:18px}}

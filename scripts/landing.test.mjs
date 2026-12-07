@@ -21,7 +21,7 @@ test("the README's roadmap is exactly the list", () => {
 
 test('the built landing page lists each roadmap item once (rebuild with `node landing/build.mjs`)', () => {
   const html = read('landing/public/index.html')
-  const block = html.slice(html.indexOf('<ul class="roadmap">'), html.indexOf('</ul>', html.indexOf('<ul class="roadmap">')))
+  const block = html.slice(html.indexOf('<ul class="roadmap"'), html.indexOf('</ul>', html.indexOf('<ul class="roadmap"')))
   for (const r of ROADMAP) assert.equal(block.split(`<strong>${r.title}</strong>`).length - 1, 1, r.title)
   assert.equal(block.split('<li>').length - 1, ROADMAP.length)
 })
