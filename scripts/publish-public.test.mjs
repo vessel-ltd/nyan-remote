@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { classify, forbiddenPatterns, scan, SECRET_SHAPES } from './publish-public.mjs'
+import { classify, forbiddenPatterns, releaseNumberProblem, releaseTags, RELEASED_BEFORE_TAGS, scan, SECRET_SHAPES } from './publish-public.mjs'
 
 test('★★★ only listed places and file types are public; anything else stops the publish', () => {
   assert.equal(classify('agent/src/index.ts'), 'keep')
@@ -113,4 +113,16 @@ test('★ directory names are scanned too, even empty ones (codex)', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('★★ release tags: read from ls-remote, the number must be new and above every tag and 1.0.0 (2026-12-07)', () => {
+  const ls = ['a\trefs/tags/v1.0.1', 'b\trefs/tags/v1.0.1^{}', 'c\trefs/tags/v1.0.10', 'd\trefs/tags/nightly', 'e\trefs/tags/v01.0.0', 'f\trefs/heads/main', ''].join('\n')
+  assert.deepEqual(releaseTags(ls).sort(), ['1.0.1', '1.0.10'], 'peeled lines are the same tag; non-release tags are ignored')
+  assert.equal(RELEASED_BEFORE_TAGS, '1.0.0')
+  assert.equal(releaseNumberProblem('1.0.0', []), '1.0.0 is not above the latest release 1.0.0 — npm run version:bump -- patch', '⚠️ 1.0.0 was released before tags')
+  assert.equal(releaseNumberProblem('1.0.1', []), undefined)
+  assert.match(releaseNumberProblem('1.0.1', ['1.0.1']) ?? '', /already published/)
+  assert.match(releaseNumberProblem('1.0.9', ['1.0.10']) ?? '', /not above the latest release 1\.0\.10/, '⚠️ numeric order, not text order')
+  assert.equal(releaseNumberProblem('1.0.11', ['1.0.10', '1.0.2']), undefined)
+  assert.match(releaseNumberProblem(undefined, []) ?? '', /no valid version/)
 })

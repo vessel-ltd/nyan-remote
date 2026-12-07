@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { cliShim, commandElsewhere, installCli, isOurs, removeCli } from './lib/cli.mjs'
-import { ACCOUNT_COMMANDS, afterPullArgv, cliLang, codexStatusLines, DISTRIBUTION_ORIGIN, helpDetail, helpText, main, PASSTHROUGH, pendingDecision, ROOT, restartArgv, updatePlan, wantsHelp } from './nyan.mjs'
+import { ACCOUNT_COMMANDS, afterPullArgv, cliLang, codexStatusLines, DISTRIBUTION_ORIGIN, helpDetail, helpText, main, PASSTHROUGH, pendingDecision, ROOT, restartArgv, updatePlan, versionOf, wantsHelp } from './nyan.mjs'
 import { setLang } from '../shared/i18n.ts'
 
 test('★★ update: installer machines always pass "the install location" to install.sh (machine C), starting from home', () => {
@@ -352,4 +352,20 @@ test('★ typingStatusLines: unsure (⬜) when a return after the nyan block may
   const bin = join(home, '.nyan-remote', 'bin')
   writeFileSync(join(home, '.bashrc'), `${applyBlock('A=1\n', buildBlock(bin))}export PATH="/late:$PATH"\nreturn 0\n`)
   assert.match((await typingStatusLines(home, '/bin/bash', 'linux')).join('\n'), /⬜/)
+})
+
+test('★ versionOf: "1.0.1 (abc1234)" from RELEASE or from a git tree, the hash alone without a number (2026-12-07)', () => {
+  setLang('en')
+  const dir = mkdtempSync(join(tmpdir(), 'nyan-ver-'))
+  writeFileSync(join(dir, 'RELEASE'), 'abc1234\n2026-12-07T00:00:00.000Z\n2026-12-07T00:00:00Z\n1.0.1\n')
+  assert.equal(versionOf(dir), '1.0.1 (abc1234)')
+  writeFileSync(join(dir, 'RELEASE'), 'abc1234\n2026-12-07T00:00:00.000Z\n2026-12-07T00:00:00Z\n')
+  assert.equal(versionOf(dir), 'abc1234', 'an older RELEASE (no line 4)')
+  const git = mkdtempSync(join(tmpdir(), 'nyan-ver-git-'))
+  writeFileSync(join(git, 'package.json'), JSON.stringify({ version: '1.2.3' }))
+  const fakeGit = () => ({ status: 0, stdout: 'def5678\n' })
+  assert.equal(versionOf(git, fakeGit), '1.2.3 (def5678)')
+  writeFileSync(join(git, 'package.json'), JSON.stringify({ version: 'latest' }))
+  assert.equal(versionOf(git, fakeGit), 'def5678', '⚠️ a malformed number is not shown')
+  assert.equal(versionOf(git, () => ({ status: 128, stdout: '' })), 'unknown')
 })

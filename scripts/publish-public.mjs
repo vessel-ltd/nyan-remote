@@ -19,6 +19,8 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { isMain } from './lib/isMain.mjs'
 import { requireAudit } from './lib/audit.mjs'
+import { compareVersions, VERSION_RE } from '../shared/release.ts'
+import { packageVersion } from '../agent/src/version.ts'
 
 const PUBLIC_REPO = 'vessel-ltd/nyan-team'
 export const PUBLIC_URL = `https://github.com/${PUBLIC_REPO}.git`
@@ -71,6 +73,35 @@ export function forbiddenPatterns(root) {
   // ⚠️⚠️ An empty list would silently turn the personal-value check off (codex round 34)
   if (personal.length === 0) throw new Error('docs/publish-forbidden.txt has no patterns (the personal-value check would be off).')
   return [...personal, ...SECRET_SHAPES]
+}
+
+/**
+ * ★ Release numbers: each publish tags the public commit `v<number>` (the root package.json "version").
+ *   ⚠️ 1.0.0 is the 2026-12-07 release (1188b13), published before tags existed ⇒ the first tagged number must be above it.
+ */
+export const RELEASED_BEFORE_TAGS = '1.0.0'
+
+/** ★ The release numbers among `git ls-remote --tags` lines (`<sha>\trefs/tags/v1.0.1`; peeled `^{}` lines are the same tag). */
+export function releaseTags(lsRemote) {
+  const out = new Set()
+  for (const line of String(lsRemote).split('\n')) {
+    const m = /\trefs\/tags\/v([0-9.]+)(?:\^\{\})?\s*$/.exec(line)
+    if (m && VERSION_RE.test(m[1])) out.add(m[1])
+  }
+  return [...out]
+}
+
+/**
+ * ★ Why this number cannot be published (undefined = it can): it must be a valid number, not tagged yet, and higher
+ *   than every tag and than RELEASED_BEFORE_TAGS. ⚠️ Lower-than-latest is refused too (a tag out of order confuses
+ *   "which is newer" for people reading the tags and for `isBehind`).
+ */
+export function releaseNumberProblem(version, tags) {
+  if (!VERSION_RE.test(version ?? '')) return 'package.json has no valid version (npm run version:bump -- patch)'
+  if (tags.includes(version)) return `v${version} is already published — raise the number first: npm run version:bump -- patch`
+  const top = [RELEASED_BEFORE_TAGS, ...tags].reduce((a, b) => (compareVersions(b, a) === 1 ? b : a))
+  if (compareVersions(version, top) !== 1) return `${version} is not above the latest release ${top} — npm run version:bump -- patch`
+  return undefined
 }
 
 const git = (args, o = {}) => execFileSync('git', args, { encoding: 'utf8', ...o }).trim()
@@ -161,6 +192,16 @@ function main() {
   // ★ Never publish (and then ship) a runtime dependency with a known vulnerability (`scripts/lib/audit.mjs`)
   //   ⚠️ `installed: false`: publishing ships the git tree, not node_modules (the installed-tree check belongs to site:stage)
   requireAudit(root, { skip: process.argv.includes('--skip-audit'), installed: false })
+  // ★ The release number and its tag are checked before any work (a forgotten bump stops here, dry run included)
+  const version = packageVersion(root)
+  let tags
+  try {
+    tags = releaseTags(git(['ls-remote', '--tags', PUBLIC_URL]))
+  } catch {
+    throw new Error(`Cannot read the tags of ${PUBLIC_URL}.`)
+  }
+  const problem = releaseNumberProblem(version, tags)
+  if (problem) throw new Error(problem)
 
   const work = mkdtempSync(join(tmpdir(), 'nyan-publish-'))
   const tree = join(work, 'tree')
@@ -190,7 +231,7 @@ function main() {
     process.exit(1)
   }
   const count = [...files(tree)].length
-  console.log(`✓ ${count} files, no forbidden values (${head.slice(0, 7)})`)
+  console.log(`✓ ${count} files, no forbidden values — release ${version} (${head.slice(0, 7)})`)
   if (dry) {
     console.log(`(dry run) tree: ${tree}`)
     return
@@ -205,6 +246,17 @@ function main() {
     git(['clone', '-q', '--depth', '1', PUBLIC_URL, pub])
   } catch {
     throw new Error(`Cannot clone ${PUBLIC_URL} (create the public repository first).`)
+  }
+  // ★ Also against what public `main` holds now (a publish that landed after the tag check above: committing this tree on
+  //   top of it would roll main back / codex). The push below is a fast-forward of this clone, so a later one fails there.
+  let onMain
+  try {
+    onMain = JSON.parse(readFileSync(join(pub, 'package.json'), 'utf8')).version
+  } catch {
+    // no package.json on public main ⇒ nothing to compare
+  }
+  if (VERSION_RE.test(onMain ?? '') && compareVersions(version, onMain) !== 1) {
+    throw new Error(`public main already has ${onMain} (not below ${version}) — raise the number first: npm run version:bump -- patch`)
   }
   // ★★ Files that were not public before must be approved by name (codex round 34: a private JSON/HTML in an allowed
   //   folder would otherwise ship). ⇒ list them and stop unless --approve-new.
@@ -229,10 +281,13 @@ function main() {
     GIT_COMMITTER_EMAIL: AUTHOR.email,
   }
   const date = new Date().toISOString().slice(0, 10)
-  const message = [`Release ${date} (${head.slice(0, 7)})`, ...(closes.length ? ['', ...closes.map((n) => `Closes #${n}`)] : [])].join('\n')
+  const message = [`Release ${version} (${head.slice(0, 7)}, ${date})`, ...(closes.length ? ['', ...closes.map((n) => `Closes #${n}`)] : [])].join('\n')
   git(['commit', '-q', '-m', message], { cwd: pub, env })
-  git(['push', '-q', 'origin', 'HEAD:main'], { cwd: pub })
-  console.log(`✓ Published to https://github.com/${PUBLIC_REPO}`)
+  const tag = `v${version}`
+  git(['tag', '-a', tag, '-m', `Release ${version}`], { cwd: pub, env })
+  // ★ The commit and its tag land together or not at all (`--atomic`): a tag without its commit, or the reverse, never shows
+  git(['push', '-q', '--atomic', 'origin', 'HEAD:main', `refs/tags/${tag}`], { cwd: pub })
+  console.log(`✓ Published ${tag} to https://github.com/${PUBLIC_REPO}`)
   rmSync(work, { recursive: true, force: true })
 }
 

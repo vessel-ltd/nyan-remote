@@ -98,8 +98,9 @@ for (const name of ['install.sh', 'RELEASE']) {
 }
 
 const release = readFileSync(join(SITE, 'RELEASE'), 'utf8').trim().split('\n')
+const shown = release[3] ? `${release[3]} (${release[0]})` : release[0]
 console.log(`✔ ${SITE}`)
-console.log(t(`  版: ${release[0]} / 作った時刻: ${release[1]}`, `  Version: ${release[0]} / built at: ${release[1]}`))
+console.log(t(`  版: ${shown} / 作った時刻: ${release[1]}`, `  Version: ${shown} / built at: ${release[1]}`))
 console.log(t('  ⚠️ 配る前に、いま出ている版と見比べること:', '  ⚠️ Before deploying, compare with the version currently served:'))
 console.log(`     curl -fsS ${DISTRIBUTION_ORIGIN}/RELEASE`)
 

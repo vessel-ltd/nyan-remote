@@ -502,9 +502,9 @@ async function handle(req, res) {
   // ★ Check the update notice (the origin has a future version, this agent an old one ⇒ both show in the bar)
   if (p === '/RELEASE') {
     res.writeHead(200, { 'content-type': 'text/plain' })
-    return res.end('fffffff\n2099-01-01T00:00:00.000Z\n2099-01-01T00:00:00Z\n')
+    return res.end('fffffff\n2099-01-01T00:00:00.000Z\n2099-01-01T00:00:00Z\n9.9.9\n')
   }
-  if (p === '/health') return json(res, { machine: 'TESTBOX', accounts: [], build: { commit: 'aaaaaaa', committedAt: '2026-01-01T00:00:00Z' } })
+  if (p === '/health') return json(res, { machine: 'TESTBOX', accounts: [], build: { commit: 'aaaaaaa', committedAt: '2026-01-01T00:00:00Z', version: '1.0.0' } })
   if (p === '/peers') return json(res, { available: false, reason: PEERS_REASON })
   if (p === '/push/status') return json(res, { supported: false, subscribed: false, deviceCount: 0 })
   if (p.startsWith('/sessions/') && p.endsWith('/log')) {

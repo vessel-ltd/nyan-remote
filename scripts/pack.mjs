@@ -19,6 +19,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rm
 import { dirname, join, resolve } from 'node:path'
 import { t } from '../shared/i18n.ts'
 import { formatRelease } from '../shared/release.ts'
+import { packageVersion } from '../agent/src/version.ts'
 import { historyHashes } from './install-notify.mjs'
 import { classify, forbiddenPatterns, scan } from './publish-public.mjs'
 import { initCliLang } from './lib/lang.mjs'
@@ -138,7 +139,13 @@ for (const p of runtime) {
 //   used by `install-notify.mjs` to replace it only when it "has not been modified")
 writeFileSync(join(stage, 'hooks', 'notify.known'), `${historyHashes(ROOT).join('\n')}\n`)
 // ★ Commit date on line 3 (2026-09-24) ⇒ the screen compares "which machine is behind" (`isBehind` in `shared/release.ts`)
-writeFileSync(join(stage, 'RELEASE'), formatRelease({ commit: rev, builtAt: new Date().toISOString(), committedAt: git('log', '-1', '--format=%cI') }))
+// ★ The release number on line 4 (2026-12-07 / root package.json). ⚠️ None or not `MAJOR.MINOR.PATCH` ⇒ nothing is shipped
+const version = packageVersion(ROOT)
+if (!version) {
+  console.error(t('✗ package.json の version が「1.0.1」の形ではありません（npm run version:bump）', '✗ package.json has no release number in the form 1.0.1 (npm run version:bump)'))
+  process.exit(1)
+}
+writeFileSync(join(stage, 'RELEASE'), formatRelease({ commit: rev, builtAt: new Date().toISOString(), committedAt: git('log', '-1', '--format=%cI'), version }))
 
 // ★★ Scan **the finished package** for personal values and secret shapes (⚠️ the same scan as publishing), dependencies included
 //   (codex: they used to go in after the scan, copied with links followed)
@@ -161,7 +168,7 @@ rmSync(join(ROOT, 'dist', '.pack'), { recursive: true, force: true })
 const bytes = execFileSync('wc', ['-c', out], { encoding: 'utf8' }).trim().split(/\s+/)[0]
 console.log(`✔ ${out}`)
 const mb = (Number(bytes) / 1024 / 1024).toFixed(1)
-console.log(t(`  版: ${rev} / 大きさ: ${mb} MB / 依存: ${runtime.length} 個`, `  Version: ${rev} / size: ${mb} MB / dependencies: ${runtime.length}`))
+console.log(t(`  版: ${version} (${rev}) / 大きさ: ${mb} MB / 依存: ${runtime.length} 個`, `  Version: ${version} (${rev}) / size: ${mb} MB / dependencies: ${runtime.length}`))
 console.log(
   t(
     `  ⚠️ 動かすのに要らないので外したもの: ${skipped} ファイル（${HEAVY.join(', ')}）`,

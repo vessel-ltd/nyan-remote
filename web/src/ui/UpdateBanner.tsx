@@ -71,6 +71,8 @@ export function UpdateBanner({ machines }: { machines: readonly MachineBuild[] }
 
   const plan = planUpdates({ self: __BUILD_INFO__, latest, machines })
   if (!plan || isSnoozed(dismissed, plan.key, now)) return null
+  // ★ The new release number when the distribution says it (2026-12-07)
+  const v = latest?.version
   const close = () => {
     const rec = dismissRecord(plan.key, Date.now())
     try {
@@ -86,7 +88,7 @@ export function UpdateBanner({ machines }: { machines: readonly MachineBuild[] }
       <span class="lines">
         {plan.app ? (
           <span class="body">
-            {t('⬆ アプリの新しい版があります', '⬆ A new version of the app is available')}{' '}
+            {t(`⬆ アプリの新しい版があります${v ? `（${v}）` : ''}`, `⬆ A new version of the app is available${v ? ` (${v})` : ''}`)}{' '}
             <button class="plain tiny" onClick={() => void reload()} aria-disabled={holding ? 'true' : undefined}>
               {holding ? t('送信・解除・登録の完了を待っています…', 'Waiting for a send, unlink or pairing to finish…') : t('再読み込み', 'Reload')}
             </button>
@@ -95,8 +97,8 @@ export function UpdateBanner({ machines }: { machines: readonly MachineBuild[] }
         {plan.machines.length > 0 ? (
           <span class="body">
             {t(
-              `⬆ ${plan.machines.join('・')} が古い版です。その PC で `,
-              `⬆ ${plan.machines.join(', ')} ${plan.machines.length === 1 ? 'is' : 'are'} on an older version. On that PC, run `,
+              `⬆ ${plan.machines.join('・')} が古い版です${v ? `（最新は ${v}）` : ''}。その PC で `,
+              `⬆ ${plan.machines.join(', ')} ${plan.machines.length === 1 ? 'is' : 'are'} on an older version${v ? ` (latest: ${v})` : ''}. On that PC, run `,
             )}
             <code>nyan update</code>
             {t(' を打ってください', '')}

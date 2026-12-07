@@ -2,7 +2,7 @@ import { toBase64Url } from '../../../shared/crypto.ts'
 import { agentKeyProblem, agentPublicRaw } from '../deviceKey.ts'
 import { relayHealth } from '../relayRun.ts'
 import type { AgentFeature, AgentHealth } from '../../../shared/types.ts'
-import { AGENT_VERSION, agentBuild } from '../version.ts'
+import { agentBuild, agentVersion } from '../version.ts'
 import { accountHealth } from '../account.ts'
 import { config } from '../config.ts'
 import { devMode } from '../auth.ts'
@@ -52,7 +52,7 @@ export async function health(): Promise<AgentHealth> {
   const dirs = await discoverConfigDirs(cfg.configDirs)
   return {
     machine: machineName(),
-    agentVersion: AGENT_VERSION,
+    agentVersion: agentVersion(),
     nodeVersion: process.version,
     uptimeSec: Math.round(process.uptime()),
     devMode: devMode(),

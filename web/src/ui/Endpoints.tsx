@@ -16,6 +16,7 @@ import { reloadAtList } from '../route.ts'
 import { probeEndpoint, probeUrl, type Transport } from '../transport/index.ts'
 import { machineSummary, routeHint, routeParts, openAddByDefault, transportIndex } from './connections.ts'
 import { t } from '../../../shared/i18n.ts'
+import { asBuildInfo, versionText } from '../../../shared/release.ts'
 import { chooseLang, savedLangChoice, type LangChoice } from '../lang.ts'
 import { asThemeChoice, chooseTheme, savedThemeChoice } from '../theme.ts'
 import { MachineDevices, Pairing, pairsPending, usePairing } from './Pairing.tsx'
@@ -115,6 +116,7 @@ export function Endpoints({
   endpoints,
   unlink,
   forget,
+  builds,
   onPushSummary,
 }: {
   transports: Transport[]
@@ -144,6 +146,8 @@ export function Endpoints({
    * ⚠️ Revoking would also remove the current registration, since the device key is the same (`staleTwinText`).
    */
   forget: (e: AgentEndpoint) => void
+  /** ★ Each machine's `/health` `build` by endpoint id (2026-12-07: its version in the details). ⚠️ An outside value ⇒ `asBuildInfo` */
+  builds?: Readonly<Record<string, unknown>>
   /** ★ Two panes: the Settings button beside this view shows the notification state, so report it (the list's panel is not mounted then) */
   onPushSummary?: (s: PushSummary) => void
 }) {
@@ -522,6 +526,16 @@ export function Endpoints({
                       ) : null}
                     </div>
                     <div class="pushmsg small dim">{routeHint()}</div>
+                    {/* ★ The version this PC runs (2026-12-07): what to tell us when something is wrong, and how to see an old one */}
+                    {(() => {
+                      const b = asBuildInfo(builds?.[e.id])
+                      return b ? (
+                        <div class="pushmsg">
+                          {t('版: ', 'Version: ')}
+                          <code>{versionText(b)}</code>
+                        </div>
+                      ) : null
+                    })()}
                     <div class="pushrow">
                       {/* ★★ **Even the last one can be removed** (2026-09-19). ⚠️⚠️ **Pressable even when the other side is down**
                           (which is why the "disconnect" entry point was consolidated **here only** / 2026-09-21). */}

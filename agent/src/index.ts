@@ -51,7 +51,7 @@ import { handleRequest } from './serve.ts'
 import { stopPushDeps } from './routes/hook.ts'
 import { notifyAutoApproveExpired } from './routes/autoApprove.ts'
 import { flushStopPushes, pendingStopPushes } from './stopPush.ts'
-import { AGENT_VERSION, agentBuild } from './version.ts'
+import { agentBuild, agentVersion } from './version.ts'
 import { startAccount } from './account.ts'
 import { stateDir, legacyStateProblem } from './state.ts'
 import { beginMeasure, measureConnection, startFlushing } from './traffic.ts'
@@ -295,7 +295,7 @@ async function main(): Promise<void> {
     let pending: NodeJS.Timeout | undefined
     const n = startCodex(cfg.codex, {
       machine: machineName(),
-      version: AGENT_VERSION,
+      version: agentVersion(),
       // ★ The same cap as Claude's sessions per account (closed Codex threads per home)
       historyLimit: cfg.maxSessionsPerAccount,
       hooks: {
@@ -429,7 +429,7 @@ async function main(): Promise<void> {
     if (!teamSocketUp()) void sweepTeamsNow().catch(() => undefined)
   }, 30_000).unref()
   server.listen(cfg.port, cfg.host, () => {
-    console.log(`[agent] nyan-team ${AGENT_VERSION} on ${machineName()}`)
+    console.log(`[agent] nyan-team ${agentVersion()} (${agentBuild()?.commit ?? '?'}) on ${machineName()}`)
     const badName = machineNameProblem(config().machineName)
     if (badName) console.warn(badName)
     console.log(t(`[agent] listening http://${cfg.host}:${cfg.port}  (loopback のみ)`, `[agent] listening http://${cfg.host}:${cfg.port}  (loopback only)`))

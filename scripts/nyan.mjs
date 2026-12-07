@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { hints, LAUNCHD_LABEL, launchdLogPath, recentLogLines, serviceKind } from './lib/service.mjs'
 import { t } from '../shared/i18n.ts'
 import { PLAN_LIMITS } from '../shared/license.ts'
+import { parseRelease, VERSION_RE, versionText } from '../shared/release.ts'
 import { initCliLang } from './lib/lang.mjs'
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -276,16 +277,34 @@ Installed at: ${ROOT}
   )
 }
 
-/** ★ Version (RELEASE on installer machines, the short hash on git machines) */
+/**
+ * ★ Version: `1.0.1 (caf0cb0)` (`versionText`, the same words as the app). Installer machines read RELEASE (line 4 is
+ *   the release number; an older RELEASE has none ⇒ the hash alone), git machines package.json and the short hash.
+ */
 export function versionOf(root, run = spawnSync) {
+  let text
   try {
-    const rel = readFileSync(join(root, 'RELEASE'), 'utf8').split('\n')[0]?.trim()
-    if (rel) return rel
+    text = readFileSync(join(root, 'RELEASE'), 'utf8')
   } catch {
     // no RELEASE = a git working tree
   }
+  if (text !== undefined) {
+    const rel = parseRelease(text)
+    if (rel) return versionText(rel)
+    const first = text.split('\n')[0]?.trim()
+    if (first) return first
+  }
   const r = run('git', ['-C', root, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' })
-  return r.status === 0 ? String(r.stdout).trim() : t('不明', 'unknown')
+  if (r.status !== 0) return t('不明', 'unknown')
+  // ⚠️ Read here, not through agent/src/version.ts: `nyan` must not load the agent's modules (uninstall runs from a tree being removed)
+  let version
+  try {
+    const v = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
+    if (typeof v === 'string' && VERSION_RE.test(v)) version = v
+  } catch {
+    // no package.json ⇒ the hash alone
+  }
+  return versionText({ commit: String(r.stdout).trim(), version })
 }
 
 /** ★ Restart steps (per service type / from the one place in `service.mjs`) */

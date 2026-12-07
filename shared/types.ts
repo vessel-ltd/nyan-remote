@@ -249,7 +249,8 @@ export interface AccountInfo {
 /**
  * ★★ **Features** the agent has (codex round 7 of 2026-08-25, medium #3).
  *
- * ⚠️⚠️ **Do not decide by version** (`agentVersion` is a fixed value, so it is no input).
+ * ⚠️⚠️ **Do not decide by version** (`agentVersion` is the release number since 2026-12-07, but machines on one
+ *    release can differ, and a development tree keeps the last number: it is for showing, never for features).
  * ⚠️⚠️ **Do not reuse `sendRoute` as a marker for new features** (it marks "can deliver by keystrokes", and
  *    it **predates** `/command` and `/clear`). Measured: with `{live:true, sendRoute:'keys'}` like an old agent,
  *    "clear input" appeared, and pressing it gave **404**.
@@ -518,6 +519,7 @@ export interface CodexLineHealth {
 
 export interface AgentHealth {
   machine: string
+  /** The release number (`1.0.1`; `0.0.0` when unknown). ⚠️ For showing only (never decide features by it / `features`) */
   agentVersion: string
   nodeVersion: string
   uptimeSec: number

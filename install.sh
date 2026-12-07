@@ -64,6 +64,19 @@ phys() {
   [ -n "$base$rest" ] || { printf '/'; return 0; }
   printf '%s%s' "$base" "$rest"
 }
+# ★ The version as the app shows it: `1.0.1 (caf0cb0)` (RELEASE line 4 = the release number / 2026-12-07; an older
+#   RELEASE has none ⇒ the hash alone). ⚠️ Only a number of the right shape is shown (the file came from the download).
+release_text() {
+  local commit num
+  commit="$(head -1 "$1" 2>/dev/null)" || commit=
+  num="$(sed -n 4p "$1" 2>/dev/null)" || num=
+  [ -n "$commit" ] || { tr2 '不明' 'unknown'; return; }
+  if printf '%s' "$num" | grep -Eqx '(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})'; then
+    printf '%s (%s)' "$num" "$commit"
+  else
+    printf '%s' "$commit"
+  fi
+}
 
 # ── ① Preflight (⚠️ only stop here for things that would otherwise break silently later) ─────────
 # ★ Say how to get Node, not only that it is missing (2026-10-02): Claude Code has a native installer now, so many users have
@@ -236,13 +249,13 @@ if [ -n "$UPDATING" ]; then
   OLD="$HOME_DIR.old-$(date +%Y%m%d-%H%M%S)"
   mv "$HOME_DIR" "$OLD"
   mv "$TMP/nyan-remote" "$HOME_DIR"
-  VER="$(head -1 "$HOME_DIR/RELEASE" 2>/dev/null || tr2 '不明' 'unknown')"
+  VER="$(release_text "$HOME_DIR/RELEASE")"
   say "$(tr2 "更新しました: ${HOME_DIR}（版 ${VER}）" "Updated: ${HOME_DIR} (version ${VER})")"
   say "$(tr2 "前の版は ${OLD} に置いてあります（次に更新すると自動で消えます。戻すときはこれを使います）" "The previous version is kept at ${OLD} (removed automatically on the next update; use it to roll back)")"
 else
   mv "$TMP/nyan-remote" "$HOME_DIR"
   PLACED=1
-  VER="$(head -1 "$HOME_DIR/RELEASE" 2>/dev/null || tr2 '不明' 'unknown')"
+  VER="$(release_text "$HOME_DIR/RELEASE")"
   say "$(tr2 "入れました: ${HOME_DIR}（版 ${VER}）" "Installed: ${HOME_DIR} (version ${VER})")"
 fi
 

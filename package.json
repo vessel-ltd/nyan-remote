@@ -2,7 +2,7 @@
   "name": "nyan-remote",
   "license": "MIT",
   "author": "Vessel Ltd.",
-  "version": "0.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -38,6 +38,7 @@
     "relay:smoke": "node scripts/relay-smoke.mjs",
     "cf": "node scripts/cf-usage.mjs",
     "publish:public": "node scripts/publish-public.mjs",
+    "version:bump": "node scripts/version-bump.mjs",
     "traffic": "node scripts/traffic.mjs"
   },
   "devDependencies": {

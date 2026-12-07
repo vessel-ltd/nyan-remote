@@ -783,6 +783,7 @@ function App() {
           endpoints={endpoints}
           unlink={unlinkEndpoint}
           forget={forgetEndpoint}
+          builds={Object.fromEntries(Object.values(states).map((s) => [s.endpoint.id, s.build]))}
           onPushSummary={split ? setPushInfo : undefined}
         />
     )

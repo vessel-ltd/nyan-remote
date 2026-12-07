@@ -558,3 +558,26 @@ test('★★ a first install that stops after placing the tree says how to start
   // ⚠️ Without a service (a trial run) it says nothing: uninstall.mjs could find another install's unit (codex)
   assert.equal(run({ service: '', tail: 'exit 1' }).stderr, '', '⚠️ points a trial run at uninstall.mjs')
 })
+
+test('★ release_text: "1.0.1 (abc1234)" from RELEASE line 4, the hash alone for an older RELEASE (2026-12-07)', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const { mkdtempSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const start = SH.indexOf('case "${NYAN_LANG:-')
+  const tr2End = SH.indexOf('\n', SH.indexOf('tr2() {', start))
+  const fStart = SH.indexOf('release_text() {')
+  assert.ok(start > 0 && fStart > 0, '⚠️ helper not found (the test itself is outdated)')
+  const fEnd = SH.indexOf('\n}\n', fStart) + 2
+  const block = `${SH.slice(start, tr2End)}\n${SH.slice(fStart, fEnd)}`
+  const dir = mkdtempSync(join(tmpdir(), 'nyan-reltext-'))
+  const run = (content) => {
+    const f = join(dir, 'RELEASE')
+    if (content !== undefined) writeFileSync(f, content)
+    return execFileSync('bash', ['-c', `set -euo pipefail\n${block}\nrelease_text "$1"`, '_', content === undefined ? join(dir, 'none') : f], { encoding: 'utf8', env: { PATH: process.env.PATH } })
+  }
+  assert.equal(run('abc1234\n2026-12-07T00:00:00.000Z\n2026-12-07T00:00:00Z\n1.0.1\n'), '1.0.1 (abc1234)')
+  assert.equal(run('abc1234\n2026-12-07T00:00:00.000Z\n2026-12-07T00:00:00Z\n'), 'abc1234', 'an older RELEASE has no number')
+  assert.equal(run('abc1234\nx\ny\n1.0.1; rm -rf /\n'), 'abc1234', '⚠️ a malformed number is not shown')
+  assert.equal(run(undefined), 'unknown', 'no RELEASE (and set -e does not stop)')
+})

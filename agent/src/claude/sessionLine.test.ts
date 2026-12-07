@@ -62,15 +62,52 @@ test('sweepSessionLines: ended sessions after a day, temp files after an hour; n
     recent: 'session-33333333-3333-4333-8333-333333333333.json',
     tmp: `.session-${SID}.123.456.tmp`,
     profile: 'claude-.claude-r.json',
+    profileTmp: '.claude-.claude-r.2866680.13686.tmp',
+    profileTmpNew: '.claude-.claude-s.844777.28274.tmp',
+    foreignTmp: '.claude-backup.123.456.tmp',
+    profileTmp59m: '.claude-.claude.11.22.tmp',
+    profileTmp61m: '.claude-.claude.33.44.tmp',
     other: 'session-notes.json',
     notUuid: `session-${'-'.repeat(36)}.json`,
   }
   for (const f of Object.values(files)) {
     await writeFile(join(usage, f), '{}')
-    if (f !== files.recent) await utimes(join(usage, f), old, old)
+    if (f !== files.recent && f !== files.profileTmpNew) await utimes(join(usage, f), old, old)
   }
+  // the one-hour line for a profile's temp file
+  const at = (min: number) => new Date(now - min * 60 * 1000)
+  await utimes(join(usage, files.profileTmp59m), at(59), at(59))
+  await utimes(join(usage, files.profileTmp61m), at(61), at(61))
   // Unsure of the live set: no session file, only the temp file
-  assert.equal(await sweepSessionLines(new Set([SID]), now, dir, Number.POSITIVE_INFINITY), 1, 'only the temp file')
+  assert.equal(await sweepSessionLines(new Set([SID]), now, dir, Number.POSITIVE_INFINITY), 3, 'only the temp files over an hour old (a session\'s and two profiles\')')
   assert.equal(await sweepSessionLines(new Set([SID]), now, dir), 1)
-  assert.deepEqual((await readdir(usage)).sort(), [files.profile, files.recent, files.other, files.live, files.notUuid].sort())
+  // a profile's reading and a temp file younger than an hour (maybe being written) stay
+  assert.deepEqual((await readdir(usage)).sort(), [files.profile, files.profileTmpNew, files.profileTmp59m, files.foreignTmp, files.recent, files.other, files.live, files.notUuid].sort())
+})
+
+test('sweepSessionLines: never through a linked usage folder, never a link in it', async (t) => {
+  const dir = await stateDirFor(t)
+  const { mkdtemp, rm, symlink } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const elsewhere = await mkdtemp(join(tmpdir(), 'nr-sweep-'))
+  t.after(() => rm(elsewhere, { recursive: true, force: true }))
+  const old = new Date(Date.now() - 2 * 60 * 60 * 1000)
+  const target = join(elsewhere, '.claude-.claude-r.1.2.tmp')
+  await writeFile(target, '{}')
+  await utimes(target, old, old)
+  // an ended session's file in the linked folder (the session sweep must not go through the link either)
+  const endedThere = join(elsewhere, `session-${OTHER}.json`)
+  await writeFile(endedThere, '{}')
+  const dayOld = new Date(Date.now() - SESSION_LINE_MAX_AGE_MS - 60_000)
+  await utimes(endedThere, dayOld, dayOld)
+  // a link in the folder: its target is old, the link is removed only by its own age (here new ⇒ kept), the target stays
+  await symlink(target, join(dir, 'usage', '.claude-.claude-s.3.4.tmp'))
+  await sweepSessionLines(new Set(), Date.now(), dir)
+  assert.ok((await readdir(join(dir, 'usage'))).includes('.claude-.claude-s.3.4.tmp'))
+  // the usage folder itself a link to another folder: nothing there is touched
+  await rm(join(dir, 'usage'), { recursive: true })
+  await symlink(elsewhere, join(dir, 'usage'))
+  assert.equal(await sweepSessionLines(new Set(), Date.now(), dir), 0)
+  assert.ok((await readdir(elsewhere)).includes('.claude-.claude-r.1.2.tmp'))
+  assert.ok((await readdir(elsewhere)).includes(`session-${OTHER}.json`))
 })
