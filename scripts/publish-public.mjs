@@ -11,7 +11,10 @@
 //   never leaves this repository.
 // ⚠️⚠️ Stops (exit 1) on any personal value or secret-looking string in the exported tree — fix it here first.
 // ⚠️ Needs a clean, pushed tree (what is published must match a commit in the private repository).
-// ⚠️ Author: Vessel Ltd. <noreply@nyan-team.app> (an address that receives nothing — commit emails get harvested).
+// ★ Author: kosawap with GitHub's no-reply address (2026-12-07 / user decision): the repository's Contributors list counts
+//   commit authors linked to an account, and `Vessel Ltd. <noreply@nyan-team.app>` left it empty. The address receives
+//   nothing (commit emails get harvested); the number is the account id, so it survives a rename. Rights stay with
+//   Vessel Ltd. (LICENSE): the author field does not move copyright. Past releases keep the old author (no rewrite).
 
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
@@ -24,7 +27,7 @@ import { packageVersion } from '../agent/src/version.ts'
 
 const PUBLIC_REPO = 'vessel-ltd/nyan-team'
 export const PUBLIC_URL = `https://github.com/${PUBLIC_REPO}.git`
-const AUTHOR = { name: 'Vessel Ltd.', email: 'noreply@nyan-team.app' }
+export const AUTHOR = { name: 'kosawap', email: '15623109+kosawap@users.noreply.github.com' }
 
 /**
  * ★★ What may be public is **listed**, not what must stay private (codex round 33: anything added later was published
@@ -35,7 +38,7 @@ export const PUBLIC_TOP = ['.github', '.gitignore', 'LICENSE', 'README.md', 'SEC
 /** ★ Kept private on purpose (dropped quietly — everything else not allowed stops the publish) */
 export const PRIVATE = ['CLAUDE.md', 'docs', '.claude', 'marketing']
 const TEXT_EXT = /\.(ts|tsx|mjs|cjs|js|json|jsonc|sql|sh|py|css|html|svg|webmanifest|gitignore|ya?ml)$|(^|\/)(LICENSE|\.gitignore|_headers)$/
-const BINARY_EXT = /\.(png|jpg|jpeg|gif|webp|ico|woff2?)$/
+const BINARY_EXT = /\.(png|jpg|jpeg|gif|webp|ico|woff2?|mp4)$/  // ★ mp4: the landing's handover clip (2026-12-07); scanned byte for byte like the images
 
 /** ★ Decide each exported path: 'keep' / 'drop' (private) / a reason to stop. */
 export function classify(path) {

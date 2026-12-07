@@ -4,11 +4,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { classify, forbiddenPatterns, releaseNumberProblem, releaseTags, RELEASED_BEFORE_TAGS, scan, SECRET_SHAPES } from './publish-public.mjs'
+import { AUTHOR, classify, forbiddenPatterns, releaseNumberProblem, releaseTags, RELEASED_BEFORE_TAGS, scan, SECRET_SHAPES } from './publish-public.mjs'
 
 test('★★★ only listed places and file types are public; anything else stops the publish', () => {
   assert.equal(classify('agent/src/index.ts'), 'keep')
   assert.equal(classify('web/public/cats/mochi-cat.png'), 'keep')
+  assert.equal(classify('landing/public/shots/handover.mp4'), 'keep', 'the landing clip (2026-12-07)')
   assert.equal(classify('README.md'), 'keep')
   assert.equal(classify('SECURITY.md'), 'keep')
   // ★ The skills we install ship; other Markdown under skills/ does not
@@ -125,4 +126,9 @@ test('★★ release tags: read from ls-remote, the number must be new and above
   assert.match(releaseNumberProblem('1.0.9', ['1.0.10']) ?? '', /not above the latest release 1\.0\.10/, '⚠️ numeric order, not text order')
   assert.equal(releaseNumberProblem('1.0.11', ['1.0.10', '1.0.2']), undefined)
   assert.match(releaseNumberProblem(undefined, []) ?? '', /no valid version/)
+})
+
+test("★ the release commit's author is a GitHub account's no-reply address (else the Contributors list stays empty)", () => {
+  assert.match(AUTHOR.email, /^\d+\+[A-Za-z0-9-]+@users\.noreply\.github\.com$/)
+  assert.equal(AUTHOR.email.split('+')[1].split('@')[0], AUTHOR.name)
 })

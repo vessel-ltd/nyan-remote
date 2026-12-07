@@ -24,15 +24,19 @@ const COMPANY = {
   ja: { name: 'Vessel合同会社', manager: '大澤 広輔', address: '〒142-0062 東京都品川区小山5-3-10' },
   en: { name: 'Vessel Ltd.', manager: 'Kosuke Osawa', address: '5-3-10 Koyama, Shinagawa-ku, Tokyo 142-0062, Japan' },
 }
-const UPDATED = '2026-12-06'
+const UPDATED = '2026-12-07'
 /** The terms alone were updated later (the email address for people without an account 2026-12-06 / pre-release review polish 5) */
 const TERMS_UPDATED = '2026-12-06'
 /** The privacy policy alone was updated later (Codex sessions 2026-11-15; support form, Stripe, phone ledger, logs and retention 2026-11-26 / review ACC-2 and ACC-3; Cloudflare Web Analytics on this site 2026-12-04;
  *  the email address for people without an account 2026-12-06 / pre-release review polish 5) */
 const PRIVACY_UPDATED = '2026-12-06'
 /** The README's Codex section (what turning it on changes, and how to turn it off) */
-const README_CODEX = 'https://github.com/vessel-ltd/nyan-team#codex-sessions-experimental'
+const README_CODEX = 'https://github.com/vessel-ltd/nyan-team#codex-sessions'
+/** ★ The 46 s launch video (2026-12-07) */
+const VIDEO = 'https://youtu.be/7JP7fkLqhaI'
 /** ★ The README's list of what the installer changes (pre-release review B-1 / 2026-12-04) */
+const README_HOSTING = 'https://github.com/vessel-ltd/nyan-team#hosting-the-relay'
+const README_ROADMAP = 'https://github.com/vessel-ltd/nyan-team#roadmap'
 const README_CHANGES = 'https://github.com/vessel-ltd/nyan-team#what-the-installer-changes-on-your-pc'
 const APP = 'https://app.nyan-team.app'
 const ACCOUNT = 'https://account.nyan-team.app'
@@ -43,7 +47,8 @@ const REPO = 'https://github.com/vessel-ltd/nyan-team'
  *   - the email address appears in the legal notice (required by law / forwarded to the operator's mailbox via Email Routing)
  *     ★ 2026-12-06 (pre-release review polish 5): also in the terms and the privacy policy, for people **without an account**.
  *       The free plan needs no account, so the form alone left them no way to write about their data without signing in.
- *       ⚠️ The site's header and footer still show only the form (the address is not spread further).
+ *       ⚠️ The address is not spread further: the footer's Support links to the privacy policy's Contact (form or address,
+ *          2026-12-07: the form alone is a dead end for visitors without an account).
  */
 const SUPPORT = 'support@nyan-team.app'
 const SUPPORT_FORM = `${ACCOUNT}/#support`
@@ -73,6 +78,8 @@ const LANDING_CSP = [
   'connect-src https://cloudflareinsights.com',
   "style-src 'self'",
   "img-src 'self'",
+  // ★ The handover clip on the home page is a video with controls (2026-12-07: a GIF cannot be paused)
+  "media-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'none'",
@@ -98,10 +105,16 @@ function ogTags(url, title, description, lang) {
     `<meta property="og:image" content="${SITE}/og.png">`,
     `<meta property="og:image:width" content="1280">`,
     `<meta property="og:image:height" content="640">`,
-    `<meta property="og:image:alt" content="nyan-team — Claude Code and Codex sessions on your phone">`,
+    `<meta property="og:image:alt" content="nyan-team — Claude Code, Codex and agy as one team, with plan limits and approvals on your phone">`,
     `<meta property="og:locale" content="${lang === 'ja' ? 'ja_JP' : 'en_US'}">`,
     `<meta name="twitter:card" content="summary_large_image">`,
   ].join('\n')
+}
+
+/** ★ The page description (search results and link previews) — the README's promise (2026-12-07) */
+const DESCRIPTION = {
+  ja: 'Claude Code・Codex・agy のセッションを1つのチームに。上限で止まったら誰に引き継ぐかをリーダーが聞き、決めた上限を超えたら聞かずに移します。',
+  en: 'Run your Claude Code, Codex and agy sessions as one team. At a plan limit the lead asks who takes over; past a cap you set, it moves the work itself.',
 }
 
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -111,18 +124,19 @@ function page(lang, path, title, body) {
   return `<!doctype html>
 <html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>
-<meta name="description" content="${esc(t('いつもの claude と codex のまま、全部のマシンと全部のアカウントのセッションを、ねこと一緒にスマホで。', 'Your Claude Code and Codex sessions on every machine and every account, on your phone — keep starting claude and codex as usual.'))}">
-${ogTags(`${SITE}${path}`, title, t('いつもの claude と codex のまま、全部のマシンと全部のアカウントのセッションを、ねこと一緒にスマホで。', 'Your Claude Code and Codex sessions on every machine and every account, on your phone — keep starting claude and codex as usual.'), lang)}
+<meta name="description" content="${esc(DESCRIPTION[lang])}">
+${ogTags(`${SITE}${path}`, title, DESCRIPTION[lang], lang)}
+<link rel="canonical" href="${SITE}${path}">
 <link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/style.css">
 </head><body>
-<header class="top"><a href="/"><img src="/icon.png" alt=""></a><a class="grow" href="/"><strong>nyan-team</strong></a><a class="navlink" href="${REPO}">GitHub</a><a class="btn ghost" href="${ACCOUNT}">Account</a></header>
+<header class="top"><a class="brand" href="/"><img src="/icon.png" width="36" height="36" alt=""><strong>nyan-team</strong></a><a class="navlink" href="${REPO}">GitHub</a></header>
 <main>${body}</main>
 <footer>
 <a href="/legal/terms/">Terms</a> ·
 <a href="/legal/privacy/">Privacy</a> ·
 <a href="/legal/law/">Legal notice</a> ·
 <a href="${REPO}">GitHub</a> ·
-<a href="${SUPPORT_FORM}">Support</a><br>© 2026 ${esc(COMPANY.en.name)}
+<a href="/legal/privacy/#contact">Support</a><br>© 2026 ${esc(COMPANY.en.name)}
 </footer>
 ${ANALYTICS}
 </body></html>
@@ -134,77 +148,69 @@ function home(lang) {
   return page(
     lang,
     lang === 'ja' ? '/ja/' : '/',
-    t('nyan-team — Claude Code と Codex をスマホで', 'nyan-team — Claude Code and Codex on your phone'),
+    t('nyan-team — もうレート制限で止まらない（Claude Code・Codex・agy を1つのチームに）', 'nyan-team — Never stop at a rate limit again (Claude Code, Codex and agy as one team)'),
     `<section class="hero">
 <div class="text">
-<h1>${t('<span>いつもの claude と codex のまま、</span><span>スマホから。</span>', '<span>Keep running claude&nbsp;and&nbsp;codex.</span> <span>Use them from your phone.</span>')}</h1>
-<p class="lead">${t('もう始めてある Claude Code と Codex のセッションを、全部のアカウント・全部のマシンから、1つの画面に。', 'The Claude Code and Codex sessions you already started, from every account and every machine, in one place.')}</p>
-<p class="chips"><span>${t('tmux なし', 'No tmux')}</span><span>${t('SSH なし', 'No SSH')}</span><span>${t('起動し直しなし', 'No relaunching')}</span></p>
-<p><a class="btn" href="#install">${t('はじめる', 'Get started')}</a> <a class="btn ghost" href="${REPO}">GitHub</a></p>
-<p class="small dim">${t(`無料から始められます・<a href="${REPO}">オープンソース（MIT）</a>・E2E で暗号化`, `Free to start · <a href="${REPO}">Open source (MIT)</a> · End-to-end encrypted`)}</p>
+<h1>${t('もうレート制限で止まらない。', 'Never stop at a rate limit again.')}</h1>
+<p class="lead">${t('Claude Code・Codex・agy（Google Antigravity CLI）のセッションが、いま払っているプランのまま、いつものターミナルで1つのチームとして動きます。メンバーがプランの上限で止まったら、リーダーが誰に引き継ぐかをあなたに聞きます。スマホから5時間・週の上限を決めておけば、超えたときは聞かずに仕事を移します。', 'Your Claude Code, Codex and agy (Google Antigravity CLI) sessions work as one team, on the plans you already pay for, in the terminals you already use. When a member stops at its plan limit, the lead asks you who takes over. Set a 5-hour or weekly cap from your phone, and past it the lead moves the work without asking.')}</p>
+<p class="cta"><a class="btn" href="#install">${t('はじめる', 'Get started')}</a><a class="btn ghost" href="#demo">${t('<span aria-hidden="true">▶</span> 引き継ぎを見る', '<span aria-hidden="true">▶</span> Watch a handover')}</a></p>
+<pre class="hero-cmd"><code>curl -fsSL ${APP}/install.sh | bash</code></pre>
+<p class="small dim">${t(`無料・アカウント不要・<a href="${REPO}">オープンソース（MIT）</a>・E2E で暗号化`, `Free · No account · <a href="${REPO}">Open source (MIT)</a> · End-to-end encrypted`)}</p>
 </div>
-<figure class="phone hero-shot"><img class="peek" src="/icon.png" width="512" height="512" alt=""><img src="/shots/list.png" width="390" height="780" alt="${t('2台のマシンと2つのアカウントのセッションが1つの一覧に', 'Sessions from two machines and two accounts in one list')}"></figure>
+<figure class="shot hero-shot"><a href="/shots/hero.png"><img src="/shots/hero.png" width="1358" height="1026" fetchpriority="high" alt="${esc(t('本物のターミナルの画面: 1. Claude Code で /nyan-team と打つ 2. Claude Code のリーダーが仕事を分け、Claude Code（m1）・Codex（m2）・agy（m3）に送る。3つが同時に動いて報告を返す', 'Real terminal captures: 1. typing /nyan-team in Claude Code; 2. the Claude Code lead has split the work and sends tasks to Claude Code (m1), Codex (m2) and agy (m3), which work at once and report back'))}"></a><img class="peek" src="/icon.png" width="512" height="512" alt=""></figure>
 </section>
 
-<h2>${t('しくみ', 'How it works')}</h2>
-<ol class="steps">
-<li><strong>${t('PC に入れる', 'Install on your PC')}</strong><span>${t('1行のコマンドで。WSL・macOS・Linux。', 'One command. WSL, macOS or Linux.')}</span></li>
-<li><strong>${t('いつもどおり <code>claude</code> と <code>codex</code>', 'Use <code>claude</code> and <code>codex</code> as usual')}</strong><span>${t('起動のしかたも、アカウントの分け方もそのまま。', 'Same command, same accounts, nothing to relaunch.')}</span></li>
-<li><strong>${t('スマホを開く', 'Open your phone')}</strong><span>${t('リンクを開いてホーム画面に追加するだけ（ストアは要りません）。始めたセッションが全部並び、承認も返事もそこから。', 'Open a link and add it to your home screen, no app store. The sessions you start are all there, ready for you to answer and reply.')}</span></li>
-</ol>
+<h2 id="demo">${t('引き継ぎを見る', 'Watch a handover')}</h2>
+<figure class="shot demo"><video src="/shots/handover.mp4" poster="/shots/handover-poster.jpg" width="1200" height="675" controls autoplay muted loop playsinline preload="metadata" aria-label="${esc(t('本物の録画: Claude Code・Codex・agy が1つのチームとして動く。スマホで Codex に週10%の上限を決める。上限を超えたので、リーダーが ?status の絞り込みの仕事を Codex（m2）から Claude Code（m1）に移す。コミットの表に、3つのツールで5コミット', 'Real recordings: Claude Code, Codex and agy work as one team; a weekly cap of 10% is set for Codex from the phone; over the cap, the lead moves the ?status filter task from Codex (m2) to Claude Code (m1); the commit table shows 5 commits from 3 tools'))}"></video>
+<figcaption>${t('スマホで Codex に週10%の上限を決めます。Codex はもう18%なので、リーダーは次の仕事を Claude Code に移します。', 'A weekly cap of 10% is set for Codex from the phone. Codex is already at 18%, so the lead moves the next task to Claude Code.')} <a href="${VIDEO}">${t('46秒の動画で全体を見る（YouTube）', 'The whole story in 46 seconds (YouTube)')}</a></figcaption></figure>
 
 <h2>${t('ほかと違うところ', 'Why it is different')}</h2>
-<div class="pillars">
-<div class="card"><h3>${t('始めてあるセッションのまま', 'Your sessions, as they are')}</h3><p>${t('専用のコマンドで起動し直したり、tmux の中で動かしたりする必要はありません。出かける前に何も準備しなくていい。', 'No wrapper command to start under, no tmux, no SSH. Nothing to prepare before you leave.')}</p></div>
-<div class="card"><h3>${t('全部のアカウント・全部のマシン', 'Every account, every machine')}</h3><p>${t('どの PC の <code>~/.claude</code> と <code>~/.claude-&lt;名前&gt;</code> のアカウントも自動で見つけて、1つの一覧に。承認待ちが先頭に来ます。', '<code>~/.claude</code> and <code>~/.claude-&lt;name&gt;</code> accounts on every PC, found automatically and merged into one list. Waiting approvals come first.')}</p></div>
-<div class="card"><h3>${t('オープンソースで、中身は見せない', 'Open source and private')}</h3><p>${t(`PC で動く agent も、Web アプリも、relay も、全部 MIT のオープンソースで <a href="${REPO}">GitHub</a> で読めます。セッションの中身はスマホと PC の間で E2E で暗号化され、relay には読めません。Tailscale や自分の relay でも使えます。`, `The agent on your PC, the web app and the relay are all open source (MIT) — <a href="${REPO}">read them on GitHub</a>. Session content is end-to-end encrypted between your phone and your PC; the relay cannot read it. Or run it over Tailscale or your own relay.`)}</p></div>
+<div class="pillars four">
+<div class="card"><h3>${t('上限が来ても仕事は進む', 'At the limit, the work moves on')}</h3><p>${t('Claude Code か Codex のメンバーがプランの上限で止まると、リーダーが誰に引き継ぐかをあなたに聞きます。ログインごとに5時間・週の上限をスマホから決めておけば、メンバーの報告で超えたと分かったとき、リーダーが聞かずに仕事を移します。リーダー自身は引き継げないので、いちばん余裕のあるログインに置きます。', 'When a Claude Code or Codex member stops at its plan limit, the lead asks you who takes over. Set a 5-hour or weekly cap on a login from your phone, and once a member’s report shows it past the cap, the lead moves the work without asking. The lead cannot hand itself over, so put it on the login with the most room.')}</p></div>
+<div class="card"><h3>${t('ツールもログインも混ぜて', 'Mix tools and logins')}</h3><p>${t('Claude Code・Codex・agy のどれもリーダーにもメンバーにもなれます。同じツールの2つのログインも、別々のメンバーにできます。引き継ぐメンバーには、リーダーが引き継ぎ書を渡すので、前のメンバーが止まった所から始めます。', 'Claude Code, Codex and agy can each lead or be a member, and so can two logins of the same tool. The member that takes over gets a handover brief, so it starts where the last one stopped.')}</p></div>
+<div class="card"><h3>${t('始めてあるセッションのまま', 'Your sessions, as they are')}</h3><p>${t('新しい起動コマンドも SSH も要りません。どの端末でも（tmux でもそうでなくても）<code>claude</code>・<code>codex</code>・<code>agy</code> をいつもどおりに。メンバーの承認はそれぞれの PC の決まりのままで、リーダーが代わりに答えるのは、あなたが許した3時間か24時間だけです。', 'Nothing new to launch and no SSH: keep typing <code>claude</code>, <code>codex</code> and <code>agy</code> in any terminal, tmux or not. Each member keeps its own approval rules; the lead answers its command approvals only for the 3 or 24 hours you allow.')}</p></div>
+<div class="card"><h3>${t('オープンソースで、中身は見せない', 'Open source and private')}</h3><p>${t(`PC の agent・Web アプリ・relay は全部 MIT のオープンソースで、<a href="${REPO}">GitHub</a> で読めます。PC はポートを開けません。セッションの中身はスマホと PC の間で E2E で暗号化され、relay には読めません。Tailscale や自分の relay でも使えます。`, `The agent on your PC, the web app and the relay are open source (MIT) — <a href="${REPO}">read them on GitHub</a>. Your PC opens no port, and session content is end-to-end encrypted between your phone and your PC, so the relay cannot read it. Or use Tailscale or your own relay.`)}</p></div>
 </div>
 
-<div class="split">
-<figure class="phone"><img src="/shots/thread.png" width="390" height="780" loading="lazy" alt="${t('スマホからセッションに返事をしている画面', 'Replying to a running session from the phone')}"></figure>
-<div>
 <h2>${t('スマホでできること', 'On your phone')}</h2>
+<div class="split">
+<figure class="phone"><img src="/shots/usage.png" width="362" height="702" loading="lazy" alt="${esc(t('スマホに Claude・Codex・agy のプランの上限。Codex には週80%の上限、Claude には上限を設定しているところ', 'Plan limits of Claude, Codex and agy on the phone, with a weekly cap of 80% on Codex and a cap being set for Claude'))}"></figure>
 <ul class="also">
-<li><strong>${t('通知', 'Notifications')}</strong> ${t('ターンが終わったとき、Claude が呼んでいるとき（iPhone・Android）。', 'When a turn ends or Claude needs you, on iPhone and Android.')}</li>
-<li><strong>${t('承認と質問', 'Approvals and questions')}</strong> ${t('許可も、選択肢への回答も、その場で。', 'Allow, deny, or pick an answer right there.')}</li>
-<li><strong>${t('返事と停止', 'Reply and stop')}</strong> ${t('動いているセッションに打ち込んだり、止めたり。', 'Type into a running session, or stop it.')}</li>
+<li><strong>${t('プランの上限と、決めた上限', 'Plan limits and caps')}</strong> ${t('ログインごとの5時間と週の使用量（各ツールが報告するとおり）。チームの上限もここで決めます。', 'Each login’s 5-hour and weekly use, as each tool reports it. Set the team’s caps here.')}</li>
+<li><strong>${t('全部のセッションを1つの一覧に', 'Every session in one list')}</strong> ${t('ペアリングしたマシンと、その全部のプロファイルの Claude Code・Codex・agy のセッション。承認待ちが先頭に来ます。', 'Claude Code, Codex and agy sessions from your paired machines and all their profiles. Pending approvals come first.')}</li>
+<li><strong>${t('通知', 'Notifications')}</strong> ${t('ターンが終わったとき、セッションが呼んでいるとき（iPhone・Android）。', 'When a turn ends or a session needs you, on iPhone and Android.')}</li>
+<li><strong>${t('承認と質問', 'Approvals and questions')}</strong> ${t('許可も、選択肢への回答も、その場で（Codex の一部の選択は PC だけ）。', 'Allow, deny, or pick an answer right there (a few Codex choices stay on the PC).')}</li>
+<li><strong>${t('返事と停止', 'Reply and stop')}</strong> ${t('セッションにメッセージを送ったり、動いているターンを止めたり。', 'Send a session a message, or stop a running turn.')}</li>
 <li><strong>${t('条件つきの自動承認', 'Auto-approve, on your terms')}</strong> ${t('1つのセッションを3時間か24時間だけ。オンの間はずっと見えていて、1タップで止まります。', 'One session, for 3 or 24 hours. Always visible, one tap to turn off.')}</li>
-<li><strong>Codex <span class="badge">${t('実験的', 'Experimental')}</span></strong> ${t('Codex のセッションも同じ一覧に。状態・会話・通知・コマンドの承認・送信・停止。<a href="#codex">PC で何が変わるか</a>。', 'Codex sessions in the same list: state, conversation, notifications, command approvals, sending and stopping. <a href="#codex">What it changes on your PC</a>.')}</li>
-<li><strong>${t('ストアは要らない', 'No app store')}</strong> ${t('ホーム画面に追加する Web アプリ。', 'A web app you add to your home screen.')}</li>
-<li><strong>${t('ねこ', 'A cat')}</strong> ${t('7匹から選べて、Claude が動いている間だけ走ります。', 'Pick one of seven. It runs while Claude is working.')}</li>
+<li><strong>${t('ストアは要らない', 'No app store')}</strong> ${t('ホーム画面に追加する Web アプリ（iOS 16.4 以降の Safari・Android の Chrome）。PC のブラウザでも使えます。', 'A web app for your home screen (Safari on iOS 16.4+, Chrome on Android), or a PC browser.')}</li>
+<li><strong>${t('ねこ', 'A cat')}</strong> ${t('7匹から選べて、セッションが動いている間だけ走ります。', 'Pick one of seven. It runs while a session is working.')}</li>
 </ul>
 </div>
-</div>
-
-<h2 id="codex">Codex <span class="badge">${t('実験的', 'Experimental')}</span></h2>
-<p>${t('OpenAI Codex CLI のセッションも同じ一覧に出ます。Codex が動いている PC では<strong>既定でオン</strong>です（Codex の無い PC では何も起きません）。オンにすると PC で次のことが変わります:', 'OpenAI Codex CLI sessions show up in the same list. This is <strong>on by default</strong> on every PC where Codex runs (nothing happens on a PC without Codex). Here is what it changes on your PC:')}</p>
-<ol>
-<li>${t('<strong>Codex の通信に <code>nyan-team</code> の名前が載ります。</strong> agent は Codex の常駐サーバー（daemon）に名乗って繋ぎ、Codex は最後に繋いだ名前を OpenAI に送る User-Agent の末尾に付けます（あなた自身のアカウントの通信です）。', '<strong>Your Codex requests carry the name <code>nyan-team</code>.</strong> The agent connects to the Codex background server (its daemon) and says who it is; Codex puts that name at the end of the User-Agent it sends to OpenAI, on your own account.')}</li>
-<li>${t('<strong>agent が先に繋ぐと、Codex の機能が少し外れることがあります。</strong> daemon が起きた直後に agent が先に繋ぐと、スキルが使う MCP の扱いが外れます。数秒待ってから繋ぐので起きにくくしてありますが、防ぎきれません。', '<strong>If the agent connects first, some Codex features can be lost until the daemon restarts.</strong> When a daemon has just started and the agent talks to it before your <code>codex</code> does, the MCP dependencies that skills rely on are not handled. The agent waits a few seconds first, which makes this unlikely but cannot rule it out.')}</li>
-<li>${t('<strong>Codex はこの daemon を「実験的」としています。</strong> codex-cli 0.169.0（Linux）で作って確かめました。Codex の更新で動かなくなることがあります。', '<strong>Codex calls its daemon experimental.</strong> Built and measured against codex-cli 0.169.0 on Linux; a Codex update can break this until we catch up.')}</li>
-</ol>
-<p>${t(`オフにするには <code>~/.nyan-remote/config.json</code> に <code>"codex": { "enabled": false }</code> を書いて agent を再起動します。<code>nyan status</code> でいまの様子が見られます。詳しくは <a href="${README_CODEX}">README</a>。`, `To turn it off, put <code>"codex": { "enabled": false }</code> in <code>~/.nyan-remote/config.json</code> and restart the agent. <code>nyan status</code> shows whether it is on. Details are in the <a href="${README_CODEX}">README</a>.`)}</p>
 
 <h2 id="install">${t('はじめかた', 'Get started')}</h2>
-<p>${t('PC（WSL / macOS / Linux・Node 24・一度は使った Claude Code）で:', 'On your PC (WSL / macOS / Linux, Node 24, Claude Code used at least once):')}</p>
+<h3>${t('1. PC に入れる', '1. Install')}</h3>
+<p>${t('PC（Linux・macOS・Windows の WSL）に Node.js 24 以上・Python 3 と、一度は使った Claude Code があれば（Codex と agy は任意）:', 'On your PC (Linux, macOS or Windows with WSL), with Node.js 24+, Python 3 and Claude Code run at least once (Codex and agy are optional):')}</p>
 <pre><code>curl -fsSL ${APP}/install.sh | bash</code></pre>
-<p class="dim">${t(`ホームの下に入り、常駐のサービス・Claude Code のフックとステータス行・<code>claude</code> の入口・<code>/nyan-team</code> のスキルを足します（Codex と agy があればそちらにも）。<code>nyan uninstall</code> で外せます（鍵とペアリングは <code>--purge</code> を付けない限り残ります）。<a href="${README_CHANGES}">変わるものの一覧</a>`, `It installs under your home directory and adds a background service, Claude Code hooks and a status line wrapper, a <code>claude</code> entry point and the <code>/nyan-team</code> skill (to Codex and agy too, when they are installed). <code>nyan uninstall</code> takes them back out (your keys and pairings stay unless you add <code>--purge</code>). <a href="${README_CHANGES}">Everything it changes</a>.`)}</p>
-<p>${t('新しい端末で、スマホを登録します（アカウントは要りません）:', 'In a new terminal, register your phone (no account needed):')}</p>
+<p class="dim">${t(`ホームの下に入り、常駐のサービス・Claude Code のフックとステータス行・<code>claude</code> と <code>agy</code> の入口（スマホから打てるように）・<code>/nyan-team</code> のスキルを足します（Codex と agy があればそちらにも）。<code>nyan uninstall</code> で外せます。<a href="${APP}/install.sh">install.sh を読む</a>・<a href="${README_CHANGES}">変わるものの一覧</a>`, `It installs under your home directory and adds a background service, Claude Code hooks and a status line wrapper, small <code>claude</code> and <code>agy</code> entry points (so the phone can type into them) and the <code>/nyan-team</code> skill (to Codex and agy too, when they are installed). <code>nyan uninstall</code> takes them back out. <a href="${APP}/install.sh">Read install.sh</a> · <a href="${README_CHANGES}">everything it changes</a>.`)}</p>
+<h3>${t('2. チームを作る', '2. Start a team')}</h3>
+<p>${t('新しい端末で、いつもどおりセッションを2つ以上起動します（<code>claude</code>・<code>codex</code>・<code>agy</code>）。Claude Code と agy のセッションは、最初のメッセージを送ってから選べるようになります。リーダーにしたいセッションで <code>/nyan-team</code>（Codex では <code>$nyan-team</code>）と打ち、メンバーを選びます。', 'In new terminals, start two or more sessions the way you always do: <code>claude</code>, <code>codex</code> or <code>agy</code>. A Claude Code or agy session can be picked once it has had its first message. In the one you want as the lead, type <code>/nyan-team</code> (<code>$nyan-team</code> in Codex) and pick the members.')}</p>
+<h3>${t('3. スマホを足す（任意）', '3. Add your phone (optional)')}</h3>
+<p>${t('PC で次を打ちます（アカウントは要りません）:', 'On the PC, run (no account needed):')}</p>
 <pre><code>nyan pair</code></pre>
 <p>${t(`スマホで <a href="${APP}">${APP.replace('https://', '')}</a> を開いてホーム画面に追加し、<strong>ホーム画面から開いてから</strong> QR を読みます。`, `On your phone, open <a href="${APP}">${APP.replace('https://', '')}</a> and add it to your home screen, then <strong>open it from there</strong> and scan the QR code.`)}</p>
-<p class="dim">${t('iPhone ではこの順番が大事です（ホーム画面のアプリは Safari とデータが別なので、Safari のタブでペアリングしても引き継がれません）。ブラウザのまま使うなら、そのままペアリングして構いません。', 'On iPhone the order matters: the Home Screen app keeps its data apart from Safari, so a pairing done in a Safari tab does not carry over. To use it in the browser instead, just pair there.')}</p>
+<p class="dim">${t('iPhone ではこの順番が大事です（ホーム画面のアプリは Safari とデータが別なので、Safari のタブでペアリングしても引き継がれません）。ブラウザのまま使うなら、そのブラウザでペアリングします。', 'On iPhone the order matters: the Home Screen app keeps its data apart from Safari, so a pairing done in a Safari tab does not carry over. To use a browser instead, pair in that browser.')}</p>
+
+<p id="codex" class="dim">${t(`<strong>Codex のセッション</strong>は、Codex が動いている PC では既定で一覧に出ます。そのため Codex の通信の User-Agent に <code>nyan-team</code> の名前が載り、Codex が「実験的」としている daemon を使い（codex-cli 0.169.0・Linux で確認）、まれに daemon を再起動するまで Codex の機能が一部 外れます。オフにするには <code>~/.nyan-remote/config.json</code> に <code>"codex": { "enabled": false }</code>。<a href="${README_CODEX}">詳しく</a>`, `<strong>Codex sessions</strong> show up by default on a PC where Codex runs. That puts <code>nyan-team</code> in the User-Agent of your Codex requests, relies on a daemon Codex calls experimental (tested with codex-cli 0.169.0 on Linux), and in rare cases loses some Codex features until the daemon restarts. To turn it off, put <code>"codex": { "enabled": false }</code> in <code>~/.nyan-remote/config.json</code>. <a href="${README_CODEX}">Details</a>`)}</p>
 
 <h2 id="pricing">${t('料金', 'Cost')}</h2>
-<div class="grid">
-<div class="card"><h3>nyan-team relay</h3><p class="price">$0</p><p>${t(`スマホ1台につきマシン ${FREE.maxMachines}台・マシン1台につきスマホ ${FREE.maxDevices}台`, `${FREE.maxMachines} machines per phone, ${FREE.maxDevices} phones per machine`)}</p><p class="dim">${t('アカウント不要・機能は全部使えます', 'No account · all features included')}</p></div>
-<div class="card"><h3>${t('自分で運用', 'Self-hosted')}</h3><p class="price">$0</p><p>${t('Tailscale か、自分の Cloudflare の relay。マシンの台数の制限なし・アカウント不要', 'Tailscale or your own Cloudflare relay. No machine limit, no account')}</p><p><a href="${REPO}">GitHub</a></p></div>
-</div>
-<p class="dim">${t('nyan-team relay の運用にはお金がかかっています。いまは常識的な範囲の利用なら無料です。費用が増えたら、制限を設けるか、たくさん使う人向けに有料のプランを足すかもしれません。自分の relay や Tailscale で使うのは、ずっと無料です。', 'Our relay costs money to run. It’s free within fair use for now; if costs grow, we may set limits or add a paid plan for heavy use. Running your own relay or using Tailscale stays free.')}</p>
+<p>${t(`<strong>無料です。</strong>nyan-team relay はアカウント不要・機能は全部使えて、スマホ1台につきマシン ${FREE.maxMachines}台・マシン1台につきスマホ ${FREE.maxDevices}台まで。Tailscale か<a href="${README_HOSTING}">自分の Cloudflare の relay</a> なら台数の制限もありません。`, `<strong>Free.</strong> The nyan-team relay needs no account and has every feature, for ${FREE.maxMachines} machines per phone and ${FREE.maxDevices} phones per machine. With Tailscale or <a href="${README_HOSTING}">your own Cloudflare relay</a> there is no machine limit either.`)}</p>
+<p class="dim">${t('relay の運用にはお金がかかっています。いまは常識的な範囲の利用なら無料で、費用が増えたら制限を設けるか、たくさん使う人向けに有料のプランを足すかもしれません。自分の relay や Tailscale は、ずっと無料です。', 'Our relay costs money to run. It’s free within fair use for now; if costs grow, we may set limits or add a paid plan for heavy use. Your own relay or Tailscale stays free.')}</p>
 <h2 id="soon">${t('これから', 'Roadmap')}</h2>
 <ul class="roadmap">
-${ROADMAP.map((r) => `<li><strong>${esc(r.title)}</strong> ${esc(r.text.charAt(0).toUpperCase() + r.text.slice(1))}</li>`).join('\n')}
+${ROADMAP.map((r) => `<li><strong>${esc(r.title)}</strong></li>`).join('\n')}
 </ul>
-<p class="dim">${t('nyan-team は Anthropic と OpenAI のどちらの公式製品でもありません。Claude と Claude Code は Anthropic の商標です。OpenAI と Codex は OpenAI の商標です。', 'nyan-team is not an official product of Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic. OpenAI and Codex are trademarks of OpenAI.')}</p>`,
+<p class="small dim">${t(`<a href="${README_ROADMAP}">README に詳しく</a>`, `<a href="${README_ROADMAP}">Details in the README</a>`)}</p>
+<p class="dim">${t('nyan-team は Anthropic・OpenAI・Google のどの公式製品でもありません。Claude と Claude Code は Anthropic の商標です。OpenAI と Codex は OpenAI の商標です。Google と Antigravity は Google LLC の商標です。', 'nyan-team is not an official product of Anthropic, OpenAI or Google. Claude and Claude Code are trademarks of Anthropic. OpenAI and Codex are trademarks of OpenAI. Google and Antigravity are trademarks of Google LLC.')}</p>`,
   )
 }
 
@@ -222,7 +228,7 @@ function law(lang) {
     [t('販売価格', 'Price'), t('現在、有料のプランはありません（本サービスは無料でご利用いただけます）', 'There is no paid plan at present (the Service is free of charge).')],
     [t('商品代金以外の必要料金', 'Additional fees'), t('インターネットの通信料金はお客様のご負担です', 'Internet connection fees are borne by the customer.')],
     [t('有料のプランについて', 'Paid plans'), t('有料のプランを始めるときは、その前に支払方法・支払時期・提供時期・解約・返金の条件をこのページに載せます', 'If we add a paid plan, we will list its payment method and timing, delivery, cancellation and refund terms on this page before selling it.')],
-    [t('動作環境', 'Requirements'), t('PC: WSL・macOS・Linux（Node.js 24・一度は使った Claude Code）／スマホ: iOS 16.4 以降の Safari、または Android の Chrome', 'PC: WSL, macOS or Linux (Node.js 24, Claude Code used at least once) / Phone: Safari on iOS 16.4 or later, or Chrome on Android')],
+    [t('動作環境', 'Requirements'), t('PC: WSL・macOS・Linux（Node.js 24 以上・Python 3・一度は使った Claude Code）／スマホ: iOS 16.4 以降の Safari、または Android の Chrome', 'PC: WSL, macOS or Linux (Node.js 24 or later, Python 3, Claude Code used at least once) / Phone: Safari on iOS 16.4 or later, or Chrome on Android')],
   ]
   return page(
     lang,
@@ -295,7 +301,7 @@ ${s(t('3. 第三者', '3. Third parties'),
   t('本サービスは Cloudflare（基盤・記録・メールの転送）・Stripe（決済）・GitHub（ログイン）と、サポート用のメールボックスを提供するメールの事業者を利用しています。当社は、法令に基づく場合を除き、お客様の情報をこれら以外の第三者に提供しません。このサイト（nyan-team.app）は、訪問の数とページの速さを知るために Cloudflare, Inc. の Cloudflare Web Analytics を使っています。お使いのブラウザは、見たページのアドレス・参照元のページ・そのページの表示ごとの無作為な ID・表示と操作の速さの計測値（Core Web Vitals など。遅かった要素や読み込んだファイルのアドレスを含むことがあります）を Cloudflare に送ります。Cloudflare はクエリ文字列を記録しません。Cloudflare はブラウザと OS の種類と国も集計します。Cookie などブラウザへの保存は使いません。IP アドレスは通信の都合で Cloudflare に届きますが、Cloudflare は最寄りのデータセンターで捨て、解析のためには保存しません。当社が見るのは集計した数字だけで、Cloudflare が最長6か月保持します。アプリ（app.nyan-team.app）とアカウントの画面では、解析のためのスクリプトを使っていません。広告のためのスクリプトはどこでも使っていません。', 'The Service uses Cloudflare (infrastructure, logs and email forwarding), Stripe (payments), GitHub (sign-in) and the email provider that hosts our support mailbox. Except as required by law, we do not share your information with other third parties. This website (nyan-team.app) uses Cloudflare Web Analytics, from Cloudflare, Inc., to count visits and measure how fast pages load. Your browser sends Cloudflare the address of the page viewed, the referring page, a random ID for that page view and measurements of loading and responsiveness (such as Core Web Vitals, which can include the page element or file address involved); Cloudflare does not record the query string; it also counts the browser, operating system and country. It uses no cookies or other storage in your browser. Cloudflare receives your IP address as part of the request but discards it at its nearest data center and does not store it for analytics. We see only aggregated statistics, which Cloudflare keeps for up to six months. The app (app.nyan-team.app) and the account pages use no analytics scripts. We use no advertising scripts anywhere.'))}
 ${s(t('4. 削除', '4. Deletion'),
   t('アカウントの画面でマシンを外すと、そのマシンのすべてのログイン（合言葉のハッシュを含む）が削除されます。<code>nyan logout</code> はそのログインを削除します。90日使われなかったマシンの情報も自動で削除します。relay の台数の記録は、マシンを外したときか、30日使われなかったときに消えます。スマホが無料で使ったマシンの記録は、30日使われなかったときに消えます。アカウント全体の削除はお問い合わせフォームからご依頼ください。アカウント・マシンと Stripe の顧客を削除します。relay の記録は上のとおり30日使われなければ消えます。決済の記録は、法令で求められる期間だけ Stripe と当社が保持します。', 'Removing a machine on the account page deletes all its sign-ins (including the credential hashes); <code>nyan logout</code> deletes that sign-in. Machines unused for 90 days are also deleted automatically. The relay’s machine count forgets a machine when you remove it or after 30 days unused, and its record of the machines a phone used for free forgets each machine after 30 days unused. To delete your whole account, ask through the contact form: we delete your account, its machines and your Stripe customer; the relay’s records are forgotten after 30 days unused, as above. Payment records are kept by Stripe and by us only for as long as the law requires.'))}
-${s(t('5. お問い合わせ', '5. Contact'),
+${s(t('5. お問い合わせ', '<span id="contact">5. Contact</span>'),
   t(`${c}（アカウントの画面のお問い合わせフォーム。アカウントが無い場合は <a href="mailto:${SUPPORT}">${SUPPORT}</a>）`, `${c} — use the contact form on your <a href="${SUPPORT_FORM}">account page</a>, or, without an account, write to <a href="mailto:${SUPPORT}">${SUPPORT}</a>.`))}
 <p class="dim">${t('最終更新', 'Last updated')}: ${PRIVACY_UPDATED}</p>`,
   )

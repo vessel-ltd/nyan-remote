@@ -7,14 +7,15 @@ main{max-width:1040px;margin:0 auto;padding:24px 16px 64px}
 body:not(:has(.hero)) :is(main,header.top,footer){max-width:760px}
 header.top{display:flex;align-items:center;gap:12px;max-width:1040px;margin:0 auto;padding:16px 16px 0}
 header.top a{color:inherit;text-decoration:none}
-header.top .grow{flex:1}
+header.top .brand{flex:1;display:inline-flex;align-items:center;gap:12px}
 header.top .navlink{color:var(--dim);font-weight:600;margin-right:6px}
 header.top strong{white-space:nowrap}
-/* ★ On a phone the header has no room for it; the hero's "Open source (MIT)" links to GitHub right below */
-@media (max-width:480px){header.top .navlink{display:none}}
-@media (max-width:360px){header.top{gap:8px}header.top .btn{padding:8px 12px}}
 .small a,.card p a{color:inherit}
-header.top img{width:36px;height:36px;border-radius:8px}
+header.top img{display:block;width:36px;height:36px;border-radius:8px}
+/* ★ Links in the text take the theme's accent (they fell back to the browser's blue / 2026-12-07 review) */
+a{color:var(--acc);text-underline-offset:3px}
+:is(a,.btn,video):focus-visible{outline:2px solid var(--acc);outline-offset:3px}
+header.top .navlink:hover{color:var(--fg)}
 h1{font-size:clamp(2rem,4.5vw,2.75rem);line-height:1.15;margin:16px 0 14px;letter-spacing:-.01em}
 h2{font-size:1.5rem;margin:40px 0 12px}
 .hero ~ h2{margin-top:64px}
@@ -23,10 +24,13 @@ p,li{overflow-wrap:anywhere}
 .dim{color:var(--dim)}
 .small{font-size:.9rem}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:0}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
-.btn{display:inline-block;padding:11px 18px;border-radius:10px;border:1px solid var(--acc);background:var(--acc);color:var(--on-acc);text-decoration:none;font-weight:600}
+.btn{display:inline-block;line-height:1.2;padding:12px 18px;border-radius:10px;border:1px solid var(--acc);background:var(--acc);color:var(--on-acc);text-decoration:none;font-weight:600}
 .btn.ghost{background:transparent;color:var(--acc)}
+.btn:hover{filter:brightness(1.08)}
+.btn.ghost:hover{filter:none;background:color-mix(in srgb,var(--acc) 12%,transparent)}
 pre{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow-x:auto;white-space:pre}
+/* ★ The install command wraps on a phone instead of hiding `| bash` off screen */
+@media (max-width:480px){pre{white-space:pre-wrap;overflow-wrap:anywhere}}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em}
 /* ★ 文中の code は本文と同じ字体（等幅に切り替わると浮いて見えた / 2026-09-25）。等幅はコマンドの枠（pre）だけ */
 p code,li code,td code{font-family:inherit;font-size:inherit;font-weight:600}
@@ -37,51 +41,54 @@ th,td{text-align:left;vertical-align:top;padding:10px 8px;border-top:1px solid v
 th{width:34%;font-weight:600}
 footer{max-width:1040px;margin:0 auto;padding:24px 16px 48px;color:var(--dim);font-size:.9rem}
 footer a{color:inherit}
-.price{font-size:1.6rem;font-weight:700}
 .card h3{margin-top:0}
 .card p:last-child{margin-bottom:0}
 
-/* ★ Hero: one promise (left) and one proof (the app's list, right). Stacks on a phone */
-.hero{display:grid;grid-template-columns:1fr auto;gap:40px;align-items:center;margin-top:16px}
+/* ★ Hero: the promise on top, the team in real terminals full width below (beside the text it was too small to read)
+   / 2026-12-07 */
+.hero{margin-top:16px}
+.hero .text{max-width:780px}
+.cta{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 14px}
+.shot{margin:0}
+.shot > a > img,.shot video{display:block;width:100%;height:auto;border-radius:14px;border:1px solid var(--line);background:#0d1117;box-shadow:0 12px 40px rgb(0 0 0 / .25)}
+.hero .shot{margin-top:28px}
 .hero .lead{font-size:1.25rem;line-height:1.5;margin:0 0 16px}
-.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px}
-.chips span{background:var(--chip);border-radius:999px;padding:4px 12px;font-weight:600;font-size:.95rem}
 .phone{margin:0}
-/* ★ The cat peeks over the top-left corner of the phone (the brand, big again) */
-.hero-shot{position:relative;padding:0 0 28px 92px}
-.hero-shot .peek{position:absolute;left:0;bottom:0;width:124px;height:auto;border-radius:26px;z-index:1;box-shadow:0 8px 24px rgb(0 0 0 / .25);transform:rotate(-8deg)}
-.phone img:not(.peek){display:block;width:260px;height:auto;border-radius:28px;border:6px solid #1b2027;box-shadow:0 12px 40px rgb(0 0 0 / .25)}
-@media (max-width:760px){.hero{grid-template-columns:minmax(0,1fr);gap:24px}.hero .phone{justify-self:center}}
-/* ★ Narrow phones: a smaller cat and a phone that fits the column (320px: 288px of room / codex) */
-@media (max-width:420px){.hero-shot{padding:0 0 20px 52px;max-width:100%}.hero-shot .peek{width:88px;border-radius:20px}.hero-shot img:not(.peek){width:min(260px,calc(100vw - 32px - 52px))}}
+/* ★ The cat peeks over the top-right corner of the team picture (empty there, so it covers nothing) */
+.hero-shot{position:relative}
+.hero-shot .peek{position:absolute;top:-18px;right:-10px;width:76px;height:auto;border-radius:18px;z-index:1;box-shadow:0 8px 24px rgb(0 0 0 / .25);transform:rotate(6deg)}
+.phone img{display:block;width:260px;height:auto;border-radius:28px;border:6px solid #2b3440;background:#0d1117;box-shadow:0 0 0 1px var(--line),0 12px 40px rgb(0 0 0 / .25)}
+/* ★ Narrow phones: a smaller cat */
+@media (max-width:480px){.hero-shot .peek{width:52px;border-radius:12px;top:-12px;right:-4px}}
 
 /* ★ How it works: three numbered steps side by side */
-.steps{list-style:none;counter-reset:step;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
-.steps li{counter-increment:step;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
-.steps li::before{content:counter(step);display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--acc);color:var(--on-acc);font-weight:700;margin-bottom:10px}
-.steps strong{display:block;font-size:1.1rem}
-.steps span{color:var(--dim)}
 
-/* ★ Why it is different: only three, a little larger */
+/* ★ Why it is different: four cards, two per row on a wide screen */
 .pillars{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
 .pillars h3{font-size:1.2rem}
+.pillars.four{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
 
 /* ★ On your phone: picture + a plain list (not boxes) */
-.split{display:grid;grid-template-columns:auto 1fr;gap:48px;align-items:center;margin-top:64px}
-.split h2{margin-top:0}
+.split{display:grid;grid-template-columns:auto 1fr;gap:48px;align-items:start}
 .also{list-style:none;padding:0;margin:0}
 .also li{padding:10px 0;border-top:1px solid var(--line)}
 .also li:first-child{border-top:0}
 .also strong{display:block}
-@media (max-width:760px){.split{grid-template-columns:1fr;gap:24px}.split .phone{justify-self:center;order:2}}
+@media (max-width:760px){.split{grid-template-columns:1fr;gap:24px}.split .phone{justify-self:center}}
 
 /* ★ Roadmap: a short list, deliberately lighter than the features */
-.roadmap{padding-left:1.2em;color:var(--dim)}
-.roadmap strong{color:var(--fg)}
-/* ★ "Experimental" next to a feature name (Codex / 2026-11-15) */
-.badge{display:inline-block;vertical-align:middle;margin-left:6px;padding:1px 9px;border-radius:999px;border:1px solid var(--line);background:var(--chip);color:var(--dim);font-size:.75rem;font-weight:600;letter-spacing:.02em}
-h2 .badge{font-size:.8rem}
-/* ★ The headline is two sentences: one line each when they fit, and when they do not, the break is balanced inside
-   the sentence (never one word alone on a line) / 2026-11-15. A little smaller than other h1s so each fits beside the phone */
-.hero h1{font-size:clamp(1.75rem,3vw,2.1rem)}
-.hero h1 span{display:block;text-wrap:balance}
+/* ★ The headline is one sentence: balanced when it wraps (never one word alone on a line) */
+.hero h1{text-wrap:balance}
+/* ★ The handover clip and its caption */
+.demo figcaption{margin-top:10px;color:var(--dim)}
+.demo figcaption a{font-weight:600}
+/* ★ The install line sits in the hero too (dev-tool pages show it first / 2026-12-07 review) */
+.hero .hero-cmd{margin:0 0 12px;max-width:600px}
+/* ★ Prose below the hero keeps a readable line length on a wide screen (it ran ~130 characters) */
+main > .hero ~ :is(p,ul,pre),.demo figcaption{max-width:72ch}
+/* ★ The phone shot stays in view beside the long list instead of leaving a blank column */
+@media (min-width:761px){.split .phone{position:sticky;top:24px}}
+/* ★ Roadmap: titles only, one compact row (the details are in the README) */
+.roadmap{list-style:none;padding:0;margin:0 0 8px;display:flex;flex-wrap:wrap;gap:8px}
+.roadmap li{background:var(--chip);border-radius:999px;padding:4px 12px;font-size:.95rem;line-height:1.5}
+.roadmap strong{font-weight:600}

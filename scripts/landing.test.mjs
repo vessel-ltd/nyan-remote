@@ -87,7 +87,13 @@ test('★★ the site sends security headers, and every page fits its CSP (#42 /
       if (/rel="stylesheet"/.test(tag)) assert.ok(allowed('style-src', url), `${p}: stylesheet ${url}`)
       if (/rel="icon"/.test(tag)) assert.ok(allowed('img-src', url), `${p}: icon ${url}`)
     }
-    assert.doesNotMatch(html, /<(iframe|video|audio|object|embed|form)\b/, `${p}: an element the CSP does not allow`)
+    // ★ The home page's handover clip is a <video> with controls (2026-12-07: a GIF cannot be paused): its file and poster must be ours
+    for (const [tag] of html.matchAll(/<video\b[^>]*>/g)) {
+      assert.ok(allowed('media-src', tag.match(/\ssrc="([^"]+)"/)?.[1] ?? ''), `${p}: video ${tag}`)
+      assert.ok(allowed('img-src', tag.match(/\sposter="([^"]+)"/)?.[1] ?? ''), `${p}: poster ${tag}`)
+      assert.match(tag, /\scontrols\b/, `${p}: a video without controls cannot be paused`)
+    }
+    assert.doesNotMatch(html, /<(iframe|audio|object|embed|form|source)\b/, `${p}: an element the CSP does not allow`)
   }
   assert.doesNotMatch(read('landing/public/style.css'), /@import|url\(\s*["']?https?:/, 'the stylesheet loads something from outside')
   // The builder writes it (the file above is checked in, so a builder-only revert would hide until the next build)
