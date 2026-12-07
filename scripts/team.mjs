@@ -298,6 +298,18 @@ export function formatCandidates(list, pick, nowMs = Date.now()) {
     const table = [head, head.map(() => '---'), ...body].map((r) => `| ${r.join(' | ')} |`).join('\n')
     lines.push(fence(t('候補の表（データ。そのまま利用者に見せる）', 'candidate table (data: show it to the user as is)'), table))
   }
+  if (!(rows.length === 0 && free.length > 0)) {
+    // ★ A fresh session is not a candidate yet (2026-12-07 / user request): Claude Code has no transcript (not in /sessions)
+    //   and agy no conversation id until the first prompt. A fresh Codex thread is listed (measured on codex-cli 0.174.0).
+//   ⚠️ Says only what is missing before the first message, never that it will show after (a session without a send route,
+//   e.g. agy started around the relay, stays out of the table / codex review).
+    lines.push(
+      t(
+        '新しく開いた Claude Code や agy のセッションは、最初のメッセージを送るまで、この表にもスマホにも出ません。',
+        'Just opened a Claude Code or agy session? It is not listed here (or on your phone) until it has had its first message.',
+      ),
+    )
+  }
   if (taken.length > 0) {
     // ★ Their refs too (a lead re-making its team names its current members by ref / §3)
     const byTeam = new Map()

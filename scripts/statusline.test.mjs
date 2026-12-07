@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -174,13 +174,168 @@ test('installer: puts the relay in front of the user status line, keeps padding,
   assert.deepEqual(settingsOf(h).statusLine, { type: 'command', command: user, padding: 0 })
 })
 
-test('installer: no status line, or one that is not a command, is left as it is (nothing on screen changes)', (t) => {
-  for (const statusLine of [undefined, { type: 'static', text: 'hi' }, { type: 'command', command: '  ' }]) {
+test('installer: a status line we do not understand (not a command, an empty command) is left as it is', (t) => {
+  for (const statusLine of [{ type: 'static', text: 'hi' }, { type: 'command', command: '  ' }, null]) {
     const h = installHome(statusLine)
     t.after(() => rmSync(h, { recursive: true, force: true }))
     install(h)
     assert.deepEqual(settingsOf(h).statusLine, statusLine)
+    install(h, ['--remove'])
+    assert.deepEqual(settingsOf(h).statusLine, statusLine)
   }
+})
+
+const OWN = `${q(RELAY)} --nyan-remote-relay ''`
+const record = (h) => JSON.parse(readFileSync(join(h, '.nyan-remote', 'statusline-added.json'), 'utf8'))
+
+test('installer: no status line ⇒ our own line, once; the user removing it is kept; --remove takes it out and forgets', (t) => {
+  const h = installHome(undefined)
+  t.after(() => rmSync(h, { recursive: true, force: true }))
+  install(h)
+  assert.deepEqual(settingsOf(h).statusLine, { type: 'command', command: OWN })
+  assert.deepEqual(record(h), { v: 1, dirs: [join(h, '.claude')] })
+  // Again: unchanged
+  install(h)
+  assert.deepEqual(settingsOf(h).statusLine, { type: 'command', command: OWN })
+
+  // ★ The user removes it ⇒ the next install (nyan update) does not put it back
+  writeFileSync(join(h, '.claude', 'settings.json'), JSON.stringify({ model: 'x' }))
+  const out = install(h)
+  assert.equal(settingsOf(h).statusLine, undefined)
+  assert.match(out, /stays off/)
+  assert.ok(out.includes(JSON.stringify(OWN)), 'it says how to bring it back')
+
+  // They bring it back by hand ⇒ ours again (a moved tree is re-pointed); --remove takes it out and forgets the profile
+  writeFileSync(join(h, '.claude', 'settings.json'), JSON.stringify({ model: 'x', statusLine: { type: 'command', command: `${q('/opt/old-tree/hooks/statusline.sh')} --nyan-remote-relay ''`, padding: 1 } }))
+  install(h)
+  assert.deepEqual(settingsOf(h).statusLine, { type: 'command', command: OWN, padding: 1 })
+  install(h, ['--remove'])
+  assert.deepEqual(settingsOf(h), { model: 'x' })
+  assert.deepEqual(record(h), { v: 1, dirs: [] })
+  // ★ After an uninstall, an install adds it again (it was not the user who removed it)
+  install(h)
+  assert.deepEqual(settingsOf(h).statusLine, { type: 'command', command: OWN })
+})
+
+test('installer: a status line the user sets over ours is relayed once, not wrapped around ours', (t) => {
+  const h = installHome(undefined)
+  t.after(() => rmSync(h, { recursive: true, force: true }))
+  install(h)
+  const user = { type: 'command', command: '~/bin/my-line', padding: 0 }
+  writeFileSync(join(h, '.claude', 'settings.json'), JSON.stringify({ model: 'x', statusLine: user }))
+  install(h)
+  install(h)
+  assert.deepEqual(settingsOf(h).statusLine, { ...user, command: `${q(RELAY)} --nyan-remote-relay ${q(user.command)}` })
+  install(h, ['--remove'])
+  assert.deepEqual(settingsOf(h).statusLine, user)
+})
+
+test('installer: a dry run adds nothing and records nothing; a record it cannot read adds nothing and is kept', (t) => {
+  const h = installHome(undefined)
+  t.after(() => rmSync(h, { recursive: true, force: true }))
+  install(h, ['--dry-run'])
+  assert.equal(settingsOf(h).statusLine, undefined)
+  assert.ok(!existsSync(join(h, '.nyan-remote', 'statusline-added.json')))
+  for (const broken of ['{', '{"v":1,"dirs":"x"}', '[]']) {
+    writeFileSync(join(h, '.nyan-remote', 'statusline-added.json'), broken)
+    install(h)
+    assert.equal(settingsOf(h).statusLine, undefined)
+    assert.equal(readFileSync(join(h, '.nyan-remote', 'statusline-added.json'), 'utf8'), broken)
+  }
+  // ⚠️ A dangling link is not "no record"
+  rmSync(join(h, '.nyan-remote', 'statusline-added.json'))
+  symlinkSync(join(h, 'nowhere.json'), join(h, '.nyan-remote', 'statusline-added.json'))
+  install(h)
+  assert.equal(settingsOf(h).statusLine, undefined)
+  // ⚠️ A FIFO there does not block the install (or the removal)
+  rmSync(join(h, '.nyan-remote', 'statusline-added.json'))
+  execFileSync('mkfifo', [join(h, '.nyan-remote', 'statusline-added.json')])
+  execFileSync('node', [INSTALL], { env: { ...process.env, HOME: h, NYAN_REMOTE_STATE_DIR: join(h, '.nyan-remote') }, timeout: 20000 })
+  assert.equal(settingsOf(h).statusLine, undefined)
+})
+
+test('installer: a record it cannot write ⇒ the line is not added (it could not stay removed later)', (t) => {
+  const h = installHome(undefined)
+  t.after(() => {
+    chmodSync(join(h, '.nyan-remote'), 0o700)
+    rmSync(h, { recursive: true, force: true })
+  })
+  mkdirSync(join(h, '.nyan-remote', 'usage'), { recursive: true })
+  chmodSync(join(h, '.nyan-remote'), 0o500)
+  install(h)
+  assert.equal(settingsOf(h).statusLine, undefined)
+  chmodSync(join(h, '.nyan-remote'), 0o700)
+  install(h)
+  assert.deepEqual(settingsOf(h).statusLine, { type: 'command', command: OWN })
+})
+
+test('installer: settings it cannot write ⇒ the profile is not recorded (a later run adds the line)', (t) => {
+  const h = installHome(undefined)
+  t.after(() => {
+    chmodSync(join(h, '.claude'), 0o700)
+    rmSync(h, { recursive: true, force: true })
+  })
+  chmodSync(join(h, '.claude'), 0o500)
+  assert.throws(() => execFileSync('node', [INSTALL], { env: { ...process.env, HOME: h, NYAN_REMOTE_STATE_DIR: join(h, '.nyan-remote') }, stdio: 'pipe' }))
+  assert.deepEqual(record(h), { v: 1, dirs: [] })
+  chmodSync(join(h, '.claude'), 0o700)
+  install(h)
+  assert.deepEqual(settingsOf(h).statusLine, { type: 'command', command: OWN })
+})
+
+test('installer: our own line with the spaces changed by hand is still ours (removed, not wrapped)', (t) => {
+  const h = installHome({ type: 'command', command: `  ${OWN.replace(' --', '   --')}  ` })
+  t.after(() => rmSync(h, { recursive: true, force: true }))
+  install(h)
+  assert.deepEqual(settingsOf(h).statusLine, { type: 'command', command: OWN })
+  install(h, ['--remove'])
+  assert.equal(settingsOf(h).statusLine, undefined)
+})
+
+test('own line: model · ctx · 5h · 7d from what Claude gave, each left out when missing or not plain', (t) => {
+  const h = home()
+  t.after(() => rmSync(h, { recursive: true, force: true }))
+  const full = JSON.stringify({
+    session_id: '11111111-2222-4333-8444-555555555555',
+    model: { id: 'claude-x', display_name: 'Opus 5.5' },
+    context_window: { current_usage: { input_tokens: 4 }, used_percentage: 70, remaining_percentage: 30 },
+    rate_limits: { five_hour: { used_percentage: 49, resets_at: 1 }, seven_day: { resets_at: 2, used_percentage: 53.6 } },
+  })
+  assert.equal(relay(h, ['--nyan-remote-relay', ''], full).stdout, 'Opus 5.5 · ctx 70% · 5h 49% · 7d 53%\n')
+  // ★ It still keeps the reading and the session's copy (that is why it is there)
+  assert.ok(existsSync(join(h, '.nyan-remote', 'usage', 'claude-.claude.json')))
+  assert.ok(existsSync(join(h, '.nyan-remote', 'usage', 'session-11111111-2222-4333-8444-555555555555.json')))
+  // No rate_limits yet (the first calls of a session, or an API key)
+  assert.equal(relay(h, ['--nyan-remote-relay', ''], JSON.stringify({ model: { display_name: 'Sonnet 5.5' }, context_window: { used_percentage: null } })).stdout, 'Sonnet 5.5\n')
+  // ⚠️ A name with an escape is not printed; a nested used_percentage is not the window's own
+  const odd = JSON.stringify({ model: { display_name: 'X\u001b[31m' }, context_window: { current_usage: { used_percentage: 5 } }, rate_limits: { five_hour: { used_percentage: 12 } } })
+  assert.equal(relay(h, ['--nyan-remote-relay', ''], odd).stdout, '5h 12%\n')
+  assert.equal(relay(h, ['--nyan-remote-relay', ''], '').stdout, '\n')
+  // ⚠️ Anything more after the empty command is not run (and is not our line either)
+  const extra = relay(h, ['--nyan-remote-relay', '', 'echo pwned'], full)
+  assert.deepEqual([extra.status, extra.stdout, extra.stderr], [0, '', ''])
+  // ★ A rollback to a tree from before our own line: it prints nothing and does not fail (codex round 2)
+  // (the ending of hooks/statusline.sh as it was until 2026-12-06: everything after the reading is kept)
+  const old = join(h, 'old-statusline.sh')
+  writeFileSync(old, [
+    "IFS= read -r -d '' input || :",
+    '[[ ${1:-} == --nyan-remote-relay ]] && shift',
+    'if [[ -n ${1:-} ]]; then',
+    `  exec bash -c "$1" < <(printf '%s' "$input" 2>/dev/null)`,
+    'fi',
+    'exit 0',
+  ].join('\n'))
+  const before = spawnSync('bash', [old, '--nyan-remote-relay', ''], { input: full, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: h } })
+  assert.deepEqual([before.status, before.stdout, before.stderr], [0, '', ''])
+  // ⚠️ The windows only inside rate_limits (a five_hour elsewhere is not shown)
+  const stray = JSON.stringify({ five_hour: { used_percentage: 12 }, rate_limits: { five_hour: { used_percentage: 49 } } })
+  assert.equal(relay(h, ['--nyan-remote-relay', ''], stray).stdout, '5h 49%\n')
+  // ⚠️ Render path: a large input with many nested objects is quick and shows no made-up part
+  const many = Object.fromEntries(Array.from({ length: 3000 }, (_, i) => [`k${i}`, { a: 1 }]))
+  const t0 = Date.now()
+  const big = relay(h, ['--nyan-remote-relay', ''], JSON.stringify({ context_window: { ...many, used_percentage: 5 } }))
+  assert.equal(big.stdout, '\n')
+  assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`)
 })
 
 test('installer: someone else\'s statusline.sh is not ours: remove leaves it, install puts the relay in front of it', (t) => {

@@ -16,8 +16,10 @@ import { shownText } from '../usage.ts'
 
 /** How much of a log's head is read (the line was at ~11 KB) */
 const HEAD_BYTES = 64 * 1024
-/** How many of the newest logs are looked at */
-const LOOK = 5
+/** How many of the newest logs are looked at. ★ 20 (2026-12-07): every agy start writes one, and a reading must find
+ *  the sign-in before it (five review runs pushed it out). Heads are read again only when a log changed (`cached`);
+ *  ⚠️ no per-file cache of heads (tried: a rewrite, a reused inode or a short read kept a stale head / codex · agy) */
+const LOOK = 20
 /** A reading is kept this long (the list asks every few seconds) */
 const CACHE_MS = 60_000
 
@@ -33,8 +35,9 @@ export interface AgySignIn {
   atMs: number
 }
 
-/** ★ Kept while the logs looked at are the same files, unchanged (a new sign-in shows at once / codex review) */
-let cached: { at: number; home: string; sig: string; signIn: AgySignIn | undefined } | undefined
+/** ★ Kept while the logs looked at are the same files, unchanged (a new sign-in shows at once / codex review).
+ *  `signIns`: every sign-in found, `undefined` = cannot tell (an unreadable log) */
+let cached: { at: number; home: string; sig: string; signIns: AgySignIn[] | undefined } | undefined
 
 /**
  * The sign-in in one log's head, if its line is there. `year` comes from the log's name (glog writes none); a line
@@ -42,7 +45,12 @@ let cached: { at: number; home: string; sig: string; signIn: AgySignIn | undefin
  */
 export function signInInLog(head: string, year: number, month: number): AgySignIn | undefined {
   // ★ The latest sign-in in the log (one agy can sign in again / agy review)
-  let best: AgySignIn | undefined
+  return latest(signInsInLog(head, year, month), Infinity)
+}
+
+/** Every sign-in line in one log's head (see `signInInLog`) */
+export function signInsInLog(head: string, year: number, month: number): AgySignIn[] {
+  const out: AgySignIn[] = []
   for (const m of head.matchAll(LINE)) {
     const email = shownText(m[7], 254)
     if (!email || email !== m[7] || !EMAIL.test(email)) continue
@@ -50,8 +58,15 @@ export function signInInLog(head: string, year: number, month: number): AgySignI
     const y = mo < month ? year + 1 : year
     // ★ With the fraction of the second (two sign-ins in one second / codex review)
     const atMs = new Date(y, mo - 1, Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5])).getTime() + Number(`0.${m[6]}`) * 1000
-    if (Number.isFinite(atMs) && (!best || atMs > best.atMs)) best = { email, atMs }
+    if (Number.isFinite(atMs)) out.push({ email, atMs })
   }
+  return out
+}
+
+/** The latest of `list` at or before `asOfMs` */
+function latest(list: readonly AgySignIn[], asOfMs: number): AgySignIn | undefined {
+  let best: AgySignIn | undefined
+  for (const s of list) if (s.atMs <= asOfMs && (!best || s.atMs > best.atMs)) best = s
   return best
 }
 
@@ -71,10 +86,38 @@ async function readHead(path: string): Promise<string | undefined> {
 
 /**
  * The latest sign-in agy made on this machine (by the line's own time: an agy started first can sign in last / codex
- * review), or undefined (not found / cannot tell)
+ * review), or undefined (not found / cannot tell). With `readingAtMs`: the account of a usage reading taken then
+ * (`signInForReading`).
  */
-export async function agyAccount(home: string = homedir(), now: number = Date.now()): Promise<AgySignIn | undefined> {
-  let best: AgySignIn | undefined
+export async function agyAccount(home: string = homedir(), now: number = Date.now(), readingAtMs?: number): Promise<AgySignIn | undefined> {
+  const list = await agySignIns(home, now)
+  if (!list) return undefined
+  return readingAtMs === undefined ? latest(list, Infinity) : signInForReading(list, readingAtMs)
+}
+
+/** A status write this close after a sign-in may still be the old login's (codex review) */
+const SWITCH_GRACE_MS = 1000
+
+/**
+ * ★★ The account a usage reading taken at `readingAtMs` belongs to (2026-12-07), or undefined (cannot tell).
+ *   agy writes a sign-in line **at every start** (measured: 12 launches, 12 lines, one account), so "the latest sign-in"
+ *   was nearly always after the last reading once any agy had started (a review's `agy -p`), and the reading lost its
+ *   account: the phone could not put one login's PCs together.
+ *   ⇒ The latest sign-in more than a second before the reading — **and only when every sign-in after that point names
+ *   the same account** (codex · agy review: a switch near or after the reading, or a restart as another login, must
+ *   leave the reading without an account, as before, never lend it one).
+ */
+export function signInForReading(list: readonly AgySignIn[], readingAtMs: number): AgySignIn | undefined {
+  if (!Number.isFinite(readingAtMs)) return undefined
+  const cut = readingAtMs - SWITCH_GRACE_MS
+  const before = latest(list, cut)
+  if (!before) return undefined
+  const who = before.email.toLowerCase()
+  return list.some((s) => s.atMs > cut && s.email.toLowerCase() !== who) ? undefined : before
+}
+
+async function agySignIns(home: string, now: number): Promise<AgySignIn[] | undefined> {
+  const found: AgySignIn[] = []
   try {
     const dir = join(agyHome(home), 'log')
     // `cli-YYYYMMDD_HHMMSS.log`: the name sorts by start time
@@ -82,27 +125,24 @@ export async function agyAccount(home: string = homedir(), now: number = Date.no
     // (identity, size, contents and permissions: a chmod changes only ctime / codex review)
     const sizes = await Promise.all(names.map((n) => lstat(join(dir, n)).then((s) => `${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}`, () => '?')))
     const sig = names.map((n, i) => `${n}=${sizes[i]}`).join('|')
-    if (cached && cached.home === home && cached.sig === sig && now - cached.at < CACHE_MS) return cached.signIn
+    if (cached && cached.home === home && cached.sig === sig && now - cached.at < CACHE_MS) return cached.signIns
     for (const n of names) {
-      let s: AgySignIn | undefined
       try {
         const head = await readHead(join(dir, n))
-        s = head === undefined ? undefined : signInInLog(head, Number(n.slice(4, 8)), Number(n.slice(8, 10)))
+        if (head !== undefined) found.push(...signInsInLog(head, Number(n.slice(4, 8)), Number(n.slice(8, 10))))
       } catch (err) {
         // (a link is not agy's own log: skipped)
         if ((err as NodeJS.ErrnoException).code === 'ELOOP') continue
         // ⚠️ An unreadable log may hold a later sign-in (another login): cannot tell ⇒ no account (codex review)
-        best = undefined
-        cached = { at: now, home, sig, signIn: undefined }
+        cached = { at: now, home, sig, signIns: undefined }
         return undefined
       }
-      if (s && (!best || s.atMs > best.atMs)) best = s
     }
-    cached = { at: now, home, sig, signIn: best }
+    cached = { at: now, home, sig, signIns: found }
+    return found
   } catch {
-    best = undefined
+    return undefined
   }
-  return best
 }
 
 /** (tests) forget the reading */

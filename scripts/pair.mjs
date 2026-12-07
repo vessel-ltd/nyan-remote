@@ -28,6 +28,7 @@ import { connectWithRetry, renderPair } from './lib/pairPrint.mjs'
 import { artSize, chooseQrMode, imageOpeners, isWsl, modeNote, toWinPath } from './lib/qrMode.mjs'
 import { hints, serviceKind } from './lib/service.mjs'
 import { t } from '../shared/i18n.ts'
+import { DISTRIBUTION_ORIGIN } from '../shared/distribution.ts'
 import { initCliLang, agentUrl } from './lib/lang.mjs'
 
 // ★ Language first (before any message is built)
@@ -189,7 +190,17 @@ console.log('')
 // ★ The phone-side entry point (built in step 5b on 2026-09-08. ⚠️ it used to say "not available yet")
 // ⚠️⚠️ **Keep this in step with the implementation** (on 2026-09-19 it was lying on a real machine).
 //    ★ iOS Safari has no `BarcodeDetector`; since 2026-09-24 the PWA reads the QR with its own decoder (`web/src/ui/scan.ts`).
-console.log(t('スマホの PWA で「⚙ 設定」→「＋ マシンを追加」を開き、', 'In the phone PWA, open "⚙ Settings" → "+ Add machine", then'))
+// ★ Where the app is (2026-12-06 / user request: a first-time user does not know what to open). Only when the QR carries a
+//   relay: then the public app reaches this machine. ⚠️ Tailscale only (`"relayUrl": ""`) is opened at the agent's own URL instead.
+if (new URL(info.url).searchParams.has('r')) {
+  console.log(
+    t(
+      `スマホで ${DISTRIBUTION_ORIGIN} を開きます（iPhone はホーム画面に追加して、ホーム画面から開く）`,
+      `On your phone, open ${DISTRIBUTION_ORIGIN} (iPhone: add it to the Home Screen and open it from there)`,
+    ),
+  )
+}
+console.log(t('アプリで「⚙ 設定」→「＋ マシンを追加」を開き、', 'In the app, open "⚙ Settings" → "+ Add machine", then'))
 console.log(
   t(
     'QR を「カメラで読み取る」で読むか、下の nyan://… を貼り付けます',

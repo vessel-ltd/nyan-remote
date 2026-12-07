@@ -41,7 +41,7 @@ export const UNIT = 'nyan-remote'
  */
 export const STATE_FILES = [
   'config.json', 'hook-token', 'device-key.json', 'vapid.json', 'devices.json', 'subscriptions.json',
-  'account.json', 'account.lock', 'license.json', 'auto-approve.json', 'agy-permissions.json',
+  'account.json', 'account.lock', 'license.json', 'auto-approve.json', 'agy-permissions.json', 'statusline-added.json',
   'hooks.jsonl', 'sent.jsonl', 'traffic.jsonl', 'inflight.off',
 ]
 export const STATE_DIRS = ['bin', 'panes', 'inflight', 'usage', 'agy']

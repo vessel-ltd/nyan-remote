@@ -73,8 +73,6 @@ interface EndpointState {
   features?: AgentFeature[]
   /** ★ The agent's version (`build` in `/health` / update notice). ⚠️ An external value ⇒ checked by `ui/updates.ts` */
   build?: unknown
-  /** ★ The agent's account state (`account` in `/health` / billing). ⚠️ An external value ⇒ checked by `ui/plan.ts` */
-  account?: unknown
   /**
    * ★★ **Running ones only** (2026-08-31 / ARCHITECTURE §14.1.1.7).
    *    The agent now returns only these by default (87% of bandwidth was resending history).
@@ -465,7 +463,6 @@ function App() {
             // ★ Per-endpoint support (so buttons for missing endpoints aren't shown while old and new are mixed)
             features: health.features,
             build: health.build,
-            account: health.account,
             ...list,
             permissions: perms.permissions,
             // ★ Number of "approvals appearing in a few seconds". **Don't treat it like 0** (Thread would show false guidance)
@@ -786,7 +783,6 @@ function App() {
           endpoints={endpoints}
           unlink={unlinkEndpoint}
           forget={forgetEndpoint}
-          accounts={Object.values(states).map((s) => ({ name: s.machine ?? s.endpoint.label, account: s.account }))}
           onPushSummary={split ? setPushInfo : undefined}
         />
     )

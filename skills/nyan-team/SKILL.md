@@ -43,8 +43,8 @@ You can be a Claude Code, a Codex or an agy session. **In Codex**:
    how to answer, and a line for you with the table id. `nyan team status` shows the same limits for you and each
    member; run either again for the latest readings. How to spread the work over them is the user's call.
 2. Show the user **the table exactly as printed** (the lines between the fence markers, without the markers), then the
-   line under it on sessions already in a team, the limits lines and the line on how to answer — never rebuild,
-   reorder, merge or drop rows (the numbers are the agent's). You may add one short sentence: e.g. recommend one spare member of **another tool** (Codex or agy when
+   lines under it (the one on newly opened sessions and the one on sessions already in a team), the limits lines and
+   the line on how to answer — never rebuild, reorder, merge or drop rows (the numbers are the agent's). You may add one short sentence: e.g. recommend one spare member of **another tool** (Codex or agy when
    the work is on Claude, and so on): when a login hits its limit, the work can be handed over to it, after asking,
    without re-creating the team (§3); another profile of the same tool is a weaker spare (it may be the same account).
    Then end your turn and wait: the user answers in chat with numbers and, to let you answer the members' approvals,

@@ -20,7 +20,6 @@ import type {
   PeersResult,
   PermissionRequest,
   PushStatus,
-  UsageHistoryResponse,
   UsageLimit,
   UsageLimitResult,
   UsageResponse,
@@ -286,8 +285,6 @@ export interface Transport {
 
   /** ★ Plan limits per Claude profile / Codex home (`GET /usage`). ⚠️ Only on agents with the `usage` feature */
   usage(): Promise<UsageResponse>
-  /** ★ Usage history kept on that PC (`GET /usage/history`). ⚠️ Only on agents with the `usage-history` feature */
-  usageHistory(): Promise<UsageHistoryResponse>
   /**
    * ★ Set one profile's usage limit lines (`POST /usage/limit`). `null` = no line for that window; both `null` clears it.
    * ⚠️ Only on agents with the `usage-limit` feature, and only for a profile in a team there (else 409)

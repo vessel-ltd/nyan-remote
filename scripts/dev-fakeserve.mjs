@@ -504,7 +504,7 @@ async function handle(req, res) {
     res.writeHead(200, { 'content-type': 'text/plain' })
     return res.end('fffffff\n2099-01-01T00:00:00.000Z\n2099-01-01T00:00:00Z\n')
   }
-  if (p === '/health') return json(res, { machine: 'TESTBOX', accounts: [], build: { commit: 'aaaaaaa', committedAt: '2026-01-01T00:00:00Z' }, account: { signedIn: true, plan: 'free', maxMachines: 1, maxDevices: 2, login: 'nyan', relay: 'machine-limit' } })
+  if (p === '/health') return json(res, { machine: 'TESTBOX', accounts: [], build: { commit: 'aaaaaaa', committedAt: '2026-01-01T00:00:00Z' } })
   if (p === '/peers') return json(res, { available: false, reason: PEERS_REASON })
   if (p === '/push/status') return json(res, { supported: false, subscribed: false, deviceCount: 0 })
   if (p.startsWith('/sessions/') && p.endsWith('/log')) {

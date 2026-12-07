@@ -385,3 +385,20 @@ test('★ the cap the human set: "reached" at or over it, per window; nothing wi
   }
   assert.match(formatLimits({ limits: { windows, at: '2026-12-01T00:00:00.000Z', line: { week: 80 } } }, Date.parse('2026-12-01T00:05:00.000Z')), /80%/)
 })
+
+for (const lang of ['en', 'ja']) test(`★ the candidates say a fresh Claude Code or agy session is not listed until its first message (${lang} / 2026-12-07)`, (t) => {
+  const was = currentLang()
+  setLang(lang)
+  t.after(() => setLang(was))
+  const hint = lang === 'en' ? /Just opened a Claude Code or agy session\? It is not listed here \(or on your phone\) until it has had its first message\./ : /新しく開いた Claude Code や agy のセッションは、最初のメッセージを送るまで、この表にもスマホにも出ません。/
+  const row = { ref: 'aaaa1111', tool: 'claude', account: '.claude', title: 't', project: 'p', status: 'idle' }
+  // under the table, before the limits and the answer line; Codex is not named (a fresh Codex thread is listed)
+  const c = formatCandidates([row], { id: 'ab12cd', refs: ['aaaa1111'] })
+  assert.match(c, hint)
+  assert.ok(c.search(hint) > c.indexOf('| 1 |'), 'the hint comes after the table')
+  assert.doesNotMatch(c.match(hint)[0], /Codex/)
+  // with no candidates at all (where it matters most)
+  assert.match(formatCandidates([], { id: 'ab12cd', refs: [] }), hint)
+  // not with the "agent too old" line (that one has its own fix)
+  assert.doesNotMatch(formatCandidates([row], undefined), hint)
+})

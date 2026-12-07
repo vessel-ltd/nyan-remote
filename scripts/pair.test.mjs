@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { QR_TRAILING_LINES } from './lib/qrMode.mjs'
+import { DISTRIBUTION_ORIGIN } from '../shared/distribution.ts'
 
 const SCRIPT = new URL('./pair.mjs', import.meta.url).pathname
 const TOKEN = 'test-hook-token'
@@ -424,7 +425,7 @@ test('★★★ expiry is decided by the agent\'s answer (succeeds if registered
   }
 })
 
-async function signInAgent(refreshed) {
+async function signInAgent(refreshed, relay = 'wss://relay.nyan-remote.app') {
   const seen = []
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://x').pathname
@@ -437,7 +438,7 @@ async function signInAgent(refreshed) {
     if (req.method === 'GET' && path === '/pair/token/p1') return res.end(JSON.stringify({ state: 'registered', deviceId: 'abcd1234', label: 'phone', already: false }))
     res.end(
       JSON.stringify({
-        url: `nyan://pair?v=1&a=${'B'.repeat(87)}&t=${'T'.repeat(32)}&n=test&r=${encodeURIComponent('wss://relay.nyan-remote.app')}`,
+        url: `nyan://pair?v=1&a=${'B'.repeat(87)}&t=${'T'.repeat(32)}&n=test&r=${encodeURIComponent(relay)}`,
         expiresAt: new Date(Date.now() + 300000).toISOString(),
         machine: 'test-machine',
         id: 'p1',
@@ -460,6 +461,35 @@ test('★★ signed out on our relay: the QR is still shown and the code is not 
     assert.ok(!seen.some((x) => x.endsWith('/cancel')), `⚠️⚠️ cancelled a pairing for want of a sign-in: ${seen.join(', ')}`)
   } finally {
     server.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('★★ the app URL is shown before the steps when the QR carries a relay (ours or self-hosted), never for Tailscale only (2026-12-06)', async () => {
+  for (const relay of ['wss://relay.nyan-team.app', 'wss://relay.example.test']) {
+    const { server } = await signInAgent({ signedIn: false }, relay)
+    const dir = stateDir()
+    try {
+      const out = await run([], { NYAN_REMOTE_STATE_DIR: dir, NYAN_REMOTE_PORT: String(server.address().port) })
+      const lines = out.stdout.split('\n')
+      const app = lines.findIndex((l) => l.includes(DISTRIBUTION_ORIGIN))
+      const steps = lines.findIndex((l) => l.includes('⚙'))
+      assert.ok(app >= 0, `⚠️⚠️ no app URL for a relay QR (${relay}): ${out.stdout}`)
+      assert.ok(app < steps, '⚠️ the app URL must come before the steps inside the app')
+    } finally {
+      server.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  // ⚠️ Tailscale only (`"relayUrl": ""` ⇒ no `r`): the public app cannot reach this machine, so it must not be pointed to
+  const agent = await fakeAgentV2([{ state: 'registered', deviceId: 'abcd1234', label: 'スマホ', already: false }])
+  const dir = stateDir()
+  try {
+    const out = await run([], { NYAN_REMOTE_STATE_DIR: dir, NYAN_REMOTE_PORT: String(agent.port) })
+    assert.match(out.stdout, /⚙/, 'the steps were not printed (this check is not testing anything)')
+    assert.ok(!out.stdout.includes(DISTRIBUTION_ORIGIN), `⚠️⚠️ pointed a Tailscale-only machine to the public app: ${out.stdout}`)
+  } finally {
+    agent.server.close()
     rmSync(dir, { recursive: true, force: true })
   }
 })

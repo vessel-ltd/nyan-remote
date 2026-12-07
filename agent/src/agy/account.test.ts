@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { agyAccount, resetAgyAccountForTest, signInInLog } from './account.ts'
+import { agyAccount, resetAgyAccountForTest, signInForReading, signInInLog } from './account.ts'
 
 const line = (md: string, hms: string, email: string): string => `I${md} ${hms}.375235     419 server_oauth.go:221] applyAuthResult: email=${email}, authMethod=consumer, quotaProject=\n`
 
@@ -46,6 +46,43 @@ test('★ the latest sign-in wins (by its own time); links and other files are n
     writeFileSync(join(dir, 'cli-20261129_200000.log'), line('1129', '20:00:00', 'hidden@example.com'))
     chmodSync(join(dir, 'cli-20261129_200000.log'), 0o000)
     if (process.getuid?.() !== 0) assert.equal(await agyAccount(home, 3), undefined)
+  } finally {
+    resetAgyAccountForTest()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('★ a reading belongs to the sign-in before it while no later sign-in names another account (2026-12-07 / codex · agy review)', () => {
+  const at = (h: number, m = 0, sec = 0, ms = 0) => new Date(2026, 11, 7, h, m, sec, ms).getTime()
+  const A = (t: number) => ({ email: 'a@example.com', atMs: t })
+  const B = (t: number) => ({ email: 'b@example.com', atMs: t })
+  // agy writes a sign-in at every start: later starts of the same account keep the reading's account
+  assert.equal(signInForReading([A(at(9)), A(at(10)), A(at(11))], at(9, 30))?.email, 'a@example.com')
+  // the address is compared without case
+  assert.equal(signInForReading([A(at(9)), { email: 'A@Example.com', atMs: at(10) }], at(9, 30))?.email, 'a@example.com')
+  // a switch after the reading (or a restart as another login): none, never the old or the new one
+  assert.equal(signInForReading([A(at(9)), B(at(10))], at(9, 30)), undefined)
+  assert.equal(signInForReading([A(at(9)), B(at(10)), A(at(11))], at(9, 30)), undefined)
+  // a switch just before the reading (inside the second): none
+  assert.equal(signInForReading([A(at(9)), B(at(10, 0, 0, 100))], at(10, 0, 0, 500)), undefined)
+  // a switch well before the reading: the new account
+  assert.equal(signInForReading([A(at(9)), B(at(10))], at(10, 30))?.email, 'b@example.com')
+  // nothing before the reading (or a time that does not parse): cannot tell
+  assert.equal(signInForReading([A(at(10))], at(9, 30)), undefined)
+  assert.equal(signInForReading([A(at(9))], NaN), undefined)
+})
+
+test('★ twenty logs are looked at (review runs do not push the reading\'s sign-in out)', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'nr-agyacct-'))
+  const dir = join(home, '.gemini', 'antigravity-cli', 'log')
+  mkdirSync(dir, { recursive: true })
+  try {
+    // the reading's sign-in at 08:00, then 12 later starts of the same account (each a log of its own)
+    writeFileSync(join(dir, 'cli-20261207_080000.log'), line('1207', '08:00:00', 'same@example.com'))
+    for (let h = 0; h < 12; h++) writeFileSync(join(dir, `cli-20261207_${String(9 + h).padStart(2, '0')}0000.log`), line('1207', `${String(9 + h).padStart(2, '0')}:00:00`, 'same@example.com'))
+    resetAgyAccountForTest()
+    const reading = new Date(2026, 11, 7, 8, 30).getTime()
+    assert.equal((await agyAccount(home, 1, reading))?.email, 'same@example.com')
   } finally {
     resetAgyAccountForTest()
     rmSync(home, { recursive: true, force: true })

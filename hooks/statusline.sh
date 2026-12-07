@@ -3,10 +3,13 @@
 #
 # ★ Why (2026-11-17 / agent/src/usage.ts): Claude Code gives the status line command `rate_limits` (5-hour and weekly
 #   use, with their resets) after each API response — the one documented place these numbers reach this machine.
-# ★ Installed by `scripts/install-permission-hook.mjs` **only in front of a status line the user already has**:
+# ★ Installed by `scripts/install-permission-hook.mjs` in front of a status line the user already has:
 #     "command": "'<this file>' --nyan-remote-relay '<the user's command>'"
 #   ⇒ What the user sees does not change: the same input bytes go to their command, and its output is what Claude shows.
-#   ⚠️ Never installed where there is no status line (an empty one still takes a row on screen).
+# ★ Where the user has no status line (Claude Code's default / 2026-12-07), with an empty command, as our own line:
+#     "command": "'<this file>' --nyan-remote-relay ''"   ⇒ prints `<model> · ctx 70% · 5h 49% · 7d 53%`
+#   (only the parts Claude gave; it takes one row on screen, so it has to be worth it by itself).
+#   ⚠️ The same form on purpose: an older copy of this file (a rollback) prints nothing for it and exits 0.
 #   ⚠️ `--nyan-remote-relay` is how the installer knows the entry is ours (a file name alone is not: codex review).
 #
 # ⚠️⚠️ This runs in Claude Code's render path. Rules:
@@ -74,6 +77,40 @@ if [[ $input == *'"rate_limits"'* || $input == *'"session_id"'* ]]; then
     }
     mv -f -- "$tmp" "$dir/claude-$name.json" || rm -f -- "$tmp"
   ) 2>/dev/null
+fi
+
+# ★ Our own line (no status line of the user's). ⚠️ Not a JSON parser: each part is looked for in its own object and
+#   left out when it is not there in the expected form (never a wrong number). ⚠️ The model name is shown only when it
+#   is plain text (it goes to the terminal: no control characters, no escapes).
+# ⚠️ Render path: at most a few nested objects are taken out (Claude's input has one, `current_usage`); more ⇒ the
+#    part is left out (codex: an unbounded loop took seconds on a large made-up input).
+if [[ ${1:-} == --nyan-remote-relay && $# -eq 2 && -z $2 ]]; then
+  # The body of the first `"<key>": { ... }` in $2 (one level of nested objects allowed, then taken out)
+  body_of() {
+    local re='"'"$1"'"[[:space:]]*:[[:space:]]*\{(([^{}]|\{[^{}]*\})*)\}' nested='\{[^{}]*\}' n=0
+    [[ $2 =~ $re ]] || return 1
+    body=${BASH_REMATCH[1]}
+    while [[ $body =~ $nested ]]; do
+      ((++n > 3)) && return 1
+      body=${body/"${BASH_REMATCH[0]}"/}
+    done
+  }
+  pct_re='"used_percentage"[[:space:]]*:[[:space:]]*([0-9]{1,3})(\.[0-9]+)?[[:space:]]*(,|$)'
+  name_re='"display_name"[[:space:]]*:[[:space:]]*"([A-Za-z0-9 ._()+/-]{1,48})"'
+  parts=()
+  if body_of model "$input" && [[ $body =~ $name_re ]]; then parts+=("${BASH_REMATCH[1]}"); fi
+  if body_of context_window "$input" && [[ $body =~ $pct_re ]]; then parts+=("ctx ${BASH_REMATCH[1]}%"); fi
+  # ★ The windows only inside `rate_limits` (a `five_hour` anywhere else is not ours to show)
+  lim_re='"rate_limits"[[:space:]]*:[[:space:]]*\{(([^{}]|\{[^{}]*\})*)\}'
+  if [[ $input =~ $lim_re ]]; then
+    limits=${BASH_REMATCH[1]}
+    if body_of five_hour "{$limits}" && [[ $body =~ $pct_re ]]; then parts+=("5h ${BASH_REMATCH[1]}%"); fi
+    if body_of seven_day "{$limits}" && [[ $body =~ $pct_re ]]; then parts+=("7d ${BASH_REMATCH[1]}%"); fi
+  fi
+  line=
+  for p in "${parts[@]}"; do line+=${line:+ · }$p; done
+  printf '%s\n' "$line"
+  exit 0
 fi
 
 [[ ${1:-} == --nyan-remote-relay ]] && shift

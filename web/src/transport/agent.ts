@@ -24,7 +24,6 @@ import type {
   RevokeResult,
   PermissionRequest,
   PushStatus,
-  UsageHistoryResponse,
   UsageLimit,
   UsageLimitResult,
   UsageResponse,
@@ -348,9 +347,6 @@ export class AgentTransport implements Transport {
     return this.get<UsageResponse>('/usage')
   }
 
-  usageHistory(): Promise<UsageHistoryResponse> {
-    return this.get<UsageHistoryResponse>('/usage/history')
-  }
 
   setUsageLimit(tool: UsageLimit['tool'], account: string, week: number | null, five: number | null, since?: string, expect?: { week?: number; five?: number } | null): Promise<UsageLimitResult> {
     return this.post<UsageLimitResult>('/usage/limit', { tool, account, week, five, ...(since !== undefined ? { since } : {}), ...(expect !== undefined ? { expect } : {}) })

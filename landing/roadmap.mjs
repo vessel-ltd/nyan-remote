@@ -4,13 +4,15 @@
 
 /** @type {ReadonlyArray<{ title: string, text: string }>} */
 export const ROADMAP = [
-  { title: 'Codex, more of it', text: 'closed Codex sessions as history, and the other kinds of Codex approval (file changes, network access, questions).' },
+  { title: 'Codex, more of it', text: 'the remaining kinds of Codex approval from the phone (network access, extra permissions, and the "don\'t ask again" choices).' },
   { title: 'Post-quantum end-to-end encryption', text: 'a hybrid handshake (P-256 plus ML-KEM) as a new protocol version, first against recording, then for device identity.' },
   { title: 'Phone apps', text: 'native apps for iPhone and Android.' },
   { title: 'Desktop', text: 'installable desktop apps for Windows, macOS and Linux (the web app already shows two panes on a wide screen).' },
   { title: 'Windows without WSL', text: 'run the agent on Windows directly.' },
   { title: 'Homebrew', text: 'install and update with Homebrew on macOS.' },
   { title: 'Voice', text: 'talk to a session and hear its replies read aloud, hands-free.' },
+  { title: 'More CLIs', text: 'more coding agents as team members, beyond Claude Code, Codex and agy.' },
+  { title: 'Start sessions from the phone', text: 'open a new Claude Code, Codex or agy session on a PC from the phone.' },
 ]
 
 /** The README's roadmap lines, as they must read */

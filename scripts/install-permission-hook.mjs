@@ -173,8 +173,16 @@ function shQuote(p) {
 // Claude Code hands the status line command the plan limits (`rate_limits`) after each API response. The relay keeps
 // them in `~/.nyan-remote/usage/` and then runs **the user's own command** with the same input:
 //     "command": "'<repo>/hooks/statusline.sh' --nyan-remote-relay '<the user's command>'"
-// ⚠️⚠️ **Only where the user already has a command status line** (what they see must not change: an empty status line
-//    still takes a row). No status line ⇒ untouched (no Claude limits on that profile).
+// ★★ No status line at all (Claude Code's default) ⇒ **our own short line** (2026-12-07 / user decision):
+//     "command": "'<repo>/hooks/statusline.sh' --nyan-remote-relay ''"   (the relay with an empty command / `ownStatusLine`)
+//    It prints `<model> · ctx 70% · 5h 49% · 7d 53%` (only the parts Claude gave). Before this, a profile without a status
+//    line had no Claude limits at all: no caps, and the list had no model / effort / context (agy review of the README).
+//    ⚠️ It adds one row to Claude's screen ⇒ what it prints must be worth the row by itself (the four numbers).
+//    ⚠️⚠️ If the user removes it, it stays removed: the profiles we added it to are kept in `<state>/statusline-added.json`,
+//    and a recorded profile with no status line is the user's choice (`nyan update` must not put it back every time).
+//    `--remove` takes ours out and forgets the profile (a later install adds it again).
+// ⚠️⚠️ A status line of the user's: only the relay in front (what they see must not change). A status line we do not
+//    understand (not a command one, or an empty command) is left as it is.
 // ⚠️ Only `command` is rewritten; `padding` and anything else stay. Removing puts the user's command back exactly.
 // ⚠️ "Ours" = a quoted path ending in `/hooks/statusline.sh`, the mark `--nyan-remote-relay`, and exactly one quoted
 //    argument (a moved tree is still recognised, so it is never wrapped twice; someone else's `statusline.sh` is not ours).
@@ -193,7 +201,8 @@ const SL_MARK = '--nyan-remote-relay'
 /** The user's command if this status line command is our relay in front of it, else undefined */
 export function unwrapStatusLine(cmd) {
   if (typeof cmd !== 'string') return undefined
-  const m = /^('(?:[^']|'\\'')*') (\S+) ('(?:[^']|'\\'')*')$/.exec(cmd)
+  // ⚠️ Spaces as a shell reads them (a hand-edited command is still ours / codex)
+  const m = /^\s*('(?:[^']|'\\'')*')\s+(\S+)\s+('(?:[^']|'\\'')*')\s*$/.exec(cmd)
   if (!m || m[2] !== SL_MARK) return undefined
   const path = shUnquote(m[1])
   // ⚠️ Any tree (a moved install is still ours): the mark is the proof, the path only has to be our file's name
@@ -205,11 +214,46 @@ export function wrapStatusLine(userCommand) {
   return `${shQuote(SL_COMMAND)} ${SL_MARK} ${shQuote(userCommand)}`
 }
 
-/** Apply (or remove) the relay on one settings object. Returns what it did, for the summary */
-function applyStatusLine(data, remove) {
+/**
+ * ★ Our own line = the relay with an **empty** command of the user's: `'<repo>/hooks/statusline.sh' --nyan-remote-relay ''`
+ *   (the relay prints the short line when there is no command to run). ⚠️ Not a mark of its own (codex round 2): an older
+ *   tree (a rollback) runs this as before — keeps the reading, prints nothing, exits 0 — and its `--remove` leaves an
+ *   empty command, never a path to a deleted script. A user's empty command is never wrapped ('other'), so '' is ours.
+ */
+export function ownStatusLine() {
+  return wrapStatusLine('')
+}
+
+/** Is this status line command our own line (any tree: a moved install is still ours)? */
+export function isOwnStatusLine(cmd) {
+  return unwrapStatusLine(cmd) === ''
+}
+
+/**
+ * Apply (or remove) the relay on one settings object. Returns what it did:
+ * 'added' (our own line, where there was none) | 'own' (ours already) | 'relayed' (in front of the user's) |
+ * 'removed' | 'removed-own' | 'declined' (the user removed the one we added) | 'none' (nothing to do) | 'other' (a
+ * status line we do not understand, left alone) | 'not-ours'
+ */
+export function applyStatusLine(data, remove, { declined = false } = {}) {
   const sl = data.statusLine
-  if (!sl || typeof sl !== 'object' || sl.type !== 'command' || typeof sl.command !== 'string' || sl.command.trim() === '') {
-    return 'none'
+  if (sl === undefined) {
+    if (remove) return 'none'
+    if (declined) return 'declined'
+    data.statusLine = { type: 'command', command: ownStatusLine() }
+    return 'added'
+  }
+  if (!sl || typeof sl !== 'object' || Array.isArray(sl) || sl.type !== 'command' || typeof sl.command !== 'string' || sl.command.trim() === '') {
+    return 'other'
+  }
+  if (isOwnStatusLine(sl.command)) {
+    if (remove) {
+      delete data.statusLine
+      return 'removed-own'
+    }
+    // ★ Re-point at this tree (a moved install); the rest of the object stays
+    if (sl.command !== ownStatusLine()) data.statusLine = { ...sl, command: ownStatusLine() }
+    return 'own'
   }
   const inner = unwrapStatusLine(sl.command)
   if (remove) {
@@ -222,6 +266,44 @@ function applyStatusLine(data, remove) {
   if (want === sl.command) return 'relayed'
   data.statusLine = { ...sl, command: want }
   return 'relayed'
+}
+
+/**
+ * ★ The profiles we added our own status line to (`<state>/statusline-added.json`, `{ "v": 1, "dirs": [...] }`).
+ * Returns `{ dirs: Set }`, or `{ broken: reason }` (⚠️ then nothing new is added and the file is not written: adding
+ * where the user removed ours would be the wrong way to fail). Missing ⇒ empty (⚠️ a dangling link is not missing).
+ */
+export function readAddedRecord(path) {
+  // ⚠️ A regular file only, never through a link (a FIFO would block the install / codex). Missing ⇒ empty
+  let st
+  try {
+    st = lstatSync(path)
+  } catch (err) {
+    return err?.code === 'ENOENT' ? { dirs: new Set() } : { broken: err?.code ?? String(err) }
+  }
+  if (!st.isFile()) return { broken: st.isSymbolicLink() ? 'a link' : 'not a regular file' }
+  let text
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (err) {
+    return { broken: err?.code ?? String(err) }
+  }
+  let data
+  try {
+    data = JSON.parse(text)
+  } catch {
+    return { broken: 'not JSON' }
+  }
+  if (!data || typeof data !== 'object' || data.v !== 1 || !Array.isArray(data.dirs) || !data.dirs.every((d) => typeof d === 'string')) {
+    return { broken: 'unexpected shape' }
+  }
+  return { dirs: new Set(data.dirs) }
+}
+
+function writeAddedRecord(path, dirs) {
+  const tmp = `${path}.tmp-${process.pid}`
+  writeFileSync(tmp, `${JSON.stringify({ v: 1, dirs: [...dirs].sort() }, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
+  renameSync(tmp, path)
 }
 
 function msgHookEntry() {
@@ -514,6 +596,30 @@ function smokeTest() {
 
 let changed = 0
 let removeFailed = 0
+// ★ The profiles we added our own status line to (see `applyStatusLine`)
+const ADDED_PATH = join(STATE_DIR, 'statusline-added.json')
+const added = readAddedRecord(ADDED_PATH)
+if (added.broken) console.warn(t(`⚠️ ${ADDED_PATH} が読めません（${added.broken}）: ステータスラインを新しく足しません`, `⚠️ ${ADDED_PATH} cannot be read (${added.broken}): no status line is added anywhere new`))
+/**
+ * ★ Record (or forget) one profile, written at once: right after its settings are written (codex: saving once at the
+ * end lost the entry when a later profile failed). Read again just before writing, so another run's entries are kept.
+ * ⚠️ Not with a broken record (keep it for a look), not in a dry run.
+ */
+function markAdded(dir, on) {
+  if (!added.dirs || DRY) return false
+  const now = readAddedRecord(ADDED_PATH)
+  if (!now.dirs) return false
+  if (now.dirs.has(dir) === on) return true
+  if (on) now.dirs.add(dir)
+  else now.dirs.delete(dir)
+  try {
+    writeAddedRecord(ADDED_PATH, now.dirs)
+    return true
+  } catch (err) {
+    console.warn(t(`⚠️ ${ADDED_PATH} を書けませんでした: ${err.message}`, `⚠️ Could not write ${ADDED_PATH}: ${err.message}`))
+    return false
+  }
+}
 let msgReady = true
 if (!REMOVE) {
   const msgWarn = checkMsgCommand()
@@ -579,35 +685,61 @@ for (const dir of dirs) {
   data.hooks = applyOurs(data.hooks, { remove: REMOVE, msgReady, notifyOk })
   // If hooks becomes empty, remove the key too (do not leave an empty object)
   if (Object.keys(data.hooks).length === 0) delete data.hooks
-  // ★ The status line relay (plan limits / 2026-11-17). ⚠️ Only in front of a status line the user has
-  const sl = applyStatusLine(data, REMOVE)
+  // ★ The status line relay (plan limits / 2026-11-17), and our own line where there was none (2026-12-07)
+  // ⚠️ A broken record ⇒ treated as declined (nothing new is added)
+  let sl = applyStatusLine(data, REMOVE, { declined: !added.dirs || added.dirs.has(dir) })
+  // ★ Recorded **before** it is added (codex round 2): a line we could not record would come back after the user
+  //   removed it. Not recorded ⇒ not added (said once, at the warning above). A dry run records nothing.
+  if (sl === 'added' && !DRY && !markAdded(dir, true)) {
+    delete data.statusLine
+    sl = 'none'
+  }
   const slChanged = JSON.stringify(data.statusLine ?? null) !== slBefore
-  if (sl === 'none' && !REMOVE) console.log(t(`・${dir}  ステータスラインが無いので、Claude の使用量は取りません（表示を変えないため）`, `- ${dir}  no status line, so Claude's plan limits are not read there (so nothing on screen changes)`))
+  if (sl === 'declined' && added.dirs) {
+    console.log(t(`・${dir}  ステータスライン: nyan が足したものを外してあるので、足しません（このプロフィールでは Claude の使用量・上限・モデルを読みません）`, `- ${dir}  status line: the one nyan added was removed, so it stays off (Claude's plan limits, caps and model are not read for this profile)`))
+    console.log(t(`    戻すには settings.json に: "statusLine": {"type": "command", "command": ${JSON.stringify(ownStatusLine())}}`, `    To bring it back, put this in settings.json: "statusLine": {"type": "command", "command": ${JSON.stringify(ownStatusLine())}}`))
+  }
+  if (sl === 'own') markAdded(dir, true)
   const after = describe(data.hooks)
   if (before === after && !slChanged) {
     console.log(t(`・${dir}  変更なし（${after}）`, `- ${dir}  unchanged (${after})`))
     continue
   }
 
-  if (slChanged) console.log(t(`・${dir}  ステータスライン: ${REMOVE ? '元のコマンドに戻します' : '使用量の中継を前に挟みます（表示は今までどおり）'}`, `- ${dir}  status line: ${REMOVE ? 'putting the original command back' : 'the plan-limit relay goes in front (it shows the same as before)'}`))
+  if (slChanged) {
+    const what = {
+      added: t('nyan の短い行を足します（モデル · ctx % · 5時間 % · 7日 %）。Claude の使用量と上限はこれで読みます', "adding nyan's short line (model · ctx % · 5h % · 7d %). This is how Claude's plan limits and caps are read"),
+      own: t('nyan の行をこの場所に向け直します', "pointing nyan's line at this install"),
+      'removed-own': t('nyan が足した行を外します', 'removing the line nyan added'),
+      removed: t('元のコマンドに戻します', 'putting the original command back'),
+      relayed: t('使用量の中継を前に挟みます（表示は今までどおり）', 'the plan-limit relay goes in front (it shows the same as before)'),
+    }[sl]
+    if (what) console.log(t(`・${dir}  ステータスライン: ${what}`, `- ${dir}  status line: ${what}`))
+  }
   if (DRY) {
     console.log(t(`（dry-run）${dir}\n    前: ${before}\n    後: ${after}`, `(dry-run) ${dir}\n    before: ${before}\n    after:  ${after}`))
     continue
   }
 
   // Backup → temp file → verify → rename (the CLAUDE.md convention)
-  if (existsSync(path)) {
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-    copyFileSync(path, `${path}.bak-${stamp}`)
-  } else {
-    mkdirSync(dir, { recursive: true })
-  }
   const tmp = `${path}.tmp-permhook`
-  writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`)
-  JSON.parse(readFileSync(tmp, 'utf8')) // confirm it parses before replacing
-  // ⚠️ It contains the token, so make it 600
-  chmodSync(tmp, 0o600)
-  renameSync(tmp, path)
+  try {
+    if (existsSync(path)) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+      copyFileSync(path, `${path}.bak-${stamp}`)
+    } else {
+      mkdirSync(dir, { recursive: true })
+    }
+    writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`)
+    JSON.parse(readFileSync(tmp, 'utf8')) // confirm it parses before replacing
+    // ⚠️ It contains the token, so make it 600
+    chmodSync(tmp, 0o600)
+    renameSync(tmp, path)
+  } catch (err) {
+    // ★ Not added after all ⇒ not recorded either (else the next run would take it for the user's removal / codex round 3)
+    if (sl === 'added') markAdded(dir, false)
+    throw err
+  }
   try {
     unlinkSync(`${tmp}`)
   } catch {
@@ -615,6 +747,9 @@ for (const dir of dirs) {
   }
   console.log(t(`✔ ${dir}\n    前: ${before}\n    後: ${after}`, `✔ ${dir}\n    before: ${before}\n    after:  ${after}`))
   changed++
+  // ★ Forgotten only once the settings are written
+  if (sl === 'own') markAdded(dir, true)
+  if (sl === 'removed-own') markAdded(dir, false)
 }
 
 console.log(

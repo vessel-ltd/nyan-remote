@@ -1,6 +1,4 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { ACCOUNT_ORIGIN } from '../../../shared/distribution.ts'
-import { planRows } from './plan.ts'
 import { PLAN_LIMITS } from '../../../shared/license.ts'
 import type { PeerCandidate } from '../../../shared/types.ts'
 import {
@@ -22,7 +20,6 @@ import { chooseLang, savedLangChoice, type LangChoice } from '../lang.ts'
 import { asThemeChoice, chooseTheme, savedThemeChoice } from '../theme.ts'
 import { MachineDevices, Pairing, pairsPending, usePairing } from './Pairing.tsx'
 import { UsagePanel } from './UsagePanel.tsx'
-import { UsageHistoryPanel } from './UsageHistoryPanel.tsx'
 import { PushPanel, type PushSummary } from './PushPanel.tsx'
 import { type UnlinkOutcome, unlinkText } from './pairRun.ts'
 import { staleTwinText } from './pairing.ts'
@@ -118,7 +115,6 @@ export function Endpoints({
   endpoints,
   unlink,
   forget,
-  accounts,
   onPushSummary,
 }: {
   transports: Transport[]
@@ -148,8 +144,6 @@ export function Endpoints({
    * ⚠️ Revoking would also remove the current registration, since the device key is the same (`staleTwinText`).
    */
   forget: (e: AgentEndpoint) => void
-  /** ★ Account status per machine (`account` in `/health` / billing / `ui/plan.ts`). ⚠️ Optional (list not fetched yet) */
-  accounts?: readonly { name: string; account: unknown }[]
   /** ★ Two panes: the Settings button beside this view shows the notification state, so report it (the list's panel is not mounted then) */
   onPushSummary?: (s: PushSummary) => void
 }) {
@@ -629,33 +623,8 @@ export function Endpoints({
       {/* ★ Plan limits per account, Claude and Codex (2026-11-17 / `ui/usage.ts`) */}
       <UsagePanel transports={transports} />
 
-      {/* ★ Usage history, its own section (2026-11-27 / kept on each PC / `ui/usageHistory.ts`) */}
-      <UsageHistoryPanel transports={transports} />
-
-      {/* ★★ Plan (2026-09-24 / billing / `ui/plan.ts`). ⚠️ Only when some agent reports account status */}
-      {(() => {
-        const rows = planRows(accounts ?? [])
-        if (rows.length === 0) return null
-        return (
-          <section class="group">
-            <h2>{t('プラン', 'Plan')}</h2>
-            <div class="notice">
-              {rows.map((r) => (
-                <div key={r.machine} class="pushrow">
-                  <span class="grow">
-                    <strong>{r.machine}</strong> <span class={r.warn ? 'bad' : 'dim'}>{r.text}</span>
-                  </span>
-                </div>
-              ))}
-              <div class="pushrow">
-                <a class="plain" href={ACCOUNT_ORIGIN} target="_blank" rel="noopener noreferrer">
-                  {t('アカウント・プランの管理 →', 'Manage account and plan →')}
-                </a>
-              </div>
-            </div>
-          </section>
-        )
-      })()}
+      {/* ★ No "History" or "Plan" sections (2026-12-07 / user decision): usage history stays recorded on each PC (`GET /usage/history`)
+          but is not shown; plans are not sold from the relaunch (sign-in state is on the PC: `nyan account`). */}
 
       {/* ★ Display (language and theme / moved out of the version row on 2026-09-24) */}
       <section class="group">
