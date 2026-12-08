@@ -873,7 +873,7 @@ test('★★ even if relay fails, no fallback to `u` (⚠️⚠️ downgrade att
     assert.equal(out.kind, 'relay-only', `${name}: must return a reason`)
     // ★★ **State the most common cause first (the QR is single-use, 5 minutes)** (hit in practice on 2026-09-19)
     assert.match(pairText(out), /1回きり/, `${name}: does not mention that the QR may be stale`)
-    assert.match(pairText(out), /npm run pair/, `${name}: does not say how to re-show it`)
+    assert.match(pairText(out), /nyan pair/, `${name}: does not say how to re-show it`)
     assert.deepEqual(viaU.sent, [], `⚠️⚠️ ${name}: sent the one-time token to \`u\``)
     assert.equal(state.closed, 1, `${name}: the line is closed`)
   }
@@ -1112,4 +1112,41 @@ test('★★★ PWA-1: a QR naming a known machine (its `u`) with another key se
   })
   assert.deepEqual(stale, { kind: 'key-changed', machine: 'わたしの PC-B' })
   assert.equal(r2.state.opened, 0)
+})
+
+test('★ pairing notices are plain text: no markdown markers, and the commands named are the `nyan` ones (2026-12-08)', async () => {
+  // `Pairing.tsx` shows `pairText` as plain text, so `**…**` showed up as asterisks.
+  // ⚠️ Backticks stay on purpose: they quote a command (`nyan pair`) and read the same as plain text.
+  const { currentLang, setLang } = await import('../../../shared/i18n.ts')
+  const outcomes: Parameters<typeof pairText>[0][] = [
+    { kind: 'unreadable' },
+    { kind: 'no-target', machine: 'pc-a' },
+    { kind: 'no-identity', reason: 'x' },
+    { kind: 'refused', reason: 'x' },
+    { kind: 'error', reason: 'x' },
+    { kind: 'relay-only', machine: 'pc-a', reason: 'x' },
+    { kind: 'key-changed', machine: 'pc-a' },
+    { kind: 'done', deviceId: 'abcd', machine: 'pc-a' },
+    { kind: 'done', deviceId: 'abcd', machine: 'pc-a', already: true, relay: true },
+  ]
+  const before = currentLang()
+  try {
+    for (const lang of ['ja', 'en'] as const) {
+      setLang(lang)
+      for (const o of outcomes) {
+        const text = pairText(o)
+        assert.doesNotMatch(text, /\*\*/, `${lang} ${o.kind}: ${text}`)
+        assert.doesNotMatch(text, /npm run pair|git pull/, `${lang} ${o.kind}: names an old command: ${text}`)
+      }
+      // ★ the commands the notices tell the user to run are the ones the user has
+      assert.match(pairText({ kind: 'unreadable' }), /`nyan pair`/, `${lang} unreadable: how to show the QR again`)
+      const relay = pairText({ kind: 'relay-only', machine: 'pc-a', reason: 'x' })
+      assert.match(relay, /`nyan pair`/, `${lang} relay-only: how to show the QR again`)
+      assert.match(relay, /`nyan update`/, `${lang} relay-only: how to update the agent`)
+      // ⚠️ the agent reads relayUrl at start: without a restart the new QR still carries the relay
+      assert.match(relay, lang === 'ja' ? /再起動し、QR を出し直す/ : /restart the agent, then show the QR again/, `${lang} relay-only: restart before the new QR`)
+    }
+  } finally {
+    setLang(before)
+  }
 })

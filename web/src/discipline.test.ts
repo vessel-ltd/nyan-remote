@@ -533,6 +533,17 @@ test('★★ Thread: the tail sentinel is a negative value, not 0', () => {
   assert.ok(!/tailRef\.current = 0\b/.test(t), 'resetting tail to 0 (the not-loaded marker is -1)')
 })
 
+// ★ The header over replies names the tool that answers (2026-12-08: agy and Codex replies were headed "Claude").
+//   The name comes from `speakerName` (`tool.ts`, tested there); here we pin that no header writes "Claude" itself.
+test('★ Thread: reply headers come from speakerName, never a fixed "Claude"', () => {
+  const t = stripComments(readFileSync(join(SRC, 'ui', 'Thread.tsx'), 'utf8'))
+  assert.match(t, /const speaker = speakerName\(session, sessionId\)/)
+  assert.ok(!/Claude \{/.test(t), 'a header writes "Claude" before the time')
+  assert.ok(!/<div class="who">Claude/.test(t), 'a header writes "Claude" itself')
+  // every reply header (recorded and not yet recorded) goes through it
+  assert.equal((t.match(/\{speaker\} \{/g) ?? []).length, 2)
+})
+
 // ★★ Live following "doesn't run concurrently, doesn't rewind, checks the generation" (codex medium #3/#4, 2026-08-20).
 //    The decision itself is covered by `follow.ts` unit tests. Here we pin **that the screen uses it** and
 //    that the locks stopping concurrency and rapid repeats remain.
@@ -1504,9 +1515,9 @@ test('★★ Thread: messages are drawn inside an error boundary that falls back
   assert.match(t, /function Md\(\{ text \}: \{ text: string \}\) \{\n\s*return <div class="md">\{renderMarkdown\(text\)\}<\/div>/)
   // ⚠️ Entry only inside SafeEntry; the fallback keeps `data-mine` for the "↑ My message" jump (codex)
   assert.equal(t.match(/<Entry /g)?.length, 1, '<Entry> is drawn outside SafeEntry')
-  assert.match(t, /<Safe source=\{entry\} plain=\{plainTextOf\(entry\)\} mine=\{isMine\(entry\)\}>\s*<Entry entry=\{entry\} \/>\s*<\/Safe>/)
+  assert.match(t, /<Safe source=\{entry\} plain=\{plainTextOf\(entry\)\} mine=\{isMine\(entry\)\}>\s*<Entry entry=\{entry\} speaker=\{speaker\} \/>\s*<\/Safe>/)
   assert.match(t, /<div class="msg" data-mine=\{mine \? '' : undefined\}>/)
-  assert.match(t, /visible\.map\(\(e, i\) => \(\s*<SafeEntry key=\{i\} entry=\{e\} \/>/)
+  assert.match(t, /visible\.map\(\(e, i\) => \(\s*<SafeEntry key=\{i\} entry=\{e\} speaker=\{speaker\} \/>/)
   assert.match(t, /<Safe source=\{inflight\.text\} plain=\{inflight\.text\}>\s*<Md text=\{inflight\.text\} \/>\s*<\/Safe>/, 'the in-flight text is outside the boundary')
   // ⚠️ Not keyed by the text (it rebuilt the streaming reply's code blocks and reset their sideways scroll / codex);
   //    another message (not just another text: hiding thinking can move a same-text row in / codex round 2) resets it

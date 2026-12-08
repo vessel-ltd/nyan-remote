@@ -25,6 +25,26 @@ export function isAgy(session: Pick<SessionSummary, 'tool'> | undefined): boolea
   return session?.tool === 'agy'
 }
 
+/**
+ * ★ Who answers in this row's thread: the header over each reply (2026-12-08: agy and Codex replies were headed
+ *   "Claude"). ⚠️ A tool this PWA does not know is not called Claude: its own name is shown as it came.
+ * ⚠️ A thread opened straight from a link can show its log before the session list arrives (`session` is undefined).
+ *    Then the id decides: the agent names Codex threads `codex-…` and agy conversations `agy-…` (`agent/src/codex/ids.ts`,
+ *    `AGY_PREFIX`), the same mark `transport/agent.ts` already reads for agy rows.
+ */
+export function speakerName(session: Pick<SessionSummary, 'tool'> | undefined, sessionId: string): string {
+  if (session === undefined) {
+    if (sessionId.startsWith('codex-')) return 'Codex'
+    if (sessionId.startsWith('agy-')) return 'agy'
+    return 'Claude'
+  }
+  if (isCodex(session)) return 'Codex'
+  if (isAgy(session)) return 'agy'
+  // A Claude row carries no `tool`
+  const tool: unknown = session.tool
+  return tool === undefined ? 'Claude' : String(tool)
+}
+
 /** agy mark → the Claude-side features the thread may use for an agy row */
 const AGY_GRANTS: ReadonlyArray<readonly [AgentFeature, readonly AgentFeature[]]> = [
   ['agy-log-follow', ['log-follow']],

@@ -148,8 +148,8 @@ export function pairText(o: PairOutcome): string {
   switch (o.kind) {
     case 'unreadable':
       return t(
-        'ペアリングの文字列として読めません（PC で `npm run pair` を実行し直してください）',
-        'Not a valid pairing string (run `npm run pair` again on the PC)',
+        'ペアリングの文字列として読めません（PC で `nyan pair` を実行し直してください）',
+        'Not a valid pairing string (run `nyan pair` again on the PC)',
       )
     case 'no-target':
       return t(
@@ -174,19 +174,19 @@ export function pairText(o: PairOutcome): string {
       //    ⇒ Causes are listed in order of frequency.
       return t(
         `relay 経由で登録できませんでした（${o.reason}）。` +
-          `⚠️ ワンタイムは **1回きり・5分**です。まず ${o.machine || 'そのマシン'} で ` +
-          '`npm run pair` を打ち直して、**出たての QR** を読んでください。' +
+          `⚠️ ワンタイムは1回きり・5分です。まず ${o.machine || 'そのマシン'} で ` +
+          '`nyan pair` を打ち直して、出たての QR を読んでください。' +
           '（2台目には新しい QR が要ります）' +
-          'それでも駄目なら ① agent を更新する（git pull → 再起動）' +
-          '② config.json の "relayUrl" を "" にして QR を出し直す。' +
-          '⚠️ この QR は relay の入口を載せているので、**安全のため local では登録しません**',
+          'それでも駄目なら ① agent を更新する（`nyan update`）' +
+          '② config.json の "relayUrl" を "" にして agent を再起動し、QR を出し直す（README の「Use Tailscale」）。' +
+          '⚠️ この QR は relay の入口を載せているので、安全のため local では登録しません',
         `Could not register via relay (${o.reason}). ` +
-          `⚠️ The one-time code works **once, for 5 minutes**. First run \`npm run pair\` again on ${o.machine || 'that machine'} ` +
-          'and scan the **fresh QR**. ' +
+          `⚠️ The one-time code works once, for 5 minutes. First run \`nyan pair\` again on ${o.machine || 'that machine'} ` +
+          'and scan the fresh QR. ' +
           '(A second device needs a new QR.) ' +
-          'If that still fails: ① update the agent (git pull → restart) ' +
-          '② set "relayUrl" to "" in config.json and show the QR again. ' +
-          '⚠️ This QR carries a relay entry point, so **for safety it will not register over local**',
+          'If that still fails: ① update the agent (`nyan update`) ' +
+          '② set "relayUrl" to "" in config.json, restart the agent, then show the QR again (README: “Use Tailscale”). ' +
+          '⚠️ This QR carries a relay entry point, so for safety it will not register over local',
       )
     case 'key-changed':
       // ⚠️ Not "it is an attack": a PC whose key was made again reads the same (the fix is the user's to choose)

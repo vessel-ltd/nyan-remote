@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import type { SessionSummary } from '../../../shared/types.ts'
 import type { AgentFeature } from '../../../shared/types.ts'
 import type { ConfirmKind, KeyedConfirmKind } from './commands.ts'
+import { currentLang, setLang } from '../../../shared/i18n.ts'
 import { actionFeatures } from './tool.ts'
 import {
   COMMAND_UI,
@@ -318,4 +319,32 @@ test('★ an agy row: clear with the agent\'s agy-clear (its own mark, not Claud
   assert.equal(confirmNote('clear', agyRow), undefined)
   // Claude rows keep the table's wording
   assert.equal(commandUi('clear', { tool: undefined } as never), COMMAND_UI.clear)
+})
+
+test('★ dialog text is plain text: no markdown markers in bodies or notes, in either language (2026-12-08)', () => {
+  // `Confirm.tsx` draws `body` and `note` as plain text, so `**…**` showed up as asterisks.
+  // ⚠️ Backticks stay on purpose: they quote a key or a command (`1`, `/`) and read the same as plain text.
+  const rows = [undefined, { tool: 'codex' }, { tool: 'agy' }] as const
+  const before = currentLang()
+  try {
+    for (const lang of ['ja', 'en'] as const) {
+      setLang(lang)
+      for (const kind of Object.keys(COMMAND_UI) as ConfirmKind[]) {
+        for (const row of rows) {
+          const ui = commandUi(kind, row as never)
+          for (const [what, text] of [['body', ui.body], ['note', confirmNote(kind, row as never)]] as const) {
+            if (text === undefined) continue
+            assert.doesNotMatch(text, /\*\*/, `${lang} ${kind} ${row?.tool ?? 'claude'} ${what}: ${text}`)
+          }
+        }
+      }
+      // ⚠️ taking the markers out must not take the warning with them (CLAUDE.md: say that commands pass whatever they are)
+      for (const row of [undefined, { tool: 'agy' }] as const) {
+        const body = commandUi('auto-approve', row as never).body
+        assert.match(body, lang === 'ja' ? /中身を問わず/ : /regardless of content/, `${lang} ${row?.tool ?? 'claude'} auto-approve: ${body}`)
+      }
+    }
+  } finally {
+    setLang(before)
+  }
 })

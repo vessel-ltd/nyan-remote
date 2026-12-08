@@ -1,4 +1,4 @@
-import { actionFeatures, canAttachTo, canSendTo, isAgy, isCodex, sendBlockedNote } from './tool.ts'
+import { actionFeatures, canAttachTo, canSendTo, isAgy, isCodex, sendBlockedNote, speakerName } from './tool.ts'
 import type { VNode } from 'preact'
 import { subscribeWhileVisible, whileVisible } from '../visibility.ts'
 import { coalesce, followPlan, shouldPull } from './followPlan.ts'
@@ -357,6 +357,8 @@ export function Thread({
   // ★ An agy row: the "being checked" count is Claude's approvals (agy cards never wait there), so it does not hold the
   //   note back (a Claude approval in its quiet seconds hid "answer agy's question on the PC" / codex review)
   const quietHere = isAgy(session) ? 0 : quietPermissions
+  // ★ The header over the replies (Claude / Codex / agy / `tool.ts`)
+  const speaker = speakerName(session, sessionId)
   const noAnswerable =
     permissionsKnown && permissions.length === 0 && quietHere === 0 && session?.status === 'waiting'
   // ⚠️ The key **includes the endpoint too** (re-reading the same sessionId from another machine is a different matter)
@@ -1186,7 +1188,7 @@ export function Thread({
 
       <div class="thread" ref={threadRef}>
         {visible.map((e, i) => (
-          <SafeEntry key={i} entry={e} />
+          <SafeEntry key={i} entry={e} speaker={speaker} />
         ))}
         {/* ★★ Text not yet recorded. Shown **at the very bottom of the log, just above the boundary**.
             ⚠️ It disappears once in the transcript (matched by `alreadyInTranscript`. The decision is
@@ -1195,7 +1197,7 @@ export function Thread({
         {inflight && !alreadyInTranscript(inflight.text, entries, inflight.final) ? (
           <div class="msg asst inflight">
             <div class="who">
-              Claude {hhmm(inflight.at)}
+              {speaker} {hhmm(inflight.at)}
               <span class="chip">
                 {inflight.final ? t('まだ記録されていません', 'Not recorded yet') : t('書いている途中', 'Still writing')}
               </span>
@@ -1543,10 +1545,10 @@ function Safe({ source, plain, mine, children }: { source: unknown; plain: strin
   )
 }
 
-function SafeEntry({ entry }: { entry: LogEntry }) {
+function SafeEntry({ entry, speaker }: { entry: LogEntry; speaker: string }) {
   return (
     <Safe source={entry} plain={plainTextOf(entry)} mine={isMine(entry)}>
-      <Entry entry={entry} />
+      <Entry entry={entry} speaker={speaker} />
     </Safe>
   )
 }
@@ -1555,7 +1557,8 @@ function Md({ text }: { text: string }) {
   return <div class="md">{renderMarkdown(text)}</div>
 }
 
-function Entry({ entry }: { entry: LogEntry }) {
+/** ★ `speaker` heads the replies (`speakerName`: Claude / Codex / agy) */
+function Entry({ entry, speaker }: { entry: LogEntry; speaker: string }) {
   const at = hhmm(entry.at)
   switch (entry.kind) {
     case 'user': {
@@ -1578,7 +1581,7 @@ function Entry({ entry }: { entry: LogEntry }) {
     case 'assistant':
       return (
         <div class="msg asst">
-          <div class="who">Claude {at}</div>
+          <div class="who">{speaker} {at}</div>
           <Md text={entry.text} />
         </div>
       )

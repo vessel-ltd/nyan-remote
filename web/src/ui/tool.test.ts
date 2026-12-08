@@ -5,7 +5,7 @@ import { autoApproveView } from './autoApprove.ts'
 import { COMMAND_UI, commandUi, commandView } from './commands.ts'
 import { applyAutoApprove, synthesizeRows } from './order.ts'
 import { stopView } from './stop.ts'
-import { actionFeatures, canAttachTo, canSendTo, canStop, isCodex, sendBlockedNote } from './tool.ts'
+import { actionFeatures, canAttachTo, canSendTo, canStop, isCodex, sendBlockedNote, speakerName } from './tool.ts'
 
 const ALL: AgentFeature[] = ['slash-commands', 'clear-input', 'auto-approve', 'device-pairing', 'device-handshake', 'log-follow', 'auto-approve-24h', 'codex-sessions', 'codex-log-follow']
 const NO_CODEX_FOLLOW = ALL.filter((f) => f !== 'codex-log-follow')
@@ -232,4 +232,19 @@ test('★ the agy auto-approve confirmation says what it really passes (commands
   // ⚠️ no "needs you" promised for agy questions (they do not ring yet)
   assert.doesNotMatch(body, /質問は今までどおり止まり、「要対応」|questions still stop as before, and you get/)
   assert.match(commandUi('auto-approve', undefined).body, /Web 取得|web fetches/, 'Claude keeps its wording')
+})
+
+test('★ speakerName: the header over a row\'s replies names the tool that answers (2026-12-08)', () => {
+  const CLAUDE_ID = 'db40e156-444c-43fe-aab3-956ae17cce51'
+  assert.equal(speakerName(row({ tool: undefined }), CLAUDE_ID), 'Claude')
+  assert.equal(speakerName(row({ tool: 'codex' }), 'codex-cd1b-01a2'), 'Codex')
+  assert.equal(speakerName(row({ tool: 'agy' }), 'agy-ff72'), 'agy')
+  // a tool this PWA does not know is not called Claude
+  assert.equal(speakerName(row({ tool: 'newtool' as never }), 'x'), 'newtool')
+  // ★ before the session list arrives (a thread opened from a link), the agent's id prefix decides
+  assert.equal(speakerName(undefined, 'codex-cd1b420709ef3319-01a25596'), 'Codex')
+  assert.equal(speakerName(undefined, 'agy-ff72ed89-5d37'), 'agy')
+  assert.equal(speakerName(undefined, CLAUDE_ID), 'Claude')
+  // the row, once known, wins over the id
+  assert.equal(speakerName(row({ tool: undefined }), 'agy-ff72'), 'Claude')
 })

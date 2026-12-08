@@ -127,10 +127,10 @@ export const COMMAND_UI: Record<ConfirmKind, CommandUi> = {
       return t(
         'このセッションの「はい/いいえ」の承認を、選んだ時間だけ自動で許可します（選択肢つきの質問と' +
           'プラン承認は今までどおり止まります）。⚠️ コマンドの実行・ファイルの書き換え・Web 取得も' +
-          '**中身を問わず**自動で通ります。PC の画面にも確認は出ません。',
+          '中身を問わず自動で通ります。PC の画面にも確認は出ません。',
         'Automatically allows this session\'s yes/no approvals for the chosen time (questions with choices and ' +
           'plan approvals still stop as before). ⚠️ Running commands, editing files and web fetches also ' +
-          'go through automatically **regardless of content**. No confirmation appears on the PC screen either.',
+          'go through automatically regardless of content. No confirmation appears on the PC screen either.',
       )
     },
     // ★ Duration is chosen (2026-09-24). ★ `ok` is 3 hours; 24 hours is `okLong` (only agents with the `auto-approve-24h` marker)
@@ -174,10 +174,10 @@ export function commandUi(id: ConfirmKind, session: Pick<SessionSummary, 'tool'>
       get body() {
         return t(
           'この agy の承認カードのうち、コマンドの実行と作業フォルダの外の読み取りを、選んだ時間だけ agent が自動で許可します（PC の画面に `1` を打ちます）。' +
-            '⚠️ コマンドは**中身を問わず**走ります。ほかの種類のカードは今までどおり止まり、「要対応」が届きます。agy の質問（選択肢）には自動で答えません。' +
+            '⚠️ コマンドは中身を問わず走ります。ほかの種類のカードは今までどおり止まり、「要対応」が届きます。agy の質問（選択肢）には自動で答えません。' +
             'この agy を終えたとき・別の会話に移ったとき・nyan-team を再起動したときにも切れます。',
           'For the chosen time, the agent automatically allows this agy\'s approval cards for running commands and reading outside its folder (it types `1` on the PC screen). ' +
-            '⚠️ Commands run **regardless of content**. Other kinds of cards still stop as before, and you get "needs you". agy\'s questions (choices) are never answered automatically. ' +
+            '⚠️ Commands run regardless of content. Other kinds of cards still stop as before, and you get "needs you". agy\'s questions (choices) are never answered automatically. ' +
             'It also ends when this agy exits, moves to another conversation, or nyan-team restarts.',
         )
       },
