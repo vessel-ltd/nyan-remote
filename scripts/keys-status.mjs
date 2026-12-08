@@ -28,6 +28,7 @@ import { config } from '../agent/src/config.ts'
 import { probeClaude, shellFor } from './install-relay.mjs'
 import { recentLogLines, serviceKind } from './lib/service.mjs'
 import { t } from '../shared/i18n.ts'
+import { printable } from '../shared/reveal.ts'
 import { initCliLang } from './lib/lang.mjs'
 
 const stateDir = process.env['NYAN_REMOTE_STATE_DIR'] ?? join(homedir(), '.nyan-remote')
@@ -80,8 +81,9 @@ export function readRejected(dir, pid) {
 }
 
 function describe(r) {
-  const head = `${r.ok ? '✅' : '⬜'} ${String(r.pid).padEnd(8)} ${(r.sessionId ?? '').slice(0, 8)}`
-  const who = `${r.account ?? ''} ${r.name ?? t('(名前なし)', '(no name)')}  ${r.cwd ?? ''}`
+  const head = `${r.ok ? '✅' : '⬜'} ${String(r.pid).padEnd(8)} ${printable((r.sessionId ?? '').slice(0, 8))}`
+  // ⚠️ name and cwd come from session files: never print them raw (control characters run in the terminal)
+  const who = `${printable(r.account ?? '')} ${r.name ? printable(r.name) : t('(名前なし)', '(no name)')}  ${printable(r.cwd ?? '')}`
   // ⚠️⚠️ **Even ✅ may be refused** (the target is found, but the relay closes the connection)
   const rej = readRejected(join(stateDir, 'panes'), r.pid)
   const rejLine = rej
@@ -229,7 +231,8 @@ async function main() {
   if (log.length) {
     console.log('')
     console.log(t('直近の送信:', 'Recent sends:'))
-    for (const l of log) console.log(`   ${l}`)
+    // ⚠️ Log lines carry values others sent (a session id given to the send route): marked, never raw (round 1)
+    for (const l of log) console.log(`   ${printable(l)}`)
   }
 }
 

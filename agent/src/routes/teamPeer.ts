@@ -13,7 +13,7 @@
 //    nothing a peer says widens what a lead may do (B re-checks `/` `!`, the delegation, the card's owner, …).
 
 import { t } from '../../../shared/i18n.ts'
-import { actorOf } from '../auth.ts'
+import { actorOf, requestStillAuthorized } from '../auth.ts'
 import { discoverConfigDirs } from '../claude/configDirs.ts'
 import { config } from '../config.ts'
 import { broadcast } from '../events.ts'
@@ -40,7 +40,7 @@ import {
   type Team,
   type TeamTool,
 } from '../team.ts'
-import { endTeam, leaderSessionNow, teamDeps, tellLeader, toolTag, oneLineData } from '../teamHooks.ts'
+import { endTeam, fromPeerPC, leaderSessionNow, teamDeps, tellLeader, toolTag } from '../teamHooks.ts'
 import {
   addInvite,
   BOOT_ID,
@@ -53,6 +53,7 @@ import {
   peerPlan,
   peerRequest,
   peerSeen,
+  noteSetUpBy,
   releasePeer,
   renamePeerUse,
   type PeerGrant,
@@ -119,7 +120,11 @@ export async function peerInvite(ctx: Ctx): Promise<unknown> {
   // ★ The person's choice on the phone (a name; the lengths are this PC's table). Unknown ⇒ refused, never "none"
   if (body.approvals !== undefined && body.approvals !== null && !(body.approvals === '3h' || body.approvals === '24h')) throw new HttpError(400, t('承認の任せの長さが分かりません', 'Unknown approvals duration.'))
   const approvals = body.approvals === '3h' || body.approvals === '24h' ? body.approvals : undefined
-  const inv = addInvite({ fp: p.fp, team, sessions, procs, ...(approvals ? { approvals } : {}), by: actorOf(ctx.identity) })
+  const device = ctx.identity.via === 'device' ? ctx.identity.deviceId : undefined
+  // ★ Revoked while the sessions were looked up: nothing is granted (round 2: a grant for a known PC takes the newest
+  //   relay address, and would cut another phone's working link to it)
+  if (!requestStillAuthorized(ctx.req)) throw new HttpError(403, t('この端末は失効しています', 'This phone has been revoked.'))
+  const inv = addInvite({ fp: p.fp, team, sessions, procs, ...(approvals ? { approvals } : {}), by: actorOf(ctx.identity), ...(device ? { device, stillAllowed: () => requestStillAuthorized(ctx.req) } : {}) })
   grantPeer(p, `invite:${inv.id}`)
   console.log(`[team] invite ${inv.id} for team=${team} lead=${p.machine} sessions=${sessions.length} by=${actorOf(ctx.identity)}`)
   return { invite: inv.id }
@@ -173,6 +178,8 @@ async function addPeers(ctx: Ctx, sessionId: string, shown: string, invite: stri
   team.nextName = Math.max(team.nextName ?? 0, ...names.map((n) => Number(n.slice(1))))
   // ★ B may call back for this team from now on (its reports, its checks). The add holds the grant until it is over
   //   (a member on B leaving meanwhile must not let it go mid-join / agy review)
+  // ★ Revoked meanwhile: nothing is granted (round 2: see `peerInvite`)
+  if (!requestStillAuthorized(ctx.req)) throw new HttpError(403, t('この端末は失効しています', 'This phone has been revoked.'))
   addingFor(team.id, p.fp, 1)
   const g = grantPeer(p, `team:${team.id}`)
   try {
@@ -215,7 +222,10 @@ async function joinOn(ctx: Ctx, team: Team, g: PeerGrant, p: { fp: string; machi
     throw new HttpError(503, t(`${p.machine} に繋がりません（${err instanceof Error ? err.message : String(err)}）`, `Cannot reach ${p.machine} (${err instanceof Error ? err.message : String(err)}).`))
   }
   const said = typeof res.body === 'object' && res.body !== null ? (res.body as { error?: unknown; members?: unknown; approvalsUntil?: unknown }) : {}
-  const delegated = typeof said.approvalsUntil === 'string' ? said.approvalsUntil : undefined
+  // ★★ Never echo B's string into the lead's notice (2026-12-08 security review: newlines in it spoke as nyan-team).
+  //    Parsed, then written by this PC. ⚠️ Re-serialising is the point (`Date.parse` accepts trailing text in brackets).
+  const untilMs = typeof said.approvalsUntil === 'string' && said.approvalsUntil.length <= 40 ? Date.parse(said.approvalsUntil) : NaN
+  const delegated = Number.isFinite(untilMs) ? new Date(untilMs).toISOString() : undefined
   if (res.status !== 200 || !Array.isArray(said.members)) {
     console.log(`[team] add ${res.status === 200 ? 'failed (bad answer)' : res.status >= 500 ? 'failed' : 'refused'} team=${team.id} @ ${p.machine}: HTTP ${res.status}${typeof said.error === 'string' ? ` ${logText(said.error)}` : ''} by=${actorOf(ctx.identity)}`)
     throw new HttpError(res.status >= 400 && res.status < 600 ? res.status : 502, typeof said.error === 'string' ? `${p.machine}: ${said.error}` : `${p.machine}: HTTP ${res.status}`)
@@ -231,23 +241,33 @@ async function joinOn(ctx: Ctx, team: Team, g: PeerGrant, p: { fp: string; machi
   }
   // ⚠️ The team may have ended meanwhile, or B answered something else: B lets **these** names go (never the team:
   //    earlier members there stay / agy review)
+  // ★★ The phone asking was revoked while B answered (round 1): nothing is added, and B lets the names go
+  if (!requestStillAuthorized(ctx.req)) {
+    await rollback()
+    console.log(`[team] add dropped team=${team.id} @ ${p.machine}: the phone was revoked meanwhile by=${actorOf(ctx.identity)}`)
+    throw new HttpError(403, t('この端末は失効しています', 'This phone has been revoked.'))
+  }
   if (members.length !== names.length || teamById(team.id) !== team || !addRemoteMembers(team, members)) {
     await rollback()
     console.log(`[team] add dropped team=${team.id} @ ${p.machine}: the team changed or the answer did not match by=${actorOf(ctx.identity)}`)
     throw new HttpError(409, t('チームが変わったので、追加をやめました。画面を開き直してください', 'The team changed, so nothing was added. Open the screen again.'))
   }
+  for (const m of members) noteSetUpBy(`remote:${team.id}/${m.name}`, ctx.identity.via === 'device' ? ctx.identity.deviceId : undefined)
   console.log(`[team] added team=${team.id} ${members.map((m) => `${m.name}:${m.tool}`).join(',')} @ ${p.machine} by=${actorOf(ctx.identity)}`)
   changed()
+  // ★★ Session titles come from B: data, in a fence made here, never beside nyan-team's own words (2026-12-08 security review)
   const titles = said.members as { name?: unknown; title?: unknown }[]
-  const lines = members.map((m) => {
+  const lines = members.map((m) => `${m.name}（${toolTag(m)} · ${m.account} @ ${m.machine}）`)
+  const titleLines = members.flatMap((m) => {
     const title = titles.find((x) => x.name === m.name)?.title
-    return `${m.name}（${toolTag(m)} · ${m.account} @ ${m.machine}）${typeof title === 'string' && title ? ` ${oneLineData(title)}` : ''}`
+    return typeof title === 'string' && title ? [`${m.name}: ${title.replace(/[\r\n\u2028\u2029]+/g, ' ').slice(0, 120)}`] : []
   })
+  if (titleLines.length > 0) lines.push(fromPeerPC(p.machine, titleLines.join('\n')))
   const told = await tellLeader(
     team,
     t(
-      `[nyan-team] 人がスマホから、ほかの PC（${p.machine}）のメンバーをチームに足しました:\n${lines.join('\n')}\n頼み方はほかのメンバーと同じです（nyan team send ${members[0]!.name} --file <file>・nyan team status）。${delegated ? `人は、これらのメンバーの承認をあなたが答えてよいと決めました（${delegated} まで・その PC の時計）。` : 'これらのメンバーの承認は人が答えます。'}`,
-      `[nyan-team] The human added members on another PC (${p.machine}) from the phone:\n${lines.join('\n')}\nReach them like the others (nyan team send ${members[0]!.name} --file <file>, nyan team status).${delegated ? ` The human let you answer these members’ approvals (until ${delegated}, that PC’s clock).` : ' The human answers these members’ approvals.'}`,
+      `[nyan-team] 人がスマホから、ほかの PC（${p.machine}）のメンバーをチームに足しました:\n${lines.join('\n')}\n頼み方はほかのメンバーと同じです（nyan team send ${members[0]!.name} --file <file>・nyan team status）。${delegated ? `その PC によると、人はこれらのメンバーの承認をあなたが答えてよいと決めました（${delegated} まで・その PC の時計。答えてよいかはその PC が決めます）。` : 'これらのメンバーの承認は人が答えます。'}`,
+      `[nyan-team] The human added members on another PC (${p.machine}) from the phone:\n${lines.join('\n')}\nReach them like the others (nyan team send ${members[0]!.name} --file <file>, nyan team status).${delegated ? ` That PC says the human let you answer these members’ approvals (until ${delegated}, that PC’s clock; that PC decides which answers it takes).` : ' The human answers these members’ approvals.'}`,
     ),
     undefined,
     { waitForStopped: true },
@@ -305,7 +325,7 @@ export async function peerJoin(ctx: Ctx): Promise<unknown> {
 }
 
 async function joinWith(
-  inv: { id: string; sessions: string[]; procs: { sessionId: string; pid?: number; procStart?: string }[]; approvals?: '3h' | '24h'; by: string },
+  inv: { id: string; sessions: string[]; procs: { sessionId: string; pid?: number; procStart?: string }[]; approvals?: '3h' | '24h'; by: string; device?: string; stillAllowed?: () => boolean },
   fp: string,
   teamId: string,
   boot: string,
@@ -330,6 +350,9 @@ async function joinWith(
     }
     members.push(m)
   }
+  // ★★ The phone that invited was revoked while the sessions were looked up (round 1): a claimed invite is not in
+  //    `invites` any more, so the revocation could not cancel it
+  if (inv.stillAllowed && !inv.stillAllowed()) throw new HttpError(403, t('招待したスマホは失効しています', 'The phone that invited has been revoked.'))
   // ⚠️⚠️ No await from here to `createTeam` (the grant's baseline is this moment, as for a team made here)
   // ★ A second add: only the new members' cards stay the person's (the others' are already judged by the grant)
   const baseline = grantBaseline(members, approvals, teamById(teamId) !== undefined)
@@ -363,6 +386,7 @@ async function joinWith(
     const added = addHostedMembers(already, members, names, baseline, now)
     if (!added.ok) throw new HttpError(409, CREATE_TEXT[added.reason]())
     renamePeerUse(fp, `invite:${inv.id}`, `team:${teamId}`)
+    for (const n of names) noteSetUpBy(`hosted:${teamId}/${n}`, inv.device)
     noteJoined(teamId, names)
     console.log(`[team] hosting more for team=${teamId} members=${names.join(',')} invited-by=${inv.by}`)
     changed()
@@ -374,6 +398,7 @@ async function joinWith(
   const r = createTeam(leader, members, approvals, now, baseline.waiting, baseline.waitingNow, baseline.cardless, { id: teamId, names })
   if (!r.ok) throw new HttpError(409, CREATE_TEXT[r.reason]())
   renamePeerUse(fp, `invite:${inv.id}`, `team:${teamId}`)
+  for (const n of names) noteSetUpBy(`hosted:${teamId}/${n}`, inv.device)
   noteJoined(teamId, names)
   console.log(
     `[team] hosting team=${teamId} for the lead on ${leader.machine} members=${r.team.members.map((m) => `${m.name}:${m.sessionId.slice(0, 8)}`).join(',')}` +
@@ -508,7 +533,9 @@ export async function peerTellRoute(ctx: Ctx): Promise<unknown> {
   const still = (): boolean =>
     teamById(team.id) === team && (report === undefined || (team.remote ?? []).some((m) => m.name === report && m.peer === fp))
   // ★ Only a member's report gets the lead's own usage line (never a card or a limit stop / docs/TEAM.md §13)
-  const ok = await tellLeader(team, text, still, { waitForStopped: body.waitForStopped === true, usage: report !== undefined })
+  // ★★ Never in the other PC's own voice: fenced as data under a header written here (2026-12-08 security review)
+  const machine = (team.remote ?? []).find((m) => m.peer === fp)?.machine ?? '?'
+  const ok = await tellLeader(team, fromPeerPC(machine, text), still, { waitForStopped: body.waitForStopped === true, usage: report !== undefined })
   return { ok }
 }
 

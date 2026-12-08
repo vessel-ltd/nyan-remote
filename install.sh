@@ -148,6 +148,70 @@ if [ -e "$HOME_DIR" ]; then
   [ -f "$HOME_DIR/RELEASE" ] && [ -f "$HOME_DIR/agent/src/index.ts" ] ||
     die "$(tr2 "$HOME_DIR は nyan-team の導入に見えません（RELEASE と agent/src/index.ts がありません）" "$HOME_DIR does not look like a nyan-team install (RELEASE and agent/src/index.ts are missing)")"
   UPDATING=1
+  # ★★ The update must keep the state directory the service already uses (2026-12-08 security review).
+  #   `nyan update` started without NYAN_REMOTE_STATE_DIR in the shell fell back to ~/.nyan-remote and rewrote the unit:
+  #   the agent came up with new keys (every phone paired again) and the pending check looked in the wrong place.
+  #   ⚠️ Stop instead of guessing (the unit is ours: the name is fixed and it starts agent-service.sh).
+  #   ★ Both kinds of service (round 1: the mac plist was not read), and a form we cannot read stops too (a hand-edited
+  #     quoted line, a systemd drop-in): never fall back to the default.
+  OLD_STATE=
+  OLD_UNIT="$HOME/.config/systemd/user/$UNIT.service"
+  # ⚠️ Only a service this run rewrites, or one that runs this tree (a trial update with NYAN_REMOTE_NO_SERVICE=1 of
+  #    another tree is not stopped by the real install's unit / agy round 1)
+  ours_svc() { grep -q 'agent-service.sh' "$1" && { [ -n "$SVC" ] || grep -qF "$HOME_DIR/scripts/agent-service.sh" "$1"; }; }
+  SVC_FOUND=
+  if [ -f "$OLD_UNIT" ] && ours_svc "$OLD_UNIT"; then
+    SVC_FOUND=1
+    CANNOT="$(tr2 "常駐の設定（EnvironmentFile か、空白・引用符を含む NYAN_REMOTE_STATE_DIR）から状態ディレクトリを確かめられません。NYAN_REMOTE_STATE_DIR は unit の Environment= の行に空白の無いパスで書き、systemctl --user daemon-reload のあと、もう一度 更新してください（再起動は更新がする ＝ 承認待ちを先に確かめる）" "Cannot check the state directory from the service's settings (an EnvironmentFile, or a NYAN_REMOTE_STATE_DIR with spaces or quotes). Keep NYAN_REMOTE_STATE_DIR in an Environment= line of the unit, as a path without spaces, run systemctl --user daemon-reload, then update again (the update restarts it, after checking pending approvals)")"
+    # ★★ Round 3: what systemd has loaded, every drop-in merged (reading drop-in files by hand missed the system and
+    #   runtime directories, and read backups systemd ignores). ⚠️ The same reading as `nyan update` (stateDirFromShow)
+    if [ "$SVC" = systemd ] && SHOWN="$(systemctl --user show "$UNIT" -p Environment -p EnvironmentFiles -p UnsetEnvironment -p NeedDaemonReload 2>/dev/null)"; then
+      # ⚠️ Here-strings, not pipes into `grep -q` (an early exit there is SIGPIPE, which pipefail turns into "no match")
+      # ⚠️ Edits on disk not loaded yet (round 4): this run reloads them, so what is loaded now would not be what runs
+      ! grep -q '^NeedDaemonReload=yes' <<<"$SHOWN" ||
+        die "$(tr2 "常駐の設定が書き換わっていますが、まだ読み込まれていません。systemctl --user daemon-reload のあと、もう一度 更新してください（再起動は更新がする ＝ 承認待ちを先に確かめる）" "The service's settings were edited but are not loaded yet. Run systemctl --user daemon-reload, then update again (the update restarts it, after checking pending approvals)")"
+      ! grep -q '^EnvironmentFiles=[^[:space:]]' <<<"$SHOWN" || die "$CANNOT"
+      ! grep -q '^UnsetEnvironment=.*NYAN_REMOTE_STATE_DIR' <<<"$SHOWN" || die "$CANNOT"
+      ENV_WORDS="$(sed -n 's/^Environment=//p' <<<"$SHOWN" | tr ' ' '\n')"
+      # ⚠️ Only the ASCII space and tab end a word (`[:space:]` also matched a full-width space, valid in a path / round 5)
+      TAB="$(printf '\t')"
+      N_ALL="$(grep -c 'NYAN_REMOTE_STATE_DIR' <<<"$ENV_WORDS" || true)"
+      if [ "$N_ALL" -gt 0 ]; then
+        # ★ systemctl quotes a whole assignment holding a shell-special character such as `&` (round 4): that form is read too
+        OK_WORDS="$(grep -E '^(NYAN_REMOTE_STATE_DIR=/[^"'"'"'\\ '"$TAB"']*|"NYAN_REMOTE_STATE_DIR=/[^"'"'"'\\ '"$TAB"']*")$' <<<"$ENV_WORDS" || true)"
+        [ -n "$OK_WORDS" ] && [ "$(grep -c . <<<"$OK_WORDS")" = "$N_ALL" ] || die "$CANNOT"
+        OLD_STATE="$(tail -n 1 <<<"$OK_WORDS" | sed -e 's/^"//' -e 's/"$//' -e 's/^NYAN_REMOTE_STATE_DIR=//')"
+      fi
+    else
+      # ⚠️ systemd cannot be asked: only the unit itself is read, and anything that extends it stops the update
+      if grep -qs '^[[:space:]]*EnvironmentFile' "$OLD_UNIT" || grep -qsE 'EnvironmentFile|NYAN_REMOTE_STATE_DIR' "$OLD_UNIT.d"/*.conf; then
+        die "$CANNOT"
+      fi
+      if grep -q 'NYAN_REMOTE_STATE_DIR' "$OLD_UNIT"; then
+        OLD_STATE="$(grep 'NYAN_REMOTE_STATE_DIR' "$OLD_UNIT" | tail -n 1 | sed -n 's|^Environment=NYAN_REMOTE_STATE_DIR=\(/[^[:space:]"'"'"'\\]*\)[[:space:]]*$|\1|p')"
+        [ -n "$OLD_STATE" ] || die "$CANNOT"
+      fi
+    fi
+  fi
+  OLD_PLIST="$HOME/Library/LaunchAgents/app.nyan-remote.agent.plist"
+  [ -f "$OLD_PLIST" ] && ours_svc "$OLD_PLIST" && SVC_FOUND=1
+  if [ -f "$OLD_PLIST" ] && ours_svc "$OLD_PLIST" && grep -q 'NYAN_REMOTE_STATE_DIR' "$OLD_PLIST"; then
+    # ★ Entities decoded as the plist was written (`launchd.mjs` escapes & < > " / round 4: an `R&D` path stopped updates)
+    OLD_STATE="$(tr -d '\n\r' < "$OLD_PLIST" | sed -n 's|.*<key>NYAN_REMOTE_STATE_DIR</key>[[:space:]]*<string>\(/[^<]*\)</string>.*|\1|p' | sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e 's/&amp;/\&/g')"
+    [ -n "$OLD_STATE" ] ||
+      die "$(tr2 "常駐の plist の状態ディレクトリが読めません（${OLD_PLIST}）" "Cannot read the state directory in the service plist ($OLD_PLIST)")"
+  fi
+  if [ -n "$OLD_STATE" ] && [ "$OLD_STATE" != "$STATE_DIR" ]; then
+    # ★ Quoted for the shell (a path with `&` split the command when pasted / round 5)
+    OLD_Q="$(printf '%q' "$OLD_STATE")"
+    die "$(tr2 "常駐は状態ディレクトリ $OLD_STATE を使っています（いまの指定は ${STATE_DIR}）。NYAN_REMOTE_STATE_DIR=$OLD_Q を付けて更新してください" "The service uses the state directory $OLD_STATE (this run would use $STATE_DIR). Update with NYAN_REMOTE_STATE_DIR=$OLD_Q")"
+  fi
+  # ★★ Round 4: whatever was read, the directory the update goes on with must be the one this agent has used (it holds
+  #   its config.json). A path read wrong (cut at a space by an older systemctl, a unit systemd has not loaded) stops here
+  #   instead of starting the agent on an empty directory (new keys = every phone paired again).
+  if [ -n "$SVC_FOUND" ] && [ ! -f "$STATE_DIR/config.json" ]; then
+    die "$(tr2 "状態ディレクトリ $STATE_DIR に config.json がありません（この agent が使ってきた場所か確かめられません）。何も変えていません" "The state directory $STATE_DIR holds no config.json (cannot confirm it is the one this agent has used). Nothing was changed")"
+  fi
 fi
 
 # ★★ **The state directory must not be inside the tree** (2026-09-21 / codex medium #3).
@@ -371,16 +435,21 @@ node "$HOME_DIR/scripts/install-agy.mjs"
 # ⚠️ Each update used to add another `.old-<timestamp>`, and **the only way to remove them was by hand** (they piled up in the user's home).
 # ★ Reaching here = the update went all the way through. ⇒ Keep only this run's backup (`$OLD`) and remove **older backups**.
 #   ⚠️ If it fails midway it never gets here = all backups stay (never reduce the ways back).
-# ⚠️⚠️ Remove only things "shaped `$HOME_DIR.old-<digits>`" that "look like a nyan-remote tree"
-#    (`agent/src/index.ts` exists). ⚠️ If the state directory is inside one, **leave it** (never create something irrecoverable).
+# ⚠️⚠️ Remove only things "shaped `$HOME_DIR.old-YYYYMMDD-HHMMSS`" that "look like an installed nyan-remote tree"
+#    (`agent/src/index.ts` and `RELEASE` exist, no `.git`). ⚠️ If the state directory is inside one, **leave it** (never create something irrecoverable).
 if [ -n "$UPDATING" ]; then
   # ⚠️⚠️ **Compare real paths** (codex round 16, high #1). ⚠️ If any real path is unknown, **remove nothing**.
   if SP="$(phys "$STATE_DIR")" && HP="$(phys "$HOME_DIR")" && OP="$(phys "$OLD")"; then
     for d in "$HOME_DIR".old-*; do
       [ -d "$d" ] || continue
       # ★ A linked backup is stopped below by "is its real path the current tree or this run's backup" (`rm -rf` removes only the link itself)
-      case "$d" in "$HOME_DIR".old-[0-9]*) ;; *) continue ;; esac
+      # ⚠️⚠️ Exactly the name this script gives (`.old-YYYYMMDD-HHMMSS`), an installed tree (RELEASE + agent), never a git
+      #    checkout (2026-12-08 security review: "starts with a digit" also matched `<tree>.old-2026-my-fork` with work in it).
+      #    Same rule as `uninstall.mjs`.
+      case "$d" in "$HOME_DIR".old-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) continue ;; esac
       [ -f "$d/agent/src/index.ts" ] || continue
+      [ -f "$d/RELEASE" ] || continue
+      [ -e "$d/.git" ] && continue
       DP="$(phys "$d")" || continue
       # ★ Never remove the current tree or this run's backup itself (even under another name)
       [ "$DP" = "$HP" ] && continue

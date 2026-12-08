@@ -248,3 +248,40 @@ test('★ an agy lead that moved to another conversation (its lock gone) is not 
   assert.equal(teamById(team.id), undefined, 'the team ends')
   assert.deepEqual(codexLeadQueued(team), [], 'and nothing waits for a lead that is gone')
 })
+
+test('★★ an agy lead: a notice it can never take is not queued, and a permanent refusal drops the head instead of holding the queue (2026-12-08 security review)', async () => {
+  const team = agyTeam()
+  const sent: string[] = []
+  let refuse: string | undefined
+  const real = team.leader
+  if (real.tool === 'agy') {
+    real.pid = process.pid
+    const { aliveProcStartFreshSync } = await import('./claude/sessionIndex.ts')
+    real.procStart = String(aliveProcStartFreshSync(process.pid))
+  }
+  setAgyLeadDepsForTest({
+    shows: (pid, id) => pid === process.pid && id === LEAD,
+    send: async (_leader, text) => {
+      if (refuse) {
+        const r = refuse
+        refuse = undefined
+        return { ok: false, ...agyLeadSendOutcome(r as never) }
+      }
+      sent.push(text)
+      return { ok: true }
+    },
+  })
+  for (const bad of ['/exit', '!rm -rf x', '?', '​/compact']) {
+    assert.equal(await tellLeader(team, bad), false, `queued ${JSON.stringify(bad)} (it would wedge the queue)`)
+  }
+  assert.deepEqual(codexLeadQueued(team), [])
+  // A refusal no later send can change (here: too long) drops that notice; the next one still goes
+  refuse = 'too-long'
+  assert.equal(await tellLeader(team, '[nyan-team] huge'), true)
+  await settle()
+  await settle()
+  assert.equal(await tellLeader(team, '[nyan-team] next'), true)
+  await flushAgyLeads()
+  await settle()
+  assert.deepEqual(sent, ['[nyan-team] next'], 'the refused head held every later notice')
+})

@@ -429,3 +429,31 @@ export async function liveSessions(dir: ConfigDir): Promise<IndexResult> {
   cache.set(dir.dir, { at: Date.now(), result })
   return result
 }
+
+/**
+ * ★★ The running process of one Claude session, to bind an auto-approve grant to (round 1 of the 2026-12-08 review).
+ *   A grant bound to a process stops passing the moment that process is gone: a session resumed later (`claude --resume`,
+ *   a new process with the same id) never inherits it, whether or not its SessionEnd reached the agent.
+ * ⚠️ Only a process whose start time can be read now and matches the index (a pid reused by another program is not it).
+ *    `undefined` when not found: the caller refuses "on" (round 2).
+ */
+export async function liveClaudeProcess(
+  dirs: ConfigDir[],
+  sessionId: string,
+  aliveProcStart: (pid: number) => string | null | undefined = aliveProcStartFreshSync,
+): Promise<{ pid: number; procStart: string } | undefined> {
+  let best: { pid: number; procStart: string; startedAt: number } | undefined
+  for (const dir of dirs) {
+    const read = await readIndexEntriesDetailed(dir)
+    for (const e of read?.entries ?? []) {
+      if (e.sessionId !== sessionId) continue
+      const actual = aliveProcStart(e.pid)
+      if (typeof actual !== 'string') continue
+      // ⚠️ An entry without its start time is not bound (round 2: its pid may be reused by an unrelated process that
+      //    would then carry the grant into a later resume). The CLI writes it (measured on Linux and mac)
+      if (e.procStart === undefined || !sameProcStart(actual, e.procStart)) continue
+      if (!best || (e.startedAt ?? 0) >= best.startedAt) best = { pid: e.pid, procStart: actual, startedAt: e.startedAt ?? 0 }
+    }
+  }
+  return best && { pid: best.pid, procStart: best.procStart }
+}

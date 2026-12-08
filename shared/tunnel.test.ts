@@ -115,6 +115,15 @@ test('★★ routes whose destination changes are rejected (★ both // and \\ b
   assert.equal(decodeRequest(raw({ v: TUNNEL_V, i: 1, m: 'GET', p: '/x' })).ok, true)
 })
 
+test('★★ a route that only becomes another host on the SECOND parse is rejected (2026-12-08 security review)', () => {
+  // `/.//evil/x` parses to pathname `//evil/x` (origin unchanged); the agent's own parse then gives host=evil.
+  assert.equal(new URL('/.//evil/x', TUNNEL_ORIGIN).pathname, '//evil/x', 'the premise changed')
+  for (const p of ['/.//evil/hook', '/..//evil/x', '/%2e//evil/x', '/.\\/evil/x', '/a/..//evil/x?y=1', '/.//[/x', '/.//evil:99999/x']) {
+    const r = decodeRequest(raw({ v: TUNNEL_V, i: 1, m: 'GET', p }))
+    assert.equal(r.ok, false, `let ${JSON.stringify(p)} through`)
+  }
+})
+
 test('★★ the route returns "the re-parsed value" (no two interpretations)', () => {
   // ★★ **Normalising and returning** rather than rejecting makes it **the same value**
   //    the agent gets from `new URL` (rejecting by enumeration always leaves something outside).

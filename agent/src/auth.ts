@@ -488,6 +488,16 @@ export function isDeviceConnectionLive(connection: DeviceConnection): boolean {
 }
 
 /**
+ * ★★ Whether the device this request came from is still registered **now** (2026-12-08 security review, round 1).
+ *   A request authenticated just before a revocation can still be running after it; anything it would leave in place
+ *   (an auto-approve grant) checks this at the moment it takes effect. ⚠️ Requests not from a device: `true`.
+ */
+export function requestStillAuthorized(req: IncomingMessage): boolean {
+  const marked = marks.get(req)
+  return marked === undefined || isDeviceConnectionLive(marked.connection)
+}
+
+/**
  * @param route ★ **The destination resolved by the router** (the result of `router.match()`).
  *   ⚠️⚠️ **Never pass the raw `url.pathname`** (read the note on `isLocalOnlyPath`).
  *      The types prevent it.

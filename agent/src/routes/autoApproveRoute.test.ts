@@ -25,12 +25,12 @@ import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import type { SessionSummary } from '../../../shared/types.ts'
-import { autoApproveFor, resetAutoApprove, setAutoApprove } from '../autoApprove.ts'
+import { autoApproveFor, resetAutoApprove, setAutoApprove, setAutoApproveProcCheckForTest } from '../autoApprove.ts'
 import { hooksFor, noteHook } from '../claude/hookState.ts'
 import { listPending, resetPending, waitForDecision } from '../permission.ts'
 import type { Identity } from '../auth.ts'
 import { HttpError, type Ctx } from '../router.ts'
-import { sessionAutoApprove } from './autoApprove.ts'
+import { sessionAutoApprove, setClaudeProcLookupForTest } from './autoApprove.ts'
 import { permissionAnswer, permissionRequest, permissions } from './permission.ts'
 import { hook } from './hook.ts'
 import { markAutoApprove } from './sessions.ts'
@@ -40,6 +40,9 @@ import type { CodexQuestion } from '../codex/questions.ts'
 const SESSION = '960cbcc3-0c6e-435d-b024-1867c146dfa8'
 const TRANSCRIPT = `/home/x/.claude-r/projects/-home-x-proj/${SESSION}.jsonl`
 
+/** ★ The made-up Claude process that "runs" in these tests (`withState`) */
+const RUNNING = { pid: 4242, procStart: 'S' }
+
 const SRC = fileURLToPath(new URL('./permission.ts', import.meta.url))
 
 async function withState(t: { after: (fn: () => Promise<void>) => void }): Promise<string> {
@@ -48,7 +51,12 @@ async function withState(t: { after: (fn: () => Promise<void>) => void }): Promi
   process.env['NYAN_REMOTE_STATE_DIR'] = dir
   resetAutoApprove()
   resetPending()
+  // ★ No config is loaded here: the session's Claude process is a made-up one that "runs"
+  setClaudeProcLookupForTest(async () => RUNNING)
+  setAutoApproveProcCheckForTest((pid) => (pid === 4242 ? 'S' : null))
   t.after(async () => {
+    setClaudeProcLookupForTest()
+    setAutoApproveProcCheckForTest(undefined)
     resetAutoApprove()
     resetPending()
     if (prev === undefined) delete process.env['NYAN_REMOTE_STATE_DIR']
@@ -122,7 +130,7 @@ const bashPayload = {
 
 test('★★★ when on, a yes/no approval gets allow immediately (no marker raised either)', async (t) => {
   await withState(t)
-  await setAutoApprove(SESSION, true)
+  await setAutoApprove(SESSION, true, Date.now(), '3h', undefined, undefined, undefined, undefined, RUNNING)
 
   const { ctx } = hookCtx(bashPayload)
   // ① ③ Look at **the JSON the implementation returns** (not a test that passes a hand-built Decision)
@@ -147,7 +155,7 @@ test('★★★ the auto-approve branch comes before `waitForDecision` (so no no
 
 test('★★★ even when on, choice questions and plan approvals stop (deferred to the PC)', async (t) => {
   await withState(t)
-  await setAutoApprove(SESSION, true)
+  await setAutoApprove(SESSION, true, Date.now(), '3h', undefined, undefined, undefined, undefined, RUNNING)
 
   for (const [name, input] of [
     [
@@ -234,7 +242,7 @@ test('★★ the endpoint accepts `on` only as a boolean', async (t) => {
 
 test('★★★ no "needs attention" marker remains after an auto-allow', async (t) => {
   await withState(t)
-  await setAutoApprove(SESSION, true)
+  await setAutoApprove(SESSION, true, Date.now(), '3h', undefined, undefined, undefined, undefined, RUNNING)
 
   // ⑤ ⚠️⚠️ The "要対応" (needs attention) from `hooks.permission` has only two ways out:
   //    **the latest activity overtakes it**, or **the sweep finds the result**.
@@ -614,4 +622,23 @@ test('★★ agy "on": bound to the agy process when it takes effect; an older "
   during = () => void setAutoApprove(AGY, false)
   await assert.rejects(sessionAutoApprove(ctx(true), deps as never), (e: unknown) => e instanceof HttpError && e.status === 409)
   assert.equal(autoApproveFor(AGY), undefined, 'the newer "off" stands')
+})
+
+test('★★ "on" for a Claude session binds the grant to the running process the route found (2026-12-08 security review)', async (t) => {
+  await withState(t)
+  const asked: string[] = []
+  setClaudeProcLookupForTest(async (id) => (asked.push(id), { pid: 4242, procStart: 'start-1' }))
+  assert.equal((await toggle(PHONE_A, true)).ok, true)
+  assert.deepEqual(asked, [SESSION])
+  assert.deepEqual(autoApproveFor(SESSION)?.proc, { pid: 4242, procStart: 'start-1' })
+  // ⚠️ Off never looks the process up (it is never refused)
+  assert.equal((await toggle(PHONE_A, false)).ok, true)
+  assert.deepEqual(asked, [SESSION])
+})
+
+test('★★ "on" for a Claude session whose process cannot be found is refused (round 2: an unbound grant would pass a resume)', async (t) => {
+  await withState(t)
+  setClaudeProcLookupForTest(async () => undefined)
+  await assert.rejects(toggle(PHONE_A, true), (e: unknown) => e instanceof HttpError && e.status === 409)
+  assert.equal(autoApproveFor(SESSION), undefined)
 })

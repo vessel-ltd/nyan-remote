@@ -72,3 +72,18 @@ export function hasBidi(...texts: Array<string | undefined>): boolean {
   }
   return false
 }
+
+/**
+ * ★★ One line that is safe to print to a terminal (2026-12-08 security review).
+ * Agent-supplied strings (a pending card's command, a session's name or cwd, a phone's label) can carry ESC,
+ * OSC 52 (clipboard write), CR and the like; printed raw, the owner's terminal would run them.
+ * ⇒ Every character `reveal` marks, plus line breaks and tabs, becomes a visible `<U+XXXX>`.
+ * ⚠️ Use it in every CLI script for strings that come from the agent or from session files.
+ */
+export function printable(value: unknown): string {
+  const text = typeof value === 'string' ? value : String(value ?? '')
+  return reveal(text)
+    .map((p) => (p.kind === 'text' ? p.text : `<${p.label}>`))
+    .join('')
+    .replace(/[\n\t]/g, (ch) => `<U+${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}>`)
+}

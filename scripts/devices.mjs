@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import { connectWithRetry, recreatedText } from './lib/pairPrint.mjs'
 import { hints, serviceKind } from './lib/service.mjs'
 import { t } from '../shared/i18n.ts'
+import { printable } from '../shared/reveal.ts'
 import { initCliLang, agentUrl } from './lib/lang.mjs'
 
 // ★ Language first (before any message is built)
@@ -108,8 +109,8 @@ function show() {
     console.log(`  ${d.deviceId}`)
     console.log(
       t(
-        `    名前: ${d.label || '(名前なし)'}   登録: ${d.addedAt}`,
-        `    Name: ${d.label || '(no name)'}   Added: ${d.addedAt}`,
+        `    名前: ${d.label ? printable(d.label) : '(名前なし)'}   登録: ${d.addedAt}`,
+        `    Name: ${d.label ? printable(d.label) : '(no name)'}   Added: ${d.addedAt}`,
       ),
     )
   }
@@ -142,7 +143,7 @@ if (want !== 'all' && targets.length > 1) {
       `✗ ${want} matches ${targets.length} phones (give a longer prefix)`,
     ),
   )
-  for (const d of targets) console.error(`  ${d.deviceId}  ${d.label}`)
+  for (const d of targets) console.error(`  ${d.deviceId}  ${printable(d.label)}`)
   process.exit(1)
 }
 
@@ -154,7 +155,7 @@ for (const d of targets) {
     body: JSON.stringify({ key: d.key }),
   })
   if (res.ok) {
-    console.log(t(`✔ 失効: ${d.deviceId}  ${d.label || '(名前なし)'}`, `✔ Revoked: ${d.deviceId}  ${d.label || '(no name)'}`))
+    console.log(t(`✔ 失効: ${d.deviceId}  ${d.label ? printable(d.label) : '(名前なし)'}`, `✔ Revoked: ${d.deviceId}  ${d.label ? printable(d.label) : '(no name)'}`))
   } else {
     // ⚠️ **Never silently treat `saved:false` as success** (dropped from memory, but it comes back on restart)
     failed++

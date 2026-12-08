@@ -194,7 +194,8 @@ function when(ms) {
  */
 export function formatLimits(c, nowMs = Date.now()) {
   if (!c.limits) return `${t('週', 'week')} ${pct(c.weeklyUsedPercent)}`
-  const parts = c.limits.windows.map((w) => {
+  // ⚠️ Defensive: a malformed reading never breaks `status` (the agent rebuilds a member PC's limits / round 1)
+  const parts = (Array.isArray(c.limits.windows) ? c.limits.windows : []).map((w) => {
     const at = Date.parse(w.resetsAt)
     return t(`${windowName(w.minutes)} ${w.usedPercent}%（${when(at)} リセット・あと${span(at - nowMs)}）`, `${windowName(w.minutes)} ${w.usedPercent}% (resets ${when(at)}, in ${span(at - nowMs)})`)
   })
@@ -375,7 +376,8 @@ export function formatStatus(s) {
   if (s.leader?.limits) lines.push(`lead  ${toolName(s.leader.tool)} · ${s.leader.account}\n    ${t('上限', 'limits')}: ${formatLimits(s.leader)}`)
   for (const m of s.members) {
     // ★ A member on another PC names its PC (docs/TEAM.md §12)
-    lines.push(`${m.name}  ${m.ref ? `${m.ref}  ` : ''}${toolName(m.tool)} · ${m.account}${m.machine ? ` @ ${oneLine(m.machine)}` : ''} · ${m.status}`)
+    // ⚠️ Every value outside the fence through oneLine (a member PC's answer is data / 2026-12-08 security review)
+    lines.push(`${oneLine(m.name)}  ${m.ref ? `${oneLine(m.ref)}  ` : ''}${toolName(m.tool)} · ${oneLine(m.account)}${m.machine ? ` @ ${oneLine(m.machine)}` : ''} · ${oneLine(m.status)}`)
     if (m.limits) lines.push(`    ${t('上限', 'limits')}: ${formatLimits(m)}`)
     lines.push(fence(t('題名（データ）', 'title (data)'), m.title).replace(/^/gm, '    '))
     if (m.noReports) {
@@ -399,7 +401,7 @@ export function formatPending(list) {
   if (list.length === 0) return t('メンバーの承認待ちはありません', 'No member approvals are waiting.')
   return list
     .map((p) => {
-      const verdict = p.mayAnswer ? t('（答えられる）', '(you may answer)') : t(`（人が答える: ${p.why}）`, `(the human answers: ${p.why})`)
+      const verdict = p.mayAnswer ? t('（答えられる）', '(you may answer)') : t(`（人が答える: ${oneLine(p.why)}）`, `(the human answers: ${oneLine(p.why)})`)
       const flags = [
         p.clipped ? t('⚠️ 長すぎて全体を表示できません', '⚠️ too long to show whole') : '',
         p.hidden ? t('⚠️ 見えない文字・向きの文字が [U+XXXX] で印になっています', '⚠️ invisible or direction characters are marked [U+XXXX]') : '',
@@ -411,9 +413,9 @@ export function formatPending(list) {
       const sub = p.subagent ? t(' （サブエージェントから）', ' (from a subagent)') : ''
       // ★ A member on another PC (docs/TEAM.md §12): its PC is named (the answer is forwarded there)
       const where = typeof p.machine === 'string' ? ` @ ${oneLine(p.machine)}` : ''
-      const head = `${p.member}${where}  ${p.ref}  ${oneLine(p.tool)}${sub}  ${verdict}${codexNote ? ` ${codexNote}` : ''}${flags.length ? `\n  ${flags.join('\n  ')}` : ''}`
+      const head = `${oneLine(p.member)}${where}  ${oneLine(p.ref)}  ${oneLine(p.tool)}${sub}  ${verdict}${codexNote ? ` ${codexNote}` : ''}${flags.length ? `\n  ${flags.join('\n  ')}` : ''}`
       // ⚠️ Everything the member supplied stays inside the fence: the command, its directory, questions and options
-      const qs = (p.questions ?? []).map((qq, i) => `Q${i + 1}${qq.multiSelect ? ' (multi)' : ''}: ${qq.question}\n${qq.options.map((o, k) => `  ${k + 1}. ${o}`).join('\n')}`)
+      const qs = (Array.isArray(p.questions) ? p.questions : []).map((qq, i) => `Q${i + 1}${qq.multiSelect ? ' (multi)' : ''}: ${qq.question}\n${(Array.isArray(qq.options) ? qq.options : []).map((o, k) => `  ${k + 1}. ${o}`).join('\n')}`)
       const body = [p.summary, ...(p.cwd ? [`(cwd: ${p.cwd})`] : []), ...qs].join('\n')
       return [head, fence(`${p.member} ${t('の要求（データ）', 'request (data)')}`, body)].join('\n')
     })

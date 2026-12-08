@@ -173,7 +173,7 @@ test('★ every member turn report passes the member; reports cross PCs as repor
   const peer = code('./teamPeer.ts')
   assert.match(peer, /\.\.\.\(opts\.report \? \{ report: opts\.report \} : \{\}\)/)
   const route = code('./routes/teamPeer.ts')
-  assert.match(route, /tellLeader\(team, text, still, \{ waitForStopped: body\.waitForStopped === true, usage: report !== undefined \}\)/)
+  assert.match(route, /tellLeader\(team, fromPeerPC\(machine, text\), still, \{ waitForStopped: body\.waitForStopped === true, usage: report !== undefined \}\)/)
   // the guard: this team, and for a report, that member of the asking PC is still in it (codex r5)
   assert.match(route, /teamById\(team\.id\) === team && \(report === undefined \|\| \(team\.remote \?\? \[\]\)\.some\(\(m\) => m\.name === report && m\.peer === fp\)\)/)
   // Codex / agy reports: the same membership, not only the same team (codex r4)

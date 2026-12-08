@@ -86,6 +86,7 @@ test('★★ even when the mark is `keys`, `/` and `!` always get a frame (2026-
   assert.equal(perMessageNote('  /status あとで'), 'slash')
   assert.equal(perMessageNote('!ls'), 'bang')
   assert.equal(perMessageNote('ふつうの文'), null)
+  assert.equal(perMessageNote('exit'), 'exit')
   assert.equal(perMessageNote(''), null)
   // ★ `/` on line 2 is not a command to the CLI ⇒ no caution either (same rule as the agent)
   assert.equal(perMessageNote('これを見て\n/tmp のこと'), null)

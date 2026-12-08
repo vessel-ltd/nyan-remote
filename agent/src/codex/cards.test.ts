@@ -15,7 +15,7 @@ const row = {
   machine: 'pc-a',
   account: '.codex',
   project: 'proj',
-  sessionId: 'thread-1',
+  sessionId: 'codex-1111111111111111-thread-1',
   tool: 'codex',
 } as SessionSummary
 
@@ -48,7 +48,7 @@ test('the card: a Codex yes/no card for the thread, with the row identity and th
       machine: 'pc-a',
       account: '.codex',
       project: 'proj',
-      sessionId: 'thread-1',
+      sessionId: 'codex-1111111111111111-thread-1',
       toolName: 'Bash',
       tool: 'codex',
       summary: 'touch /home/user/x',
@@ -145,7 +145,7 @@ async function withAutoState(t: { after: (fn: () => Promise<void>) => void }): P
 test('★ auto-approve: while it is on for the thread, the approval is a yes without a card, a signal, or the command in the log', async (t) => {
   await withAutoState(t)
   const at = new Date(AT).getTime()
-  assert.equal((await setAutoApprove('thread-1', true, at)).ok, true)
+  assert.equal((await setAutoApprove('codex-1111111111111111-thread-1', true, at)).ok, true)
   const o = offering({ command: 'touch /home/user/secret-name' })
   assert.equal(listPending().length, 0, 'no card was raised')
   assert.equal(await o.decided, 'yes')
@@ -157,13 +157,13 @@ test('★ auto-approve: while it is on for the thread, the approval is a yes wit
 test('auto-approve: another thread\'s entry, or an expired one, does not pass — the card is shown', async (t) => {
   await withAutoState(t)
   const at = new Date(AT).getTime()
-  await setAutoApprove('thread-2', true, at)
+  await setAutoApprove('codex-1111111111111111-thread-2', true, at)
   const other = offering()
   assert.equal(listPending().length, 1)
   other.withdraw()
   assert.equal(await other.decided, undefined)
   // On for this thread, but long ago (the card's clock is AT; the longest duration is 24 h)
-  await setAutoApprove('thread-1', true, at - 25 * 3600 * 1000)
+  await setAutoApprove('codex-1111111111111111-thread-1', true, at - 25 * 3600 * 1000)
   const expired = offering()
   assert.equal(listPending().length, 1)
   expired.withdraw()

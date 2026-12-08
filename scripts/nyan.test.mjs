@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { cliShim, commandElsewhere, installCli, isOurs, removeCli } from './lib/cli.mjs'
-import { ACCOUNT_COMMANDS, afterPullArgv, cliLang, codexStatusLines, DISTRIBUTION_ORIGIN, helpDetail, helpText, main, PASSTHROUGH, pendingDecision, ROOT, restartArgv, updatePlan, versionOf, wantsHelp } from './nyan.mjs'
+import { ACCOUNT_COMMANDS, afterPullArgv, cliLang, codexStatusLines, DISTRIBUTION_ORIGIN, helpDetail, helpText, main, PASSTHROUGH, pendingDecision, ROOT, restartArgv, updatePlan, updateStateDir, versionOf, wantsHelp } from './nyan.mjs'
 import { setLang } from '../shared/i18n.ts'
 
 test('★★ update: installer machines always pass "the install location" to install.sh (machine C), starting from home', () => {
@@ -368,4 +368,57 @@ test('★ versionOf: "1.0.1 (abc1234)" from RELEASE or from a git tree, the hash
   writeFileSync(join(git, 'package.json'), JSON.stringify({ version: 'latest' }))
   assert.equal(versionOf(git, fakeGit), 'def5678', '⚠️ a malformed number is not shown')
   assert.equal(versionOf(git, () => ({ status: 128, stdout: '' })), 'unknown')
+})
+
+test('★★ update: the state directory comes from the service unit, not the shell (2026-12-08 security review)', async () => {
+  if (process.platform === 'darwin') return
+  const home = mkdtempSync(join(tmpdir(), 'nyan-sd-'))
+  const dir = join(home, '.config', 'systemd', 'user')
+  mkdirSync(dir, { recursive: true })
+  const unit = (extra) => `[Service]\nExecStart=/bin/bash /home/user/nyan-remote-app/scripts/agent-service.sh\n${extra}`
+  // ★ systemd cannot be asked here (⚠️ never the real systemctl: it would read this machine's service)
+  const noSystemd = () => undefined
+  const sd = (env, show = noSystemd) => updateStateDir(env, home, show, () => true)
+  writeFileSync(join(dir, 'nyan-remote.service'), unit('Environment=NYAN_REMOTE_STATE_DIR=/srv/nyan-state\n'))
+  assert.deepEqual(await sd({}), { dir: '/srv/nyan-state' }, 'a shell without the variable must not fall back to ~/.nyan-remote')
+  assert.deepEqual(await sd({ NYAN_REMOTE_STATE_DIR: '/other' }), { dir: '/srv/nyan-state' }, 'the running service wins')
+  writeFileSync(join(dir, 'nyan-remote.service'), unit('Environment=NYAN_REMOTE_STATE_DIR="/a b"\n'))
+  assert.ok((await sd({})).problem, 'an unreadable line stops the update')
+  assert.ok((await sd({ NYAN_REMOTE_STATE_DIR: '/a b' })).problem, 'round 3: a named path does not override what cannot be read')
+  // ★ round 2: a drop-in that sets it, or an EnvironmentFile, stops the update
+  writeFileSync(join(dir, 'nyan-remote.service'), unit(''))
+  mkdirSync(join(dir, 'nyan-remote.service.d'))
+  writeFileSync(join(dir, 'nyan-remote.service.d', 'x.conf'), '[Service]\nEnvironment=NYAN_REMOTE_STATE_DIR=/srv/x\n')
+  assert.ok((await sd({})).problem, '⚠️⚠️ a drop-in’s directory fell back to the default')
+  assert.ok((await sd({ NYAN_REMOTE_STATE_DIR: '/srv/other' })).problem, '⚠️⚠️ a named path was taken over the drop-in’s')
+  writeFileSync(join(dir, 'nyan-remote.service.d', 'x.conf'), '[Service]\nNice=5\n')
+  writeFileSync(join(dir, 'nyan-remote.service.d', 'y.conf.bak'), '[Service]\nEnvironmentFile=/etc/nyan.env\n')
+  assert.deepEqual(await sd({}), { dir: join(home, '.nyan-remote') }, 'a drop-in about something else, and a backup systemd ignores, are fine')
+  writeFileSync(join(dir, 'nyan-remote.service.d', 'x.conf'), '[Service]\nEnvironmentFile=-/etc/nyan.env\n')
+  assert.ok((await sd({})).problem, 'an EnvironmentFile in a drop-in')
+  const { rmSync } = await import('node:fs')
+  rmSync(join(dir, 'nyan-remote.service.d'), { recursive: true })
+  writeFileSync(join(dir, 'nyan-remote.service'), unit('EnvironmentFile=/etc/nyan.env\n'))
+  assert.ok((await sd({})).problem, 'an EnvironmentFile in the unit')
+  // ★★ round 3: when systemd answers, its merged view decides (drop-ins anywhere; the unit file is not read)
+  writeFileSync(join(dir, 'nyan-remote.service'), unit('Environment=NYAN_REMOTE_STATE_DIR=/srv/file\n'))
+  const show = (text) => () => text
+  assert.deepEqual(await sd({}, show('Environment=AGENT_NODE=/n NYAN_REMOTE_STATE_DIR=/srv/merged\n')), { dir: '/srv/merged' })
+  assert.deepEqual(await sd({}, show('Environment=NYAN_REMOTE_STATE_DIR=/srv/a NYAN_REMOTE_STATE_DIR=/srv/b\n')), { dir: '/srv/b' }, 'the last one wins')
+  assert.deepEqual(await sd({}, show('Environment=AGENT_NODE=/n\n')), { dir: join(home, '.nyan-remote') })
+  assert.ok((await sd({}, show('Environment=\nEnvironmentFiles=/etc/nyan.env (ignore_errors=no)\n'))).problem, 'an EnvironmentFile')
+  assert.ok((await sd({}, show('Environment="NYAN_REMOTE_STATE_DIR=/a b"\n'))).problem, 'a quoted value')
+  assert.ok((await sd({}, show('Environment=NYAN_REMOTE_STATE_DIR=/srv/a "NYAN_REMOTE_STATE_DIR=/a b"\n'))).problem, 'quoted next to plain')
+  // round 4: systemctl quotes a whole assignment holding `&`; edits not loaded; UnsetEnvironment
+  assert.deepEqual(await sd({}, show('Environment="NYAN_REMOTE_STATE_DIR=/srv/R&D/nyan" AGENT_NODE=/n\n')), { dir: '/srv/R&D/nyan' })
+  assert.ok((await sd({}, show('NeedDaemonReload=yes\nEnvironment=NYAN_REMOTE_STATE_DIR=/srv/a\n'))).problem, 'edits not loaded')
+  assert.ok((await sd({}, show('Environment=NYAN_REMOTE_STATE_DIR=/srv/a\nUnsetEnvironment=NYAN_REMOTE_STATE_DIR\n'))).problem, 'unset')
+  assert.deepEqual(await sd({}, show('NeedDaemonReload=no\nEnvironment=NYAN_REMOTE_STATE_DIR=/srv/a\nUnsetEnvironment=\n')), { dir: '/srv/a' })
+  // ★★ round 4: with our service installed, the directory must hold the agent's config.json (a path read wrong stops)
+  const used = []
+  const r = await updateStateDir({}, home, show('Environment=NYAN_REMOTE_STATE_DIR=/home/user/my\n'), (d) => (used.push(d), false))
+  assert.ok(r.problem && /config\.json/.test(r.problem), 'a directory this agent never used')
+  assert.deepEqual(used, ['/home/user/my'])
+  const none = mkdtempSync(join(tmpdir(), 'nyan-sd-'))
+  assert.deepEqual(await updateStateDir({}, none, () => assert.fail('asked systemd without our unit'), () => assert.fail('no service: nothing to compare')), { dir: join(none, '.nyan-remote') })
 })

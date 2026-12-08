@@ -16,6 +16,7 @@
 //      forwarded before `opened` / a room that lost its ticket keeps carrying phones that never claimed the free tier
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
   ECDH_PARAMS,
@@ -42,6 +43,7 @@ import {
   FREE_ROOM_DEVICES,
   HELD_MAX_BYTES,
   MAX_DEVICES,
+  MAX_LISTED,
   MAX_PENDING_AGENTS,
   PROOF_DEADLINE_MS,
   Room,
@@ -331,17 +333,33 @@ test('★★ waiting-for-proof has a deadline (② high #1: 4 wires cannot squat
   const key = toBase64Url(await exportPublicKey(pair.publicKey))
   const squatters: Fake[] = []
   for (let i = 0; i < MAX_PENDING_AGENTS; i++) squatters.push(await pendingAgent(r, key))
-  // ⚠️ Hits the limit (correct so far)
-  assert.equal(r.room.admitAgent().ok, false)
+  assert.ok(squatters.every((s) => s.closed === undefined))
 
-  // ★★ Collected after the deadline (⚠️⚠️ otherwise the real one can never connect)
+  // ★★ Collected after the deadline (⚠️⚠️ otherwise they would hold the places)
   r.advance(PROOF_DEADLINE_MS + 1)
   const admit = r.room.admitAgent()
   assert.equal(admit.ok, true, '⚠️⚠️ expired waiting-for-proof wires were not collected')
-  for (const s of squatters) assert.equal(s.closed?.code, CLOSE.badProof, 'a squatter remains')
+  for (const s of squatters) assert.deepEqual(s.closed, { code: CLOSE.badProof, reason: REASON.noProof }, 'a squatter remains')
   // ★ Afterwards the real one connects
   await becomeAgent(r, pair)
   assert.equal(r.room.admitDevice().ok, true)
+})
+
+test('★★ M3 (security review 2026-12-08): squatters holding every pending place cannot lock the real agent out', async () => {
+  const r = rig()
+  const pair = await generateDeviceKey()
+  const key = toBase64Url(await exportPublicKey(pair.publicKey))
+  const squatters: Fake[] = []
+  for (let i = 0; i < MAX_PENDING_AGENTS; i++) {
+    squatters.push(await pendingAgent(r, key))
+    r.advance(1)
+  }
+  // ⚠️⚠️ Before the deadline, with every place held: the real agent still gets in (the oldest squatter makes room)
+  assert.equal(r.room.admitAgent().ok, true, '⚠️⚠️ the real agent was refused while squatters held the pending places')
+  assert.deepEqual(squatters[0]!.closed, { code: CLOSE.badProof, reason: REASON.displaced })
+  assert.ok(squatters.slice(1).every((s) => s.closed === undefined), 'more than one was evicted')
+  await becomeAgent(r, pair)
+  assert.equal(r.room.admitDevice().ok, true, '⚠️⚠️ the real agent did not become the agent')
 })
 
 test('★★ a proof past the deadline does not pass (③)', async () => {
@@ -1795,14 +1813,21 @@ test('★★ the pending-agent limit holds while challenges are still being made
   const starts: Promise<void>[] = []
   let admitted = 0
   // ⚠️ Accept + start without awaiting, like concurrent upgrades in the Durable Object (its input gate does not cover crypto awaits)
+  const wires: Fake[] = []
   for (let i = 0; i < MAX_PENDING_AGENTS * 3; i++) {
     if (!r.room.admitAgent().ok) continue
     admitted += 1
-    starts.push(r.room.startAgent(r.open('agent'), key, HOST))
+    const w = r.open('agent')
+    wires.push(w)
+    starts.push(r.room.startAgent(w, key, HOST))
   }
-  assert.equal(admitted, MAX_PENDING_AGENTS, '⚠️⚠️ more agent wires were admitted than the pending limit while challenges were awaited')
+  // ★ Every one is admitted (M3: the oldest is evicted, never a refusal), but no more than the limit stay open
+  assert.equal(admitted, MAX_PENDING_AGENTS * 3)
+  assert.equal(wires.filter((w) => w.closed === undefined).length, MAX_PENDING_AGENTS, '⚠️⚠️ more agent wires stayed open than the pending limit while challenges were awaited')
   release()
   await Promise.all(starts)
+  // ⚠️ An evicted wire got no challenge
+  for (const w of wires) if (w.closed !== undefined) assert.equal(w.sent.length, 0, '⚠️ a challenge was sent on an evicted wire')
   // ★ The reserved wires got their challenge; a reservation left past the deadline is swept like a pending proof
   r.advance(PROOF_DEADLINE_MS + 1)
   assert.equal(r.room.admitAgent().ok, true, 'expired wires were not swept')
@@ -1882,10 +1907,13 @@ test('★ a reserved agent wire keeps its place until the proof deadline (not sw
     void r.room.startAgent(w, key, HOST)
   }
   r.advance(PROOF_DEADLINE_MS - 1)
-  assert.equal(r.room.admitAgent().ok, false, '⚠️ reservations were swept before the deadline')
-  assert.ok(wires.every((w) => w.closed === undefined), '⚠️ a reserved wire was closed before the deadline')
+  // ★ One place is made for the newcomer (the oldest is displaced), the others are not swept early
+  assert.equal(r.room.admitAgent().ok, true)
+  assert.deepEqual(wires[0]!.closed, { code: CLOSE.badProof, reason: REASON.displaced })
+  assert.ok(wires.slice(1).every((w) => w.closed === undefined), '⚠️ reservations were swept before the deadline')
   r.advance(1)
-  assert.equal(r.room.admitAgent().ok, true, 'reservations were not swept at the deadline')
+  assert.equal(r.room.admitAgent().ok, true)
+  assert.ok(wires.slice(1).every((w) => w.closed?.reason === REASON.noProof), 'reservations were not swept at the deadline')
 })
 
 // ─── ★★★ v2: proofs bound to the relay host and the room (2026-11-10 / security check) ─────────────────────
@@ -2291,4 +2319,20 @@ test('★★ the room switching Plus accounts while a full room checks a PC: che
   assert.equal(line.socket.closed, undefined, `⚠️⚠️ refused: ${line.socket.closed?.reason ?? ''}`)
   assert.equal(line.socket.tag()?.peer, 'acct_other_03')
   assert.equal(r.machineChecks(), 2)
+})
+
+// ─── ★★ L2 (security review 2026-12-08): wires that never answer a close cannot grow the room's list without bound ──────
+
+test('★★ L2: the listed-wire cap sits far above real use and is checked in worker.ts before admission', () => {
+  // ★ Room for every real phone, pending phone and a team's PCs (several times over), and for an agent and its pending wires
+  assert.ok(MAX_LISTED.device >= 4 * (MAX_DEVICES + MAX_PENDING_DEVICES), 'the phone cap could refuse real phones')
+  assert.ok(MAX_LISTED.agent >= 4 * (1 + MAX_PENDING_AGENTS), 'the agent cap could refuse a real agent')
+  // ⚠️ `worker.ts` is not run by `npm test`: check the wiring on code lines only
+  const src = readFileSync(new URL('./worker.ts', import.meta.url), 'utf8')
+    .split('\n')
+    .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
+    .join('\n')
+  const cap = src.indexOf('if (this.ctx.getWebSockets(side).length >= MAX_LISTED[side]) return new Response(REASON_LISTED_FULL, { status: 503 })')
+  const admit = src.indexOf("const admit = side === 'agent' ? this.#room.admitAgent()")
+  assert.ok(cap > 0 && admit > cap, '⚠️⚠️ the listed-wire cap is missing or comes after admission (admission evicts and accepts)')
 })

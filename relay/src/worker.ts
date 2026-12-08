@@ -21,7 +21,7 @@ import { DurableObject } from 'cloudflare:workers'
 import { ECDH_PARAMS, fromBase64Url, type Jwk } from '../../shared/crypto.ts'
 import { RELAY_PING, RELAY_PONG, RELAY_V } from '../../shared/relayFrame.ts'
 import { relayBinding } from '../../shared/relayAuth.ts'
-import { CHALLENGE_NONCE_BYTES, KEY_RE, Room, type ClaimResult, type PhoneClaimResult, type RoomSocket, type Tag } from './room.ts'
+import { CHALLENGE_NONCE_BYTES, KEY_RE, MAX_LISTED, REASON_LISTED_FULL, Room, type ClaimResult, type PhoneClaimResult, type RoomSocket, type Tag } from './room.ts'
 import { importLicensePublicKey, LICENSE_PUBLIC_KEY, verifyLicense, type LicenseCheck } from '../../shared/license.ts'
 import { claimMachine, isMachineInUse, ledgerSweepAt, pruneLedger, readLedger, releaseCredential, type Ledger } from './ledger.ts'
 import { claimRoom, phoneSweepAt, prunePhoneLedger, readPhoneLedger } from './phoneLedger.ts'
@@ -249,6 +249,8 @@ export class Rendezvous extends DurableObject<Env> {
     const side = url.pathname.endsWith('/agent') ? 'agent' : 'device'
     // ★ `k=1` = a team line asks to be counted as one of this account's PCs, not a phone (2026-12-03 / `room.ts` `#tryPeer`)
     const peer = url.searchParams.get('k') === '1'
+    // ★★ Before anything is accepted or evicted: a room whose list is full of wires that never answered a close takes no more (L2)
+    if (this.ctx.getWebSockets(side).length >= MAX_LISTED[side]) return new Response(REASON_LISTED_FULL, { status: 503 })
     const admit = side === 'agent' ? this.#room.admitAgent() : this.#room.admitDevice(peer)
     if (!admit.ok) {
       // ★ A refusal the phone should read (the device limit): accept, then close with the code and reason (2026-12-01).

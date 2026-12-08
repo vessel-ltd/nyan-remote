@@ -2,7 +2,7 @@
   "name": "nyan-remote",
   "license": "MIT",
   "author": "Vessel Ltd.",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": true,
   "type": "module",
   "workspaces": [

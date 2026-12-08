@@ -4,6 +4,7 @@
 //    Measured: other tailnet devices cannot reach WSL's ports (the Hyper-V firewall blocks them).
 //    Do not open the port. Opening it creates an unauthenticated entry point (§4.2.1).
 
+import { fingerprint, fromBase64Url } from '../../shared/crypto.ts'
 import { recordLimitStop, SAMPLE_MS, usageHistory } from './usageHistory.ts'
 import { usage } from './routes/usage.ts'
 import { startAgyWatch } from './agy/watch.ts'
@@ -25,7 +26,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { hostAllowed } from './hostCheck.ts'
 import { watchServe } from './tailscale.ts'
 import { devMode } from './auth.ts'
-import { autoApproveFor, autoApproveList, endCodexAutoApproveOutside, endSessionAutoApprove, loadAutoApprove, setAutoApproveExpiryHandler } from './autoApprove.ts'
+import { autoApproveFor, autoApproveList, endAutoApproveOwnerGone, endAutoApproveProcessGone, endCodexAutoApproveOutside, endSessionAutoApprove, loadAutoApprove, setAutoApproveExpiryHandler } from './autoApprove.ts'
 import { discoverConfigDirs } from './claude/configDirs.ts'
 import { seedHookState } from './claude/hookState.ts'
 import { startSessionWatch } from './claude/sessionWatch.ts'
@@ -92,6 +93,9 @@ async function main(): Promise<void> {
   //   ⚠️⚠️ The purpose of this layer is to remove "it broke, so treat it as first launch and reopen pairing"
   //      (ARCHITECTURE §14.1.2.5). ⇒ **Do not go back to falling back to defaults.**
   await loadDevices()
+  // ★★ A grant turned on by a phone that is not registered now ends before anything can pass by it (round 2 of the
+  //   2026-12-08 review: a revocation whose clean-up could not be written left it in the file)
+  await endAutoApproveOwnerless().catch(() => undefined)
 
   // ★★ The agent's own static key (③ / deviceKey.ts). Created if missing.
   //   ⚠️⚠️ **Never recreate it when broken** (recreating changes the public key in the QR, and
@@ -428,6 +432,18 @@ async function main(): Promise<void> {
   setInterval(() => {
     if (!teamSocketUp()) void sweepTeamsNow().catch(() => undefined)
   }, 30_000).unref()
+  // ★★ Auto-approve of Claude sessions that ended while we were not listening (2026-12-08 security review):
+  //   their SessionEnd went nowhere. A grant bound to the Claude process stops passing once that process is gone
+  //   (`shouldAutoApprove`); this takes it off the phone and out of the file. Once soon after start, then every minute.
+  const reconcileAutoApprove = async (): Promise<void> => {
+    await endAutoApproveOwnerless()
+    const r = await endAutoApproveProcessGone()
+    if (r.ended.length > 0) broadcast({ type: 'sessions-changed', at: new Date().toISOString() })
+    for (const id of r.ended) console.log(t(`[auto-approve] 終わったセッションの自動承認を切りました: ${id.slice(0, 8)}`, `[auto-approve] Turned off for a session that has ended: ${id.slice(0, 8)}`))
+    if (r.failed) console.warn(t(`[auto-approve] 保存に失敗: ${r.failed}`, `[auto-approve] Could not save: ${r.failed}`))
+  }
+  setTimeout(() => void reconcileAutoApprove().catch(() => undefined), 10_000).unref()
+  setInterval(() => void reconcileAutoApprove().catch(() => undefined), 60_000).unref()
   server.listen(cfg.port, cfg.host, () => {
     console.log(`[agent] nyan-team ${agentVersion()} (${agentBuild()?.commit ?? '?'}) on ${machineName()}`)
     const badName = machineNameProblem(config().machineName)
@@ -522,3 +538,14 @@ main().catch((err: unknown) => {
   console.error(t('[agent] 起動に失敗しました:', '[agent] Failed to start:'), err)
   process.exit(1)
 })
+
+/** ★ End the auto-approve turned on by phones that are not registered now (not while the device list is broken) */
+async function endAutoApproveOwnerless(): Promise<void> {
+  if (devicesBroken()) return
+  const asOf = Date.now()
+  const registered = new Set(await Promise.all(listDevices().map((d) => fingerprint(fromBase64Url(d.key)))))
+  const r = await endAutoApproveOwnerGone(registered, asOf)
+  if (r.ended.length > 0) broadcast({ type: 'sessions-changed', at: new Date().toISOString() })
+  for (const id of r.ended) console.log(t(`[auto-approve] 失効した端末の自動承認を切りました: ${id.slice(0, 8)}`, `[auto-approve] Turned off what a revoked phone turned on: ${id.slice(0, 8)}`))
+  if (r.failed) console.warn(t(`[auto-approve] 保存に失敗: ${r.failed}`, `[auto-approve] Could not save: ${r.failed}`))
+}

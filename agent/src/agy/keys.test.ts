@@ -2580,7 +2580,7 @@ test('★★ send: a draft in the PC’s box starting like a command ("/", "!", 
   // with subagents running too
   l.setState({ subagents: [{ name: 'self', role: 'run', status: 'running' }] })
   withScreenPane(l, () => ['  hi', RULE60, '> /', RULE60, '? for shortcuts'].join('\n'))
-  assert.equal((await sendToAgy(A, 'exit', l.deps)).reason, 'draft')
+  assert.equal((await sendToAgy(A, 'go on', l.deps)).reason, 'draft')
   await settle()
   assert.equal(l.got.join(''), '')
   // an ordinary draft is joined as before (as for Claude)

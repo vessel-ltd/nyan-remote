@@ -134,6 +134,12 @@ test('parseRoute: sessionId is URL-decoded', () => {
   assert.deepEqual(parseRoute('#/s/a%40b'), { kind: 'session', id: 'a@b' })
 })
 
+test('parseRoute: a broken escape falls back to the list instead of throwing (hostile hash)', () => {
+  for (const h of ['#/s/%', '#/s/%E0%A4%A', '#/s/a%zz']) {
+    assert.deepEqual(parseRoute(h), { kind: 'list' }, h)
+  }
+})
+
 test('needsListBelow: not laid only when entered from the list', () => {
   assert.equal(needsListBelow(undefined, 'session'), true, 'opened directly from a notification')
   assert.equal(needsListBelow('session', 'session'), true, 'moved to another thread via a notification')

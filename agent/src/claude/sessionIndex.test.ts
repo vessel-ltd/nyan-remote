@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
+  liveClaudeProcess,
   indexDirFailure,
   shouldTrustIndex,
   invalidateLiveSessions,
@@ -501,4 +502,28 @@ test('★★ the sending paths (findTarget / findPane) use the non-caching one (
 test('★★ on Linux the non-caching one gives the same answer (reads `/proc` directly)', async () => {
   const { aliveProcStartFreshSync, aliveProcStartSync } = await import('./sessionIndex.ts')
   assert.equal(aliveProcStartFreshSync(process.pid), aliveProcStartSync(process.pid))
+})
+
+test('★★ liveClaudeProcess: the running process of a session, with a start time read now (2026-12-08 review, round 1)', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'nyan-live-'))
+  const a = join(base, 'a')
+  const b = join(base, 'b')
+  await mkdir(join(a, 'sessions'), { recursive: true })
+  await mkdir(join(b, 'sessions'), { recursive: true })
+  await writeFile(join(a, 'sessions', '101.json'), JSON.stringify({ pid: 101, sessionId: 's1', procStart: '500', startedAt: 1 }))
+  await writeFile(join(a, 'sessions', '102.json'), JSON.stringify({ pid: 102, sessionId: 's2' }))
+  await writeFile(join(b, 'sessions', '103.json'), JSON.stringify({ pid: 103, sessionId: 's1', procStart: '900', startedAt: 2 }))
+  await writeFile(join(b, 'sessions', '104.json'), '{"pid": 1')
+  const starts: Record<number, string | null | undefined> = { 101: '500', 102: undefined, 103: '777' }
+  const alive = (pid: number): string | null | undefined => (pid in starts ? starts[pid] : null)
+  const dirs = [{ dir: a, account: '.a' }, { dir: b, account: '.b' }] as unknown as Parameters<typeof liveClaudeProcess>[0]
+  // 103 is a reused pid (another start time): not it; 101 is
+  assert.deepEqual(await liveClaudeProcess(dirs, 's1', alive), { pid: 101, procStart: '500' })
+  // a start time that cannot be read now: nothing bound
+  assert.equal(await liveClaudeProcess(dirs, 's2', alive), undefined)
+  assert.equal(await liveClaudeProcess(dirs, 'nope', alive), undefined)
+  // ⚠️ round 2: an entry without its start time, whose pid is alive (maybe reused): nothing bound
+  await writeFile(join(a, 'sessions', '105.json'), JSON.stringify({ pid: 105, sessionId: 's3' }))
+  starts[105] = '42'
+  assert.equal(await liveClaudeProcess(dirs, 's3', alive), undefined)
 })

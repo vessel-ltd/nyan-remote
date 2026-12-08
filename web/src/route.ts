@@ -25,11 +25,20 @@
 export type RouteKind = 'list' | 'session' | 'endpoints'
 export type Route = { kind: 'list' } | { kind: 'session'; id: string } | { kind: 'endpoints' }
 
-/** `#/s/<sessionId>` is a thread (notification taps land here too), `#/agents` is endpoint management */
+/**
+ * `#/s/<sessionId>` is a thread (notification taps land here too), `#/agents` is endpoint management.
+ * ⚠️ The hash is hostile input (a transcript link or a push can set it): never throw.
+ *    A broken escape (`#/s/%`) threw during render and blanked the app (security review 2026-12-08).
+ */
 export function parseRoute(hash: string): Route {
   if (hash.startsWith('#/agents')) return { kind: 'endpoints' }
   const m = /^#\/s\/([^/?]+)/.exec(hash)
-  return m ? { kind: 'session', id: decodeURIComponent(m[1]!) } : { kind: 'list' }
+  if (!m) return { kind: 'list' }
+  try {
+    return { kind: 'session', id: decodeURIComponent(m[1]!) }
+  } catch {
+    return { kind: 'list' }
+  }
 }
 
 /** Marker attached to history entries. If present, we know "there's a list below" */

@@ -63,6 +63,7 @@ export function resetPeersForTest(): void {
   for (const fp of [...links.keys()]) closePeerLink(fp)
   grants.clear()
   invites.clear()
+  setUpBy.clear()
   sendForTest = undefined
   lineForTest = undefined
 }
@@ -213,9 +214,54 @@ export interface Invite {
   until: number
   /** Who invited (the journal) */
   by: string
+  /** ★ The phone that invited (its full key fingerprint): revoking it cancels the invite and ends what it led to */
+  device?: string
+  /**
+   * ★★ Whether that phone is still registered (`requestStillAuthorized` on its request): checked when the join takes
+   *    effect, since a claimed invite is no longer in `invites` for a revocation to cancel (round 1)
+   */
+  stillAllowed?: () => boolean
 }
 
 const invites = new Map<string, Invite>()
+
+/**
+ * ★★ Which phone set up each cross-PC member (2026-12-08 security review). A phone admits another PC's key on its own
+ *    (`/peer-invite`, adding members from another PC), so revoking that phone must end what it admitted: before, the
+ *    other PC kept sending instructions, reading output and answering delegated approvals after the revocation.
+ *    Keys: `hosted:<team>/<member>` (B: a member hosted for a lead PC) and `remote:<team>/<member>` (A: a member on
+ *    another PC). ⚠️ Per member, one owner (round 1: per link, revoking phone A also ended members phone B added later).
+ *    Member names are never reused within a team (`nextName`), so an entry left after its member went matches nothing.
+ *    Memory only, like the grants themselves.
+ */
+const setUpBy = new Map<string, string>()
+
+export function noteSetUpBy(what: string, device: string | undefined): void {
+  if (device) setUpBy.set(what, device)
+  else setUpBy.delete(what)
+}
+
+/** ★ What one phone set up (and forget it): the caller ends each */
+export function takeSetUpBy(device: string): string[] {
+  const out: string[] = []
+  for (const [what, by] of setUpBy) {
+    if (by !== device) continue
+    out.push(what)
+    setUpBy.delete(what)
+  }
+  return out
+}
+
+/** ★ Cancel the invites a phone made (their grants go with them) */
+export function cancelInvitesBy(device: string): number {
+  let n = 0
+  for (const inv of [...invites.values()]) {
+    if (inv.device !== device) continue
+    cancelInvite(inv.id)
+    n++
+  }
+  return n
+}
 
 export function addInvite(i: Omit<Invite, 'id' | 'until'>, now = Date.now()): Invite {
   dropExpiredInvites(now)

@@ -94,6 +94,21 @@ export const PROOF_DEADLINE_MS = 10_000
 /** ⚠️ Limit on tickets checked against the ledger at the same time (the agent sends one at a time = normally 1) */
 export const MAX_CLAIMS_IN_FLIGHT = 8
 
+/**
+ * ★★ Wires listed per side at most, open or closed (security review 2026-12-08, L2 / checked in `worker.ts` before the upgrade).
+ *
+ * ⚠️ A wire the relay closed stays in `getWebSockets()` until its peer answers the close, and a dialer can simply never answer.
+ *    Nothing else counted those (`#devices()` / `#pending()` skip closed ones), so the list, and the work every message does over
+ *    it, grew with each dial (one more Durable Object bill per message). ⇒ Past this many, the next dial is a plain 503.
+ * ⚠️ Far above anything real (phones: `MAX_DEVICES` + `MAX_PENDING_DEVICES` + a team's PCs; agents: one + `MAX_PENDING_AGENTS`),
+ *    so only a room already under such a flood refuses. It does not make that flood harmless; it keeps it from growing.
+ * ⚠️⚠️ The cap is also a way to lock the room (round 1: every listed wire counts, closing ones too, and they stay until
+ *    their peer answers). ⇒ High enough that it takes hundreds of connections held open on purpose: the general
+ *    connection flood this relay leaves to Cloudflare (CLAUDE.md). A few squatters are handled by eviction (`admitAgent`).
+ */
+export const MAX_LISTED: Readonly<Record<'agent' | 'device', number>> = { agent: 256, device: 512 }
+export const REASON_LISTED_FULL = 'Too many connections to this room; try again later / この部屋への接続が多すぎます。あとでやり直してください'
+
 /** Upper bound of the connection number (4 bytes, same as `shared/relayFrame.ts`) */
 const MAX_CONN_ID = 0xffffffff
 
@@ -133,7 +148,6 @@ export const CLOSE = {
  */
 export const REASON = {
   noProof: 'No proof received / 証明が来ませんでした',
-  tooManyPending: 'Too many pending proofs / 証明待ちが多すぎます',
   noAgent: 'Agent not connected / agent が繋がっていません',
   // ⚠️ Right at the limit (118 bytes). Do not lengthen the English
   notAdmitted: 'Not accepted by the agent / agent が認めませんでした（登録されていない端末かもしれません）',
@@ -569,8 +583,16 @@ export class Room {
   admitAgent(): Admit {
     // ⚠️⚠️ Collect expired ones first (without this, 4 wires could squat silently)
     this.#sweepPending()
-    if (this.#pending().length >= MAX_PENDING_AGENTS) {
-      return { ok: false, status: 429, text: REASON.tooManyPending }
+    // ★★ Full: evict the oldest unproven wire instead of refusing (security review 2026-12-08, M3).
+    //   ⚠️⚠️ The key is public (QR / URL), so refusing let anyone keep 4 silent wires open, renew them every 15 seconds and lock
+    //      the real agent out for good. Evicting means a squatter must out-race the real agent's proof (one round trip) on
+    //      every attempt, the same rule as unadmitted phones (`admitDevice`). ⚠️ Marked first (`#drop`): a challenge still
+    //      being made sees `retired` and sends nothing.
+    const pending = this.#pending()
+    if (pending.length >= MAX_PENDING_AGENTS) {
+      const until = (s: RoomSocket): number => s.tag()?.pending?.until ?? s.tag()?.reserving?.until ?? 0
+      pending.sort((a, b) => until(a) - until(b))
+      for (const s of pending.slice(0, pending.length - MAX_PENDING_AGENTS + 1)) this.#drop(s, REASON.displaced, CLOSE.badProof)
     }
     return { ok: true }
   }

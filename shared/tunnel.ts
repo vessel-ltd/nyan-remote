@@ -223,7 +223,19 @@ function readPath(path: unknown): { ok: true; path: string } | { ok: false; reas
   // ★★ **Return the re-parsed value** (= exactly what the agent gets from `new URL`).
   //   ⇒ "the checked value" and "the executed value" become **the same** (generalisation of high #1 of 2026-09-08).
   //   ⚠️ Returning the original string would give two interpretations differing by percent-encoding or `/a/../b`.
-  return { ok: true, path: `${url.pathname}${url.search}` }
+  // ★★ 2026-12-08 security review: one parse is not a fixed point. `/.//evil/x` resolves to pathname `//evil/x`,
+  //   which the agent parses again as host=evil, pathname=/x. ⇒ require that parsing the result gives the result back.
+  const out = `${url.pathname}${url.search}`
+  let again: URL
+  try {
+    again = new URL(out, TUNNEL_ORIGIN)
+  } catch {
+    return { ok: false, reason: t('経路として読めません', 'Cannot parse path') }
+  }
+  if (again.origin !== TUNNEL_ORIGIN || `${again.pathname}${again.search}` !== out) {
+    return { ok: false, reason: t('経路が別の宛先になります', 'Path resolves to a different destination') }
+  }
+  return { ok: true, path: out }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

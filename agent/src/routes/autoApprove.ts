@@ -14,11 +14,14 @@ import { broadcast } from '../events.ts'
 import { withPendingPerms } from '../permission.ts'
 import { sendToAll } from '../push.ts'
 import { threadUrl } from '../pushUrl.ts'
-import { actorOf } from '../auth.ts'
+import { actorOf, requestStillAuthorized } from '../auth.ts'
 import { HttpError, readJsonBody, type Ctx } from '../router.ts'
 import { t } from '../../../shared/i18n.ts'
 import { machineName } from '../machine.ts'
-import { shortSessionId } from '../codex/ids.ts'
+import { isCodexSessionId, shortSessionId } from '../codex/ids.ts'
+import { config } from '../config.ts'
+import { discoverConfigDirs } from '../claude/configDirs.ts'
+import { liveClaudeProcess } from '../claude/sessionIndex.ts'
 import { AGY_PREFIX, conversationOf } from '../agy/sessions.ts'
 import { defaultAgyKeysDeps, findAgyTarget, type AgyKeysDeps, type AgyTargetFailure } from '../agy/keys.ts'
 import { setAgyGrantOwner } from '../agy/grants.ts'
@@ -38,6 +41,14 @@ const AGY_AUTO_REFUSAL: Record<AgyTargetFailure, () => string> = {
     ),
   broken: () => t('この agy への入口が壊れています。agy を起こし直してください。', 'The way into this agy is broken. Start agy again.'),
   unverified: () => t('この agy を確かめられませんでした。少し待ってからもう一度押してください。', 'Could not verify this agy. Wait a moment and press it again.'),
+}
+
+/** ★ Finds the running Claude process of a session (replaceable in tests: the route tests load no config) */
+type ClaudeProcLookup = (sessionId: string) => Promise<{ pid: number; procStart: string } | undefined>
+const defaultClaudeProcLookup: ClaudeProcLookup = async (id) => liveClaudeProcess(await discoverConfigDirs(config().configDirs), id)
+let claudeProcLookup = defaultClaudeProcLookup
+export function setClaudeProcLookupForTest(f?: ClaudeProcLookup): void {
+  claudeProcLookup = f ?? defaultClaudeProcLookup
 }
 
 interface Body {
@@ -83,8 +94,25 @@ export async function sessionAutoApprove(ctx: Ctx, agyDeps: () => AgyKeysDeps = 
     // ★ The consent is for this agy process (`grants.ts`), bound the moment the grant takes effect
     installed = () => setAgyGrantOwner(target.conversationId, { pid: target.pid, startedAt: target.pane.startedAt })
   }
+  // ★★ A Claude session: bound to its running process (round 1 of the 2026-12-08 review): a resumed session, or one whose
+  //    SessionEnd never arrived, does not inherit it. ⚠️⚠️ Not found ⇒ refused (round 2: an unbound grant would pass for
+  //    whatever process takes the session id later; `shouldAutoApprove` passes no Claude grant without one)
+  let proc: { pid: number; procStart: string } | undefined
+  if (body.on && !sessionId.startsWith(AGY_PREFIX) && !isCodexSessionId(sessionId)) {
+    const ticket = autoApproveChanges(sessionId)
+    proc = await claudeProcLookup(sessionId)
+    if (!proc) {
+      throw new HttpError(409, t('このセッションの Claude が動いているのを確かめられませんでした。少し待ってから、もう一度押してください。', 'Could not find this session’s Claude running. Wait a moment and press it again.'))
+    }
+    // ⚠️ Another toggle came while the process was looked up: this older "on" must not undo it
+    if (autoApproveChanges(sessionId) !== ticket) {
+      throw new HttpError(409, t('自動承認の状態が変わりました。画面を確かめてから、もう一度押してください。', 'Auto-approve changed meanwhile. Check the screen and press it again.'))
+    }
+  }
   // ★ Who asked goes to the journal (a toggle that lets any command run must be traceable to a phone)
-  const res = await setAutoApprove(sessionId, body.on, Date.now(), duration, actorOf(ctx.identity), installed)
+  // ★ The phone is kept on the entry: revoking it turns this off (2026-12-08 security review)
+  const device = ctx.identity.via === 'device' ? ctx.identity.deviceId : undefined
+  const res = await setAutoApprove(sessionId, body.on, Date.now(), duration, actorOf(ctx.identity), installed, device, () => requestStillAuthorized(ctx.req), proc)
   // ★ The list's marker (`SessionSummary.autoApprove`) changes, so announce it
   broadcast({ type: 'sessions-changed', at: new Date().toISOString() })
   if (!res.ok) return { ok: false, reason: res.reason, saved: res.saved }

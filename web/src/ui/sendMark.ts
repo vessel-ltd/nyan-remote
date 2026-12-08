@@ -71,7 +71,7 @@ export const KEYS_REASON_TEXT: Record<KeysUnavailable, string> = {
  * ★ The UI blocking it also protects agents that have not been updated yet (the app updates first).
  * ⚠️ The **authority** is the agent (`sanitizeForKeys`). Both use `looksLikeCommand` in shared, so they agree.
  */
-export type PerMessageNote = 'slash' | 'bang' | null
+export type PerMessageNote = 'slash' | 'bang' | 'exit' | null
 
 /**
  * ★★ The decision is **`looksLikeCommand` in `shared/types.ts`** (one function shared with the agent).
@@ -84,6 +84,7 @@ export function perMessageNote(text: string): PerMessageNote {
   const kind = looksLikeCommand(text)
   if (kind === '/') return 'slash'
   if (kind === '!') return 'bang'
+  if (kind === 'exit') return 'exit'
   return null
 }
 

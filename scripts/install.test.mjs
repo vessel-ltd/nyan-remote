@@ -389,8 +389,16 @@ test('★★ an update keeps only the most recent backup (㉔ 2026-09-23) and re
     const tree = (d, withIndex = true) => {
       mkdirSync(join(d, 'agent', 'src'), { recursive: true })
       if (withIndex) writeFileSync(join(d, 'agent', 'src', 'index.ts'), '')
+      if (withIndex) writeFileSync(join(d, 'RELEASE'), 'abc1234\n')
     }
     tree(home)
+    // ★ 2026-12-08 security review: look-alikes the user may keep on purpose (never removed)
+    tree(`${home}.old-2026-my-fork`)
+    tree(`${home}.old-1`)
+    tree(`${home}.old-20260808-000000`)
+    mkdirSync(join(`${home}.old-20260808-000000`, '.git'))
+    tree(`${home}.old-20260909-000000`)
+    rmSync(join(`${home}.old-20260909-000000`, 'RELEASE'))
     tree(`${home}.old-20260101-000000`)
     tree(`${home}.old-20260202-000000`)
     tree(`${home}.old-20260303-000000`, false)
@@ -407,6 +415,10 @@ test('★★ an update keeps only the most recent backup (㉔ 2026-09-23) and re
     assert.equal(existsSync(home), true, '⚠️⚠️ removed the current tree')
     assert.equal(existsSync(`${home}.old-20260303-000000`), true, '⚠️ removed something that does not look like a nyan-remote tree')
     assert.equal(existsSync(`${home}.old-junk`), true, '⚠️ removed something not in the fixed shape')
+    assert.equal(existsSync(`${home}.old-2026-my-fork`), true, '⚠️⚠️ removed a look-alike name (not YYYYMMDD-HHMMSS)')
+    assert.equal(existsSync(`${home}.old-1`), true, '⚠️⚠️ removed a look-alike name (not YYYYMMDD-HHMMSS)')
+    assert.equal(existsSync(`${home}.old-20260808-000000`), true, '⚠️⚠️ removed a git checkout')
+    assert.equal(existsSync(`${home}.old-20260909-000000`), true, '⚠️ removed a tree without RELEASE (not an installed tree)')
     assert.equal(existsSync(`${home}.old-20260404-000000`), true, '⚠️⚠️ removed a backup containing the state directory (irrecoverable)')
     // ★ Also never remove it when the state is inside another backup "through a link, with //"
     // ⚠️ Create it here so the first cleanup does not remove it
@@ -580,4 +592,87 @@ test('★ release_text: "1.0.1 (abc1234)" from RELEASE line 4, the hash alone fo
   assert.equal(run('abc1234\n2026-12-07T00:00:00.000Z\n2026-12-07T00:00:00Z\n'), 'abc1234', 'an older RELEASE has no number')
   assert.equal(run('abc1234\nx\ny\n1.0.1; rm -rf /\n'), 'abc1234', '⚠️ a malformed number is not shown')
   assert.equal(run(undefined), 'unknown', 'no RELEASE (and set -e does not stop)')
+})
+
+test('★★ an update stops when the service uses another state directory, or one it cannot read (2026-12-08 review, round 1)', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs')
+  const { execFileSync } = await import('node:child_process')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  // ★ The guard block itself, run in bash against fake services
+  const start = SH.indexOf('  OLD_STATE=\n')
+  const end = SH.indexOf('\nfi\n\n# ★★ **The state directory must not be inside the tree**')
+  assert.ok(start > 0 && end > start, 'the guard block was not found')
+  const block = SH.slice(start, end)
+  // ★ `@` in a case is the temp home; the state directory gets a config.json (an agent has used it) unless NO_CONFIG
+  const run = (home, rawEnv, rawFiles) => {
+    const at = (v) => (typeof v === 'string' ? v.replaceAll('@', home) : v)
+    const env = Object.fromEntries(Object.entries(rawEnv).map(([k, v]) => [k, at(v)]))
+    const files = Object.fromEntries(Object.entries(rawFiles).map(([k, v]) => [k, at(v)]))
+    if (env.STATE_DIR && !env.NO_CONFIG) {
+      mkdirSync(env.STATE_DIR, { recursive: true })
+      writeFileSync(join(env.STATE_DIR, 'config.json'), '{}')
+    }
+    for (const [rel, body] of Object.entries(files)) {
+      mkdirSync(join(home, rel, '..'), { recursive: true })
+      writeFileSync(join(home, rel), body)
+    }
+    // ★ A fake systemctl: answers `show` from $HOME/show.txt, or fails like a machine without a user manager
+    //   (⚠️ never the real one: it would read this machine's service)
+    mkdirSync(join(home, 'bin'), { recursive: true })
+    writeFileSync(join(home, 'bin', 'systemctl'), '#!/bin/sh\n[ -f "$HOME/show.txt" ] || exit 1\ncat "$HOME/show.txt"\n', { mode: 0o755 })
+    const script = `set -euo pipefail\ndie() { echo "DIE: $*"; exit 3; }\ntr2() { echo "$2"; }\nUNIT=nyan-remote\n${block}\necho PASS`
+    try {
+      return execFileSync('bash', ['-c', script], { env: { PATH: `${join(home, 'bin')}:${process.env.PATH}`, HOME: home, ...env }, encoding: 'utf8' })
+    } catch (e) {
+      return String(e.stdout)
+    }
+  }
+  const unit = (line) => `[Service]\nExecStart=/bin/bash /home/u/app/scripts/agent-service.sh\n${line}\n`
+  const plist = (dir) => `<plist><dict>\n<key>ProgramArguments</key><array><string>/home/u/app/scripts/agent-service.sh</string></array>\n<key>EnvironmentVariables</key>\n<dict>\n  <key>NYAN_REMOTE_STATE_DIR</key>\n  <string>${dir}</string>\n</dict></dict></plist>\n`
+  const U = '.config/systemd/user/nyan-remote.service'
+  const P = 'Library/LaunchAgents/app.nyan-remote.agent.plist'
+  const base = { SVC: 'systemd', HOME_DIR: '/home/u/app', STATE_DIR: '@/.nyan-remote' }
+  const cases = [
+    // ── systemd answers (`systemctl --user show`): every drop-in merged ──
+    ['show: same dir', base, { [U]: unit(''), 'show.txt': 'Environment=NYAN_REMOTE_STATE_DIR=@/.nyan-remote AGENT_NODE=/usr/bin/node\n' }, /PASS/],
+    ['show: another dir (a drop-in anywhere)', base, { [U]: unit(''), 'show.txt': 'Environment=AGENT_NODE=/n NYAN_REMOTE_STATE_DIR=@/srv/nyan\n' }, /DIE: .*\/srv\/nyan/],
+    ['show: the last one wins', base, { [U]: unit(''), 'show.txt': 'Environment=NYAN_REMOTE_STATE_DIR=@/srv/a NYAN_REMOTE_STATE_DIR=@/.nyan-remote\n' }, /PASS/],
+    ['show: not set', base, { [U]: unit(''), 'show.txt': 'Environment=AGENT_NODE=/n\n' }, /PASS/],
+    ['show: an EnvironmentFile', base, { [U]: unit(''), 'show.txt': 'Environment=\nEnvironmentFiles=/etc/nyan.env (ignore_errors=no)\n' }, /DIE: Cannot check/],
+    ['show: a quoted value', base, { [U]: unit(''), 'show.txt': 'Environment="NYAN_REMOTE_STATE_DIR=/a b"\n' }, /DIE: Cannot check/],
+    ['show: quoted next to plain', base, { [U]: unit(''), 'show.txt': 'Environment=NYAN_REMOTE_STATE_DIR=@/.nyan-remote "NYAN_REMOTE_STATE_DIR=/a b"\n' }, /DIE: Cannot check/],
+    ['show: a path named in the shell does not override', { ...base, NYAN_REMOTE_STATE_DIR: '@/srv/other', STATE_DIR: '@/srv/other' }, { [U]: unit(''), 'show.txt': 'Environment="NYAN_REMOTE_STATE_DIR=/a b"\n' }, /DIE: Cannot check/],
+    ['show: a quoted value holding &', { ...base, STATE_DIR: '@/srv/R&D/nyan' }, { [U]: unit(''), 'show.txt': 'Environment="NYAN_REMOTE_STATE_DIR=@/srv/R&D/nyan" AGENT_NODE=/n\n' }, /PASS/],
+    ['show: a quoted value holding &, another dir', base, { [U]: unit(''), 'show.txt': 'Environment="NYAN_REMOTE_STATE_DIR=@/srv/R&D/nyan"\n' }, /DIE: .*R&D/],
+    ['show: a full-width space in the path (round 5)', { ...base, LC_ALL: 'C.UTF-8', STATE_DIR: '@/srv/状態\u3000保管' }, { [U]: unit(''), 'show.txt': 'Environment=NYAN_REMOTE_STATE_DIR=@/srv/状態\u3000保管\n' }, /PASS/],
+    ['show: the retry line is quoted for the shell (round 5)', base, { [U]: unit(''), 'show.txt': 'Environment="NYAN_REMOTE_STATE_DIR=@/srv/R&D/nyan"\n' }, /Update with NYAN_REMOTE_STATE_DIR=\S*R\\&D\/nyan$/m],
+    ['show: edits not loaded yet', base, { [U]: unit(''), 'show.txt': 'NeedDaemonReload=yes\nEnvironment=NYAN_REMOTE_STATE_DIR=@/.nyan-remote\n' }, /DIE: The service's settings were edited/],
+    ['show: UnsetEnvironment of it', base, { [U]: unit(''), 'show.txt': 'Environment=NYAN_REMOTE_STATE_DIR=@/.nyan-remote\nUnsetEnvironment=NYAN_REMOTE_STATE_DIR\n' }, /DIE: Cannot check/],
+    ['show: UnsetEnvironment of something else', base, { [U]: unit(''), 'show.txt': 'Environment=NYAN_REMOTE_STATE_DIR=@/.nyan-remote\nUnsetEnvironment=FOO\n' }, /PASS/],
+    ['show: a dir this agent never used (round 4)', { ...base, NO_CONFIG: '1' }, { [U]: unit(''), 'show.txt': 'Environment=NYAN_REMOTE_STATE_DIR=@/.nyan-remote\n' }, /DIE: .*holds no config\.json/],
+    ['show: the unit file is not what counts', base, { [U]: unit('Environment=NYAN_REMOTE_STATE_DIR=@/srv/nyan'), 'show.txt': 'Environment=NYAN_REMOTE_STATE_DIR=@/.nyan-remote\n' }, /PASS/],
+    // ── systemd cannot be asked: the unit file only ──
+    ['file: same dir', base, { [U]: unit('Environment=NYAN_REMOTE_STATE_DIR=@/.nyan-remote') }, /PASS/],
+    ['file: another dir', base, { [U]: unit('Environment=NYAN_REMOTE_STATE_DIR=@/srv/nyan') }, /DIE: .*\/srv\/nyan/],
+    ['file: a quoted line', base, { [U]: unit('Environment="NYAN_REMOTE_STATE_DIR=@/srv/nyan"') }, /DIE: Cannot check/],
+    ['file: a quoted line, path named', { ...base, NYAN_REMOTE_STATE_DIR: '@/srv/nyan', STATE_DIR: '@/srv/nyan' }, { [U]: unit('Environment="NYAN_REMOTE_STATE_DIR=@/srv/nyan"') }, /DIE: Cannot check/],
+    ['file: a drop-in sets it', base, { [U]: unit(''), [`${U}.d/x.conf`]: '[Service]\nEnvironment=NYAN_REMOTE_STATE_DIR=@/srv/nyan\n' }, /DIE: Cannot check/],
+    ['file: an EnvironmentFile in the unit', base, { [U]: unit('EnvironmentFile=/etc/nyan.env') }, /DIE: Cannot check/],
+    ['file: an EnvironmentFile in a drop-in', base, { [U]: unit(''), [`${U}.d/x.conf`]: '[Service]\nEnvironmentFile=-/etc/nyan.env\n' }, /DIE: Cannot check/],
+    ['file: a backup systemd ignores', base, { [U]: unit(''), [`${U}.d/x.conf.bak`]: '[Service]\nEnvironmentFile=/etc/nyan.env\n' }, /PASS/],
+    ['file: a drop-in about something else', base, { [U]: unit(''), [`${U}.d/x.conf`]: '[Service]\nNice=5\n' }, /PASS/],
+    ['mac plist, another dir', { ...base, SVC: 'launchd' }, { [P]: plist('@/srv/nyan') }, /DIE: .*\/srv\/nyan/],
+    ['mac plist, same dir', { ...base, SVC: 'launchd' }, { [P]: plist('@/.nyan-remote') }, /PASS/],
+    ['mac plist, an escaped & (round 4)', { ...base, SVC: 'launchd', STATE_DIR: '@/srv/R&D' }, { [P]: plist('@/srv/R&amp;D') }, /PASS/],
+    ['mac plist, an escaped &, another dir', { ...base, SVC: 'launchd' }, { [P]: plist('@/srv/R&amp;D') }, /DIE: .*\/srv\/R&D/],
+    ['mac plist, unreadable', { ...base, SVC: 'launchd' }, { [P]: plist('srv-relative') }, /DIE: Cannot read/],
+    ['no service, another tree', { ...base, SVC: '', HOME_DIR: '/home/u/trial' }, { [U]: unit('Environment=NYAN_REMOTE_STATE_DIR=@/srv/nyan') }, /PASS/],
+    ['no service, this tree', { ...base, SVC: '' }, { [U]: unit('Environment=NYAN_REMOTE_STATE_DIR=@/srv/nyan') }, /DIE: .*\/srv\/nyan/],
+  ]
+  for (const [name, env, files, want] of cases) {
+    const home = mkdtempSync(join(tmpdir(), 'nyan-guard-'))
+    assert.match(run(home, env, files), want, name)
+  }
+  assert.ok(CODE.indexOf('OLD_STATE=') < CODE.indexOf('systemctl --user stop'), 'checked before the service is stopped')
 })

@@ -38,6 +38,8 @@ import {
   autoApproveBroken,
   autoApproveFor,
   autoApproveList,
+  endAutoApproveProcessGone,
+  setAutoApproveProcCheckForTest,
   endCodexAutoApproveOutside,
   endSessionAutoApprove,
   loadAutoApprove,
@@ -45,6 +47,8 @@ import {
   setAutoApproveExpiryHandler,
   setAutoApprove,
   shouldAutoApprove,
+  requireClaudeProcessForTest,
+  endAutoApproveOwnerGone,
 } from './autoApprove.ts'
 
 const SESSION = '960cbcc3-0c6e-435d-b024-1867c146dfa8'
@@ -58,7 +62,10 @@ async function withStateDir(t: { after: (fn: () => Promise<void>) => void }): Pr
   const prev = process.env['NYAN_REMOTE_STATE_DIR']
   process.env['NYAN_REMOTE_STATE_DIR'] = dir
   resetAutoApprove()
+  // ★ Most tests here are about other things: a Claude grant without a process passes (the binding has its own tests)
+  requireClaudeProcessForTest(false)
   t.after(async () => {
+    requireClaudeProcessForTest(true)
     resetAutoApprove()
     if (prev === undefined) delete process.env['NYAN_REMOTE_STATE_DIR']
     else process.env['NYAN_REMOTE_STATE_DIR'] = prev
@@ -713,4 +720,131 @@ test('★ an agy "off" with a broken state file is done (no "a restart revives i
   assert.ok(autoApproveBroken())
   assert.deepEqual(await setAutoApprove('agy-062a8f25-9451-42f3-ae93-34a208e99365', false), { ok: true })
   assert.equal((await setAutoApprove(SESSION, false)).ok, false, 'a Claude grant still says it could not save')
+})
+
+test('★★ a grant bound to a Claude process passes only while that process runs, and is ended once it is gone (round 1)', async (t) => {
+  await withStateDir(t)
+  requireClaudeProcessForTest(true)
+  const starts = new Map<number, string | null | undefined>([[101, '500'], [102, '700']])
+  setAutoApproveProcCheckForTest((pid) => (starts.has(pid) ? starts.get(pid) : null))
+  t.after(() => setAutoApproveProcCheckForTest(undefined))
+  const bash = { sessionId: SESSION, toolName: 'Bash' }
+  assert.equal((await setAutoApprove(SESSION, true, Date.now(), '3h', undefined, undefined, undefined, undefined, { pid: 101, procStart: '500' })).ok, true)
+  assert.equal((await setAutoApprove(OTHER, true, Date.now(), '3h', undefined, undefined, undefined, undefined, { pid: 102, procStart: '700' })).ok, true)
+  const unbound = 'codex-0123456789abcdef-thread'
+  assert.equal((await setAutoApprove(unbound, true)).ok, true)
+  assert.equal(shouldAutoApprove(bash), true)
+  // ★ The bound process survives a reload (kept in the file)
+  resetAutoApprove()
+  await loadAutoApprove()
+  assert.deepEqual(autoApproveFor(SESSION)?.proc, { pid: 101, procStart: '500' })
+  // the start time cannot be read now: does not pass, and is not ended
+  starts.set(101, undefined)
+  assert.equal(shouldAutoApprove(bash), false)
+  assert.deepEqual(await endAutoApproveProcessGone(), { ended: [], failed: undefined })
+  // ⚠️⚠️ the process is gone, or the pid now belongs to another process (a resumed session is a new process)
+  starts.set(101, '999')
+  assert.equal(shouldAutoApprove(bash), false, '⚠️⚠️ a grant passed for another process')
+  starts.delete(102)
+  assert.equal(shouldAutoApprove({ sessionId: OTHER, toolName: 'Bash' }), false)
+  const r = await endAutoApproveProcessGone()
+  assert.deepEqual(r.ended.sort(), [SESSION, OTHER].sort())
+  assert.ok(autoApproveFor(unbound), 'a Codex grant (bound elsewhere) is not ended here (SessionEnd as before)')
+  const stored = JSON.parse(await readFile(join(process.env['NYAN_REMOTE_STATE_DIR']!, AUTO_APPROVE_FILE), 'utf8')) as { entries: Array<{ id: string }> }
+  assert.deepEqual(stored.entries.map((e) => e.id), [unbound], 'a restart would revive it')
+})
+
+test('★★ a Claude grant bound to no process never passes, and the sweep ends it (round 2: saved by an older version)', async (t) => {
+  const dir = await withStateDir(t)
+  requireClaudeProcessForTest(true)
+  const at = new Date().toISOString()
+  const until = new Date(Date.now() + 3600_000).toISOString()
+  const codex = 'codex-0123456789abcdef-thread'
+  await writeFile(join(dir, AUTO_APPROVE_FILE), JSON.stringify({ v: 1, entries: [{ scope: 'session', id: SESSION, until, at }, { scope: 'session', id: codex, until, at }] }))
+  await loadAutoApprove()
+  assert.ok(autoApproveFor(SESSION), 'loaded (so the phone can see and end it)')
+  assert.equal(shouldAutoApprove({ sessionId: SESSION, toolName: 'Bash' }), false, '⚠️⚠️ an unbound Claude grant passed')
+  assert.equal(shouldAutoApprove({ sessionId: codex, toolName: 'Bash' }), true, 'a Codex grant is bound elsewhere')
+  assert.deepEqual((await endAutoApproveProcessGone()).ended, [SESSION])
+})
+
+test('★★ the process sweep never drops a newer grant of the same session, nor cancels an "on" still saving (round 2)', async (t) => {
+  await withStateDir(t)
+  requireClaudeProcessForTest(true)
+  const starts = new Map<number, string>([[101, '500']])
+  setAutoApproveProcCheckForTest((pid) => starts.get(pid) ?? null)
+  t.after(() => setAutoApproveProcCheckForTest(undefined))
+  const bound = (pid: number, s: string) => [Date.now(), '3h', undefined, undefined, undefined, undefined, { pid, procStart: s }] as const
+  assert.equal((await setAutoApprove(SESSION, true, ...bound(101, '500'))).ok, true)
+  // the old process is gone; the resumed one (102) is turned on while the sweep runs
+  starts.delete(101)
+  starts.set(102, '800')
+  const on = setAutoApprove(SESSION, true, ...bound(102, '800'))
+  const sweep = endAutoApproveProcessGone()
+  const [r, s] = await Promise.all([on, sweep])
+  assert.equal(r.ok, true)
+  assert.ok(r.entry, '⚠️⚠️ the fresh "on" was cancelled while the phone was told it is on')
+  assert.deepEqual(s.ended, [])
+  assert.deepEqual(autoApproveFor(SESSION)?.proc, { pid: 102, procStart: '800' })
+  assert.equal(shouldAutoApprove({ sessionId: SESSION, toolName: 'Bash' }), true)
+})
+
+test('★★ a grant whose phone is not registered now is ended (round 2: a revocation whose clean-up was not written)', async (t) => {
+  await withStateDir(t)
+  assert.equal((await setAutoApprove(SESSION, true, Date.now(), '3h', 'device:aaaa', undefined, 'phone-aaaa-full')).ok, true)
+  assert.equal((await setAutoApprove(OTHER, true, Date.now(), '3h', 'device:bbbb', undefined, 'phone-bbbb-full')).ok, true)
+  const tailnet = 'e2e96878-9999-2222-3333-444455556666'
+  assert.equal((await setAutoApprove(tailnet, true)).ok, true)
+  // ⚠️ a list read before these were turned on judges none of them (a phone that paired just after it)
+  assert.deepEqual(await endAutoApproveOwnerGone(new Set(['phone-bbbb-full']), Date.now() - 60_000), { ended: [], failed: undefined })
+  const r = await endAutoApproveOwnerGone(new Set(['phone-bbbb-full']), Date.now() + 1)
+  assert.deepEqual(r, { ended: [SESSION], failed: undefined })
+  assert.equal(autoApproveFor(SESSION), undefined)
+  assert.ok(autoApproveFor(OTHER))
+  assert.ok(autoApproveFor(tailnet), 'a grant with no phone on it is left to revocation (its owner is unknown)')
+  resetAutoApprove()
+  await loadAutoApprove()
+  assert.equal(autoApproveFor(SESSION), undefined, 'a restart would revive it')
+})
+
+test('★ a stored proc that cannot be read makes no entry (fail-closed)', async (t) => {
+  const dir = await withStateDir(t)
+  const at = new Date().toISOString()
+  const until = new Date(Date.now() + 3600_000).toISOString()
+  await writeFile(join(dir, AUTO_APPROVE_FILE), JSON.stringify({ v: 1, entries: [{ scope: 'session', id: SESSION, until, at, proc: { pid: 'x', procStart: '1' } }] }))
+  await loadAutoApprove()
+  assert.equal(autoApproveFor(SESSION), undefined)
+})
+
+test('★★ revoking a phone turns off what it turned on, and nothing else; the phone survives a reload (2026-12-08 security review)', async (t) => {
+  await withStateDir(t)
+  const { endAutoApproveSetBy } = await import('./autoApprove.ts')
+  assert.equal((await setAutoApprove(SESSION, true, Date.now(), '24h', 'device:aaaa', undefined, 'phone-aaaa-full')).ok, true)
+  assert.equal((await setAutoApprove(OTHER, true, Date.now(), '3h', 'device:bbbb', undefined, 'phone-bbbb-full')).ok, true)
+  resetAutoApprove()
+  await loadAutoApprove()
+  assert.equal(autoApproveFor(SESSION)?.device, 'phone-aaaa-full', 'the phone is kept in the file')
+  const r = await endAutoApproveSetBy('phone-aaaa-full')
+  assert.deepEqual(r, { ended: [SESSION], failed: undefined })
+  assert.equal(autoApproveFor(SESSION), undefined)
+  assert.ok(autoApproveFor(OTHER), 'another phone’s entry stays')
+})
+
+test('★★ revocation round 1: an entry with no phone on it ends too; an "on" whose phone was revoked while saving is never installed', async (t) => {
+  await withStateDir(t)
+  const { endAutoApproveSetBy } = await import('./autoApprove.ts')
+  // owner unknown (an older version, or Tailscale): ends on any revocation
+  assert.equal((await setAutoApprove(SESSION, true)).ok, true)
+  assert.equal((await setAutoApprove(OTHER, true, Date.now(), '3h', 'device:bbbb', undefined, 'phone-bbbb-full')).ok, true)
+  assert.deepEqual(await endAutoApproveSetBy('phone-aaaa-full'), { ended: [SESSION], failed: undefined })
+  assert.ok(autoApproveFor(OTHER), 'another phone’s entry stays')
+  // the asker revoked while its "on" was saving: refused at the moment it would take effect, and not left in the file
+  let allowed = true
+  const pending = setAutoApprove(SESSION, true, Date.now(), '24h', 'device:aaaa', undefined, 'phone-aaaa-full', () => allowed)
+  allowed = false
+  const r = await pending
+  assert.equal(r.ok, false, '⚠️⚠️ a revoked phone’s "on" was installed')
+  assert.equal(autoApproveFor(SESSION), undefined)
+  const stored = JSON.parse(await readFile(join(process.env['NYAN_REMOTE_STATE_DIR']!, AUTO_APPROVE_FILE), 'utf8')) as { entries: Array<{ id: string }> }
+  assert.deepEqual(stored.entries.map((e) => e.id), [OTHER], 'a restart would revive the revoked phone’s grant')
 })

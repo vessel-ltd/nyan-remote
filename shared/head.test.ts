@@ -98,3 +98,13 @@ test('★★ a leading combining mark + `/` is treated as "a command" (stripping
   assert.equal(looksLikeCommand('\u3099/help'), '/')
   assert.equal(looksLikeCommand('\u0600!ls'), '!')
 })
+
+test('★★ bare exit words are command-like (the CLI turns them into /exit / 2026-12-08 security review)', () => {
+  for (const w of ['exit', 'quit', ':q', ':q!', ':wq', ':wq!', ' exit ', 'exit\n', '​quit', 'ex​it']) {
+    assert.equal(looksLikeCommand(w), 'exit', JSON.stringify(w))
+  }
+  // ⚠️ Only the whole body: a sentence around the word is ordinary text, and the CLI matches case-sensitively
+  for (const ok of ['exit the loop early', 'please quit', 'Exit', 'QUIT', ':qa', 'exit.']) {
+    assert.equal(looksLikeCommand(ok), null, ok)
+  }
+})

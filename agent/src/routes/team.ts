@@ -14,7 +14,7 @@
 import { usageLimitFor } from '../usageLimits.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import { t } from '../../../shared/i18n.ts'
-import { looksLikeCommand, MAX_SEND_BYTES, type LogEntry, type PermissionRequest, type SessionSummary, type ToolUsage } from '../../../shared/types.ts'
+import { commandLikeMessage, looksLikeCommand, MAX_SEND_BYTES, type LogEntry, type PermissionRequest, type SessionSummary, type ToolUsage } from '../../../shared/types.ts'
 import { config } from '../config.ts'
 import { discoverConfigDirs } from '../claude/configDirs.ts'
 import { findTarget, sendToSession } from '../claude/inbox.ts'
@@ -47,7 +47,7 @@ import {
 } from '../team.ts'
 import { BOOT_ID, peerGrant, peerRequest, type PeerRequest } from '../teamPeer.ts'
 import { remotePeers, removeRemote, wordsTaken } from '../teamPeerFlow.ts'
-import { TEAM_FRAME_CLOSE, TEAM_FRAME_MARK, TEAM_SENDER, agyInstructionSent, sendTag, agyStateNow, asMemberData, cardText, endTeam, soleProcessSync, indexStatusNow, leaderMay, leaderSessionNow, liveMember, memberUnique, ownsCard, revealed, cardRef, teamDeps, tellLeader } from '../teamHooks.ts'
+import { fromPeerPC, oneLineData, TEAM_FRAME_CLOSE, TEAM_FRAME_MARK, TEAM_SENDER, agyInstructionSent, sendTag, agyStateNow, asMemberData, cardText, endTeam, soleProcessSync, indexStatusNow, leaderMay, leaderSessionNow, liveMember, memberUnique, ownsCard, revealed, cardRef, teamDeps, tellLeader } from '../teamHooks.ts'
 import { agyDelivery, agyDeliveryMessage } from '../agy/cards.ts'
 import { AGY_DELIVERY_WAIT_MS, settledWithin } from './permission.ts'
 import { answerPermission, type AnswerBody } from './permission.ts'
@@ -389,7 +389,13 @@ async function forwardToPeer(team: Team, member: RemoteMember, r: PeerRequest): 
   }
   if (res.status === 200) return res.body
   const said = typeof res.body === 'object' && res.body !== null ? (res.body as { error?: unknown }).error : undefined
-  throw new HttpError(res.status >= 400 && res.status < 600 ? res.status : 502, typeof said === 'string' && said ? `${member.machine}: ${said}` : `${member.machine}: HTTP ${res.status}`)
+  // ⚠️ The other PC's words, one marked line (the CLI prints them outside any fence / round 1)
+  throw new HttpError(res.status >= 400 && res.status < 600 ? res.status : 502, typeof said === 'string' && said ? `${member.machine}: ${peerWords(said)}` : `${member.machine}: HTTP ${res.status}`)
+}
+
+/** ★ A short string from a member PC, made safe to print outside a fence: one line, marked, short */
+function peerWords(v: string): string {
+  return oneLineData(v.slice(0, 300))
 }
 
 /** ★ How each member on another PC is now, asked of its PC (shown by `status`; an unreachable PC is said) */
@@ -414,11 +420,13 @@ async function remoteStatus(team: Team): Promise<unknown[]> {
         account: m.account,
         machine: m.machine,
         title: typeof row?.title === 'string' ? revealed(row.title) : '',
-        status: unreachable ? 'unreachable' : typeof row?.status === 'string' ? row.status : 'gone',
+        // ⚠️ B's word, printed outside the data fence by the CLI: one short lowercase word or nothing (2026-12-08 security review)
+        status: unreachable ? 'unreachable' : typeof row?.status === 'string' ? (/^[a-z][a-z-]{0,23}$/.test(row.status) ? row.status : 'unknown') : 'gone',
         ...(row?.reachable === true ? { reachable: true as const } : {}),
         // ★ Its PC says it cannot report back (no nyan hook there): the lead is warned as for a member here (codex)
         ...(row?.noReports === true ? { noReports: true as const } : {}),
-        ...(typeof row?.limits === 'object' && row.limits !== null ? { limits: row.limits } : {}),
+        // ⚠️ Rebuilt: printed outside the data fence (round 1)
+        ...(peerLimits(row?.limits) ? { limits: peerLimits(row?.limits) } : {}),
       })
     }
   }
@@ -485,6 +493,40 @@ interface Limits {
   sameLoginAs?: string[]
   /** ★ The line the human drew for this profile (2026-12-01 / `usageLimits.ts`): a reference for the lead */
   line?: { week?: number; five?: number }
+}
+
+/**
+ * ★★ A member PC's limits, rebuilt field by field (round 1 of the 2026-12-08 review): the CLI prints them outside the data
+ *    fence, so only numbers in range and times this PC writes again pass; anything else is dropped (never an error).
+ */
+export function peerLimits(x: unknown): Limits | undefined {
+  if (typeof x !== 'object' || x === null) return undefined
+  const o = x as Record<string, unknown>
+  const iso = (v: unknown): string | undefined => {
+    const ms = typeof v === 'string' && v.length <= 40 ? Date.parse(v) : NaN
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined
+  }
+  const at = iso(o.at)
+  if (!at || !Array.isArray(o.windows)) return undefined
+  const windows: Limits['windows'] = []
+  for (const w of o.windows.slice(0, 4) as unknown[]) {
+    const r = typeof w === 'object' && w !== null ? (w as Record<string, unknown>) : {}
+    const resetsAt = iso(r.resetsAt)
+    if (!Number.isInteger(r.minutes) || (r.minutes as number) < 1 || (r.minutes as number) > 100_000) continue
+    if (typeof r.usedPercent !== 'number' || !Number.isFinite(r.usedPercent) || r.usedPercent < 0 || r.usedPercent > 1000) continue
+    if (!resetsAt) continue
+    windows.push({ minutes: r.minutes as number, usedPercent: Math.round(r.usedPercent), resetsAt })
+  }
+  if (windows.length === 0) return undefined
+  const sameLoginAs = Array.isArray(o.sameLoginAs)
+    ? (o.sameLoginAs as unknown[]).filter((v): v is string => typeof v === 'string').slice(0, 8).map((v) => v.replace(/[^\p{L}\p{N}._@·:() -]/gu, '').slice(0, 40)).filter((v) => v !== '')
+    : []
+  const pct = (v: unknown): number | undefined => (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 100 ? (v as number) : undefined)
+  const l = typeof o.line === 'object' && o.line !== null ? (o.line as Record<string, unknown>) : {}
+  const week = pct(l.week)
+  const five = pct(l.five)
+  const line = week !== undefined || five !== undefined ? { ...(week !== undefined ? { week } : {}), ...(five !== undefined ? { five } : {}) } : undefined
+  return { windows, at, ...(sameLoginAs.length ? { sameLoginAs } : {}), ...(line ? { line } : {}) }
 }
 
 export function limitsOf(u: { usage: ToolUsage[] }, tool: TeamTool, account: string): Limits | undefined {
@@ -1013,7 +1055,7 @@ export async function teamSend(ctx: Ctx): Promise<unknown> {
   const remote = remoteOf(team, body.member)
   if (remote) {
     if (!text.trim()) throw new HttpError(400, t('本文が空です', 'The text is empty.'))
-    if (looksLikeCommand(text)) throw new HttpError(400, t('/ や ! で始まる文は送れません', 'Text starting with / or ! cannot be sent.'))
+    if (looksLikeCommand(text)) throw new HttpError(400, commandLikeMessage())
     // ⚠️ The size checked here too (the other PC checks it framed; one too big for the tunnel never leaves / codex review)
     if (Buffer.byteLength(text, 'utf8') > MAX_SEND_BYTES) throw new HttpError(400, t('長すぎます', 'Too long.'))
     // ⚠️ A long wait: an agy member is typed into, and a lead that gave up early would send it again
@@ -1028,7 +1070,7 @@ export async function teamSend(ctx: Ctx): Promise<unknown> {
  */
 export async function sendToMember(team: Team, member: TeamMember, text: string): Promise<{ ok: true; at: string }> {
   if (!text.trim()) throw new HttpError(400, t('本文が空です', 'The text is empty.'))
-  if (looksLikeCommand(text)) throw new HttpError(400, t('/ や ! で始まる文は送れません', 'Text starting with / or ! cannot be sent.'))
+  if (looksLikeCommand(text)) throw new HttpError(400, commandLikeMessage())
   // ★ agy: this send's own tag in the frame (the safety net knows its prompt by it / docs/TEAM.md §9.2)
   const tag = member.tool === 'agy' ? ` ${sendTag()}` : ''
   // ★ Claude: the inbox says "from another session", and Claude then looks for someone to reply to — `nyan-team` is no
@@ -1121,7 +1163,11 @@ export async function teamRead(ctx: Ctx): Promise<unknown> {
   const team = ledTeam(fromQuery(ctx), ctx)
   const n = Math.min(40, Math.max(1, Number(ctx.url.searchParams.get('last') ?? 10) || 10))
   const remote = remoteOf(team, ctx.url.searchParams.get('member'))
-  if (remote) return forwardToPeer(team, remote, { method: 'POST', path: '/peer/team/read', body: { member: remote.name, last: n }, timeoutMs: 30_000 })
+  if (remote) {
+    const got = (await forwardToPeer(team, remote, { method: 'POST', path: '/peer/team/read', body: { member: remote.name, last: n }, timeoutMs: 30_000 })) as { text?: unknown }
+    // ★★ The other PC's text, in a fence this PC writes (round 1: it reached the lead as is, and could speak as nyan-team)
+    return { member: remote.name, text: fromPeerPC(remote.machine, typeof got?.text === 'string' ? got.text : '', 1_000_000) }
+  }
   return readMember(team, memberOf(team, ctx.url.searchParams.get('member')), n)
 }
 
@@ -1272,7 +1318,11 @@ export async function teamPending(ctx: Ctx): Promise<unknown> {
       try {
         const r = await forwardToPeer(team, first, { method: 'POST', path: '/peer/team/pending', body: {}, timeoutMs: 8_000 })
         const list = (r as { pending?: unknown; more?: unknown }).pending
-        if (Array.isArray(list)) out.push(...list.map((x) => (typeof x === 'object' && x !== null ? { ...x, machine: first.machine } : x)))
+        // ★★ Rebuilt field by field here: B's answer is data, never spread as it came (2026-12-08 security review)
+        if (Array.isArray(list)) for (const x of list) {
+          const card = peerCard(team, fp, x, first.machine)
+          if (card) out.push(card)
+        }
         const more = (r as { more?: unknown }).more
         if (typeof more === 'number' && more > 0) moreOn.push(`${first.machine} (+${more})`)
       } catch {
@@ -1281,6 +1331,67 @@ export async function teamPending(ctx: Ctx): Promise<unknown> {
     }),
   )
   return { pending: out, ...(unreachable.length ? { unreachable } : {}), ...(moreOn.length ? { more: moreOn } : {}) }
+}
+
+/**
+ * ★★ One card from a member PC's `pending` answer, rebuilt from checked fields (2026-12-08 security review).
+ * B's answer used to be spread as it came, so newlines in `member`, `ref` or `why` printed lines outside the data fence
+ * that read as nyan's own output to the lead. ⚠️ The member must be this team's member on that very PC.
+ */
+/**
+ * ★★ Cards this PC cut short when it showed them (`fp/member/ref`): the lead may not answer them (round 2 of the
+ *   2026-12-08 review: the member PC, which saw them whole, would have taken the answer). Kept small; the oldest go first.
+ */
+const clippedHere = new Set<string>()
+function noteClipped(key: string): void {
+  clippedHere.delete(key)
+  clippedHere.add(key)
+  while (clippedHere.size > 500) clippedHere.delete(clippedHere.values().next().value as string)
+}
+
+export function peerCard(team: Team, fp: string, x: unknown, machine: string): Record<string, unknown> | undefined {
+  if (typeof x !== 'object' || x === null) return undefined
+  const o = x as Record<string, unknown>
+  const member = (team.remote ?? []).find((m) => m.name === o.member && m.peer === fp)
+  if (!member || typeof o.ref !== 'string' || !/^r[0-9a-f]{10}$/.test(o.ref)) return undefined
+  // ★ Anything cut here makes the card "clipped", and not one the lead answers (round 1: a cut option looked whole)
+  let cut = false
+  const text = (v: unknown, max: number): string => {
+    if (typeof v !== 'string') return ''
+    if (v.length > max) cut = true
+    return revealed(v.slice(0, max))
+  }
+  const questions = Array.isArray(o.questions)
+    ? o.questions.slice(0, 8).flatMap((q) => {
+        if (typeof q !== 'object' || q === null) return []
+        const qq = q as { question?: unknown; multiSelect?: unknown; options?: unknown }
+        if (Array.isArray(qq.options) && qq.options.length > 20) cut = true
+        const options = Array.isArray(qq.options) ? qq.options.slice(0, 20).map((op) => text(op, 2000)) : []
+        return [{ question: text(qq.question, 2000), multiSelect: qq.multiSelect === true, options }]
+      })
+    : undefined
+  if (Array.isArray(o.questions) && o.questions.length > 8) cut = true
+  const tool = text(o.tool, 80).replace(/[\r\n\u2028\u2029]+/g, ' ')
+  const summary = text(o.summary, 20_000)
+  const cwd = typeof o.cwd === 'string' ? text(o.cwd, 1000) : undefined
+  const mayAnswer = o.mayAnswer === true && !cut
+  if (cut) noteClipped(`${fp}/${member.name}/${o.ref}`)
+  return {
+    member: member.name,
+    memberTool: member.tool,
+    ref: o.ref,
+    tool,
+    summary,
+    ...(cwd !== undefined ? { cwd } : {}),
+    ...(o.clipped === true || cut ? { clipped: true } : {}),
+    ...(o.hidden === true ? { hidden: true } : {}),
+    ...(o.subagent === true ? { subagent: true } : {}),
+    ...(questions ? { questions } : {}),
+    mayAnswer,
+    ...(mayAnswer ? {} : { why: cut ? 'too-long' : typeof o.why === 'string' && /^[a-z][a-z-]{0,39}$/.test(o.why) ? o.why : 'other' }),
+    ...(typeof o.at === 'string' && o.at.length <= 40 ? { at: o.at } : {}),
+    machine,
+  }
 }
 
 /** ★ The members' waiting approvals of one team, and whether its lead may answer each (and why not) */
@@ -1396,6 +1507,11 @@ function approveRemote(team: Team, body: ApproveBody): Promise<unknown> | undefi
   if (!remote) return undefined
   // ★ Whether the lead may answer is the member PC's alone (the person chose it there, on the phone / §12.4)
   if (body.notes !== undefined) throw new HttpError(400, t('リーダーは選択肢の番号だけで答えます（書き足しはできません）', 'The leader answers with option numbers only (no notes).'))
+  // ★★ A card this PC showed cut short: what was answered is not what was seen (round 2)
+  if (typeof body.ref === 'string' && clippedHere.has(`${remote.peer}/${remote.name}/${body.ref}`)) {
+    throw new HttpError(409, t('この承認は長すぎて一部しか見えていないので、人が答えます', 'This approval was too long to show whole here, so the human answers it.'))
+  }
+  // ★ What the other PC answers is rebuilt (round 1): its words come back as one marked line each
   return forwardToPeer(team, remote, {
     method: 'POST',
     path: '/peer/team/approve',
@@ -1407,6 +1523,10 @@ function approveRemote(team: Team, body: ApproveBody): Promise<unknown> | undefi
       ...(body.choices !== undefined ? { choices: Array.isArray(body.choices) ? body.choices.map(String) : String(body.choices) } : {}),
       ...(typeof body.feedback === 'string' ? { feedback: body.feedback } : {}),
     },
+  }).then((r) => {
+    const o = typeof r === 'object' && r !== null ? (r as Record<string, unknown>) : {}
+    const word = (k: string) => (typeof o[k] === 'string' ? { [k]: `${remote.machine}: ${peerWords(o[k] as string)}` } : {})
+    return { ok: o.ok === true, ...word('note'), ...word('reason') }
   })
 }
 

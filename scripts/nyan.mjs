@@ -9,7 +9,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { homedir, platform } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -464,12 +464,106 @@ export function isOurAgent(stateDir, timeoutMs = 3000) {
   })
 }
 
+/**
+ * ★ The state directory for an update: the one the service file names (unit / plist), else the environment, else the default.
+ *   ⚠️ An explicit NYAN_REMOTE_STATE_DIR wins over an unreadable unit line (the person said where it is).
+ */
+/**
+ * ★★ The service's effective environment as systemd has it loaded (every drop-in merged, files systemd ignores left out).
+ * `undefined` when systemctl cannot answer (no user manager): the unit file is read instead.
+ */
+export function systemdShow() {
+  const r = spawnSync('systemctl', ['--user', 'show', 'nyan-remote', '-p', 'Environment', '-p', 'EnvironmentFiles', '-p', 'UnsetEnvironment', '-p', 'NeedDaemonReload'], { encoding: 'utf8', timeout: 10_000 })
+  return r.status === 0 && typeof r.stdout === 'string' ? r.stdout : undefined
+}
+
+/**
+ * ★★ The state directory from `systemctl show` output (round 3 of the 2026-12-08 review: reading drop-in files by hand
+ *   missed the system and runtime drop-in directories, and read backups systemd ignores).
+ * ⚠️ An EnvironmentFile, or a value in a form we do not read (spaces, quotes): a problem, never a guess.
+ */
+export function stateDirFromShow(shown, env, home) {
+  const cannot = t(
+    '常駐の設定（EnvironmentFile か、空白・引用符を含む NYAN_REMOTE_STATE_DIR）から状態ディレクトリを確かめられません。NYAN_REMOTE_STATE_DIR は unit の Environment= の行に空白の無いパスで書き、systemctl --user daemon-reload を走らせてください（再起動は更新がする）',
+    "cannot check the state directory from the service's settings (an EnvironmentFile, or a NYAN_REMOTE_STATE_DIR with spaces or quotes). Keep NYAN_REMOTE_STATE_DIR in an Environment= line of the unit, as a path without spaces, then run systemctl --user daemon-reload (the update restarts it)",
+  )
+  // ⚠️ Edits on disk not loaded yet (round 4): the update reloads them, so what is loaded now would not be what runs
+  if (/^NeedDaemonReload=yes$/m.test(shown)) {
+    return { problem: t('常駐の設定が書き換わっていますが、まだ読み込まれていません（systemctl --user daemon-reload のあと、もう一度 更新。再起動は更新がする）', "the service's settings were edited but are not loaded yet (run systemctl --user daemon-reload, then update again; the update restarts it)") }
+  }
+  if (/^EnvironmentFiles=\S/m.test(shown) || /^UnsetEnvironment=.*NYAN_REMOTE_STATE_DIR/m.test(shown)) return { problem: cannot }
+  const words = (/^Environment=(.*)$/m.exec(shown)?.[1] ?? '').split(' ')
+  const mentions = words.filter((w) => w.includes('NYAN_REMOTE_STATE_DIR'))
+  if (mentions.length === 0) return { dir: env.NYAN_REMOTE_STATE_DIR || join(home, '.nyan-remote') }
+  // ★ systemctl quotes a whole assignment holding a shell-special character such as `&` (round 4): read that form too.
+  //   ⚠️ Every mention must be readable (as install.sh: the same words, the same rule)
+  const read = mentions.map((w) => /^"?NYAN_REMOTE_STATE_DIR=(\/[^"'\\]*)"?$/.exec(w)).filter((m) => m && (m[0].startsWith('"') === m[0].endsWith('"')))
+  if (read.length !== mentions.length) return { problem: cannot }
+  return { dir: read.at(-1)[1] }
+}
+
+export async function updateStateDir(env, home, show = systemdShow, used = (dir) => existsSync(join(dir, 'config.json'))) {
+  const found = await serviceStateDir(env, home, show)
+  // ★★ Round 4 (as install.sh): the directory must be the one this agent has used (it holds its config.json) — a path
+  //   read wrong (cut at a space by an older systemctl, a unit systemd has not loaded) stops instead of new keys
+  if (found.dir && found.service && !used(found.dir)) {
+    return { problem: t(`状態ディレクトリ ${found.dir} に config.json がありません（この agent が使ってきた場所か確かめられません）`, `the state directory ${found.dir} holds no config.json (cannot confirm it is the one this agent has used)`) }
+  }
+  // ⚠️ Neither a directory nor a reason (an empty value in a hand-edited plist): still a problem, never `undefined`
+  return found.dir ? { dir: found.dir } : { problem: found.problem ?? t('常駐の設定の状態ディレクトリが空です', "the service's state directory setting is empty") }
+}
+
+async function serviceStateDir(env, home, show) {
+  const { isOurPlist, isOurUnit, stateDirOf, unitPath } = await import('./uninstall.mjs')
+  const { launchdPlistPath } = await import('./lib/service.mjs')
+  const read = (p) => {
+    try {
+      return readFileSync(p, 'utf8')
+    } catch {
+      return ''
+    }
+  }
+  const mac = platform() === 'darwin'
+  // ★ Whether our service is installed here (then its directory must already be in use / `updateStateDir`)
+  const service = mac ? isOurPlist(read(launchdPlistPath(home))) : isOurUnit(read(unitPath(home)))
+  if (!mac && service) {
+    const shown = show()
+    if (shown !== undefined) return { ...stateDirFromShow(shown, env, home), service }
+    // ⚠️ systemd cannot be asked: only the unit itself is read, and anything that extends it stops the update
+    const dropIn = `${unitPath(home)}.d`
+    let dropIns = []
+    try {
+      dropIns = readdirSync(dropIn).filter((f) => f.endsWith('.conf')).map((f) => read(join(dropIn, f)))
+    } catch {
+      // no drop-in
+    }
+    if (/^[ \t]*EnvironmentFile/m.test(read(unitPath(home))) || dropIns.some((b) => /EnvironmentFile|NYAN_REMOTE_STATE_DIR/.test(b))) {
+      return {
+        problem: t(
+          `常駐の設定が drop-in（${dropIn}）か EnvironmentFile で書き足されていて、状態ディレクトリを確かめられません`,
+          `the service's settings are extended by a drop-in (${dropIn}) or an EnvironmentFile, so the state directory cannot be checked`,
+        ),
+      }
+    }
+  }
+  return { ...stateDirOf({ unitBody: mac ? '' : read(unitPath(home)), plistBody: mac ? read(launchdPlistPath(home)) : '', env, home }), service }
+}
+
 export function afterPullArgv(root, args) {
   return [process.execPath, join(root, 'scripts', 'nyan.mjs'), 'update', '--after-pull', ...args.filter((a) => a === '--force')]
 }
 
 async function update(args) {
   const force = args.includes('--force')
+  // ★★ Every step must use the state directory the service uses (2026-12-08 security review): the installer, the
+  //    pending check and the setup steps read NYAN_REMOTE_STATE_DIR, and without it they fell back to ~/.nyan-remote
+  //    (the installer then rewrote the unit there = new keys, every phone paired again). Same reading as `nyan uninstall`.
+  const sd = await updateStateDir(process.env, homedir())
+  if (sd.problem) {
+    console.error(t(`✗ agent の状態ディレクトリが分かりません（${sd.problem}）。常駐の設定を直してから、もう一度 nyan update を走らせてください。何も変えていません。`, `✗ Cannot tell the agent's state directory (${sd.problem}). Fix the service's settings, then run nyan update again. Nothing was changed.`))
+    return 2
+  }
+  process.env.NYAN_REMOTE_STATE_DIR = sd.dir
   const kind = serviceKind(platform(), homedir())
   const isGit = existsSync(join(ROOT, '.git'))
   const plan = updatePlan({ root: ROOT, isGit, kind, home: homedir() })

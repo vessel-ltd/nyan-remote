@@ -33,7 +33,11 @@ What each route relies on, so you can pick the one that fits your machine:
 
 - **The nyan-team relay (the default)** carries only end-to-end encrypted traffic between your phone and your PC.
   It sees which machine and which phone connect, when, and how much, but not what is sent. Each phone proves it holds
-  its key, and a registered phone can be revoked from the phone or with `nyan devices`.
+  its key, and a registered phone can be revoked from the phone or with `nyan devices`. Revoking a phone also turns off
+  the auto-approve it switched on and ends the cross-PC team links it set up on that machine.
+  The relay cannot read or forge a request, but it can **delay** one: it can hold a request your phone has already shown
+  as failed and pass it on later, while that phone's connection to the machine is still open on the agent's side. The
+  request then runs once, late. Restarting the agent or revoking the phone ends any such held request.
 - **The Tailscale route** (self-hosting with `tailscale serve`) trusts the identity headers that `tailscale serve`
   adds, and assumes **you are the only OS user on that PC**: anyone logged in to the same PC can reach
   `127.0.0.1:7777` and send those headers.

@@ -27,6 +27,7 @@
 import { isCodexSessionId, shortSessionId } from './codex/ids.ts'
 import type { Interaction, PermissionRequest } from '../../shared/types.ts'
 import { requiresInteraction } from './claude/interaction.ts'
+import { aliveProcStartFreshSync, sameProcStart } from './claude/sessionIndex.ts'
 import { readJsonFile, writeJson } from './state.ts'
 import { t } from '../../shared/i18n.ts'
 import { reasonText } from './reasons.ts'
@@ -74,6 +75,17 @@ export interface AutoApproveEntry {
   until: string
   /** When it was enabled (ISO8601) */
   at: string
+  /**
+   * ★ The phone that turned it on (its full key fingerprint), when it was a phone: revoking that phone turns it off
+   *   (2026-12-08 security review). ⚠️ Optional: older agents ignore it when they read the file (`validEntry` rebuilds).
+   */
+  device?: string
+  /**
+   * ★★ The Claude process it was turned on for (round 1 of the 2026-12-08 review): it passes only while that very process
+   *   runs (`shouldAutoApprove`), and is ended once it is gone. A session resumed later is another process and never
+   *   inherits it. ⚠️ Absent when the process could not be found (an older CLI, Codex, agy): then as before (SessionEnd).
+   */
+  proc?: { pid: number; procStart: string }
 }
 
 interface Stored {
@@ -244,7 +256,15 @@ function validEntry(raw: unknown): Active | undefined {
   //      Without the check, a "de facto unlimited" entry could be created from outside (= breaking the premise that the expiry balances the risk).
   //   ⚠️ **Shortening** is allowed (for manual checks that rewrite `until` to something near / VERIFY).
   if (untilMs > atMs + AUTO_APPROVE_MAX_MS) return undefined
-  return { entry: { scope: 'session', id, until, at }, untilMs }
+  const device = typeof o['device'] === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(o['device']) ? o['device'] : undefined
+  const p = o['proc'] as { pid?: unknown; procStart?: unknown } | undefined
+  const proc =
+    p && typeof p === 'object' && Number.isInteger(p.pid) && (p.pid as number) > 0 && typeof p.procStart === 'string' && p.procStart.length > 0 && p.procStart.length <= 64
+      ? { pid: p.pid as number, procStart: p.procStart }
+      : undefined
+  // ⚠️ A `proc` that is there but unreadable makes no entry (fail-closed: dropping it would let the grant outlive its process)
+  if (o['proc'] !== undefined && !proc) return undefined
+  return { entry: { scope: 'session', id, until, at, ...(device ? { device } : {}), ...(proc ? { proc } : {}) }, untilMs }
 }
 
 /**
@@ -271,7 +291,30 @@ export function shouldAutoApprove(
   if (pendingOff.has(req.sessionId)) return false
   const found = state.active.get(req.sessionId)
   if (!found) return false
-  return found.untilMs > now
+  if (found.untilMs <= now) return false
+  // ★★ Bound to a process: only while that very process runs (a resumed session is another process / round 1).
+  //   ⚠️ A start time that cannot be read now does not pass (the card goes to the phone; the grant stays)
+  return procRunning(found.entry) === true
+}
+
+/** ★ Reads a process's start time now (a test swaps it) */
+let procStartOf: (pid: number) => string | null | undefined = aliveProcStartFreshSync
+
+export function setAutoApproveProcCheckForTest(f: ((pid: number) => string | null | undefined) | undefined): void {
+  procStartOf = f ?? aliveProcStartFreshSync
+}
+
+/**
+ * ★ `true` = that process runs (or the grant is a Codex / agy one, bound elsewhere); `false` = it does not;
+ * `undefined` = cannot tell now.
+ * ⚠️⚠️ A Claude grant with no process is `false` (round 2: one turned on when the process could not be found, or saved by
+ *    a version before the binding, would pass for any process that later takes the session id — a resume).
+ */
+function procRunning(entry: AutoApproveEntry): boolean | undefined {
+  if (!entry.proc) return !bindsClaudeProcess(entry.id)
+  const now = procStartOf(entry.proc.pid)
+  if (now === undefined) return undefined
+  return now !== null && sameProcStart(now, entry.proc.procStart)
 }
 
 /** That session's entry (used for the on-screen mark). ⚠️ `undefined` if expired */
@@ -321,6 +364,15 @@ export async function setAutoApprove(
    * grant usable by the new process).
    */
   installed?: () => void,
+  /** ★ The phone asking (full key fingerprint), kept on the entry so revoking that phone turns it off */
+  device?: string,
+  /**
+   * ★★ Whether the asker is still allowed, checked when an "on" takes effect (round 1 of the 2026-12-08 review): a phone
+   *    revoked while its "on" was saving must not leave a grant behind (`requestStillAuthorized` in auth.ts)
+   */
+  stillAllowed?: () => boolean,
+  /** ★ The Claude process to bind it to (`liveClaudeProcess` / see `AutoApproveEntry.proc`) */
+  proc?: { pid: number; procStart: string },
 ): Promise<SetResult> {
   const who = by ? ` by=${by}` : ''
   if (!sessionId) return { ok: false, reason: t('セッションが指定されていません', 'No session was specified.'), saved: false }
@@ -333,7 +385,7 @@ export async function setAutoApprove(
   // ★ An "on" on its way is known at once (a Codex snapshot must be able to cancel it / `endCodexAutoApproveOutside`)
   if (on) pendingOn.set(sessionId, (pendingOn.get(sessionId) ?? 0) + 1)
   try {
-    return await toggle(sessionId, on, now, duration, who, askedAt, installed)
+    return await toggle(sessionId, on, now, duration, who, askedAt, installed, device, stillAllowed, proc)
   } finally {
     if (on) {
       const n = (pendingOn.get(sessionId) ?? 1) - 1
@@ -372,6 +424,9 @@ async function toggle(
   who: string,
   askedAt: number,
   installed?: () => void,
+  device?: string,
+  stillAllowed?: () => boolean,
+  proc?: { pid: number; procStart: string },
 ): Promise<SetResult> {
   // ★★ **Serialize the whole toggle** (2026-09-07 codex, high #1).
   //
@@ -415,6 +470,8 @@ async function toggle(
       id: sessionId,
       until: new Date(untilMs).toISOString(),
       at: new Date(now).toISOString(),
+      ...(device ? { device } : {}),
+      ...(proc ? { proc } : {}),
     }
     // ★★ Save first (do not start passing if saving failed).
     //   ⚠️ The set is **current memory + this entry** (do not drop other sessions)
@@ -431,6 +488,14 @@ async function toggle(
     //      reports a failure like any other (ninth review, high: a rewrite here whose failure nobody saw left the entry
     //      in the file, and a restart revived it).
     if (cancelledBy(sessionId, askedAt)) return { ok: true }
+    // ★★ The asker was revoked while this was saving: never installed, and the file written again without it.
+    //   ⚠️ Checked here, inside the chain, at the moment it would take effect: a revocation after this point finds the
+    //      entry in memory (`endAutoApproveSetBy`), one before it is seen here.
+    if (stillAllowed && !stillAllowed()) {
+      const undo = memoryOnly(sessionId) ? ({ ok: true } as const) : await writeState([...active.values()].map((a) => a.entry))
+      console.warn(t(`[auto] 自動承認オンを取り消した（端末が失効） session=${shortSessionId(sessionId)}${who}${undo.ok ? '' : '（ファイルに残った・再起動で戻る）'}`, `[auto] Auto-approve on dropped (the phone was revoked) session=${shortSessionId(sessionId)}${who}${undo.ok ? '' : ' (left in the file; a restart revives it)'}`))
+      return { ok: false, reason: t('この端末は失効しています', 'This phone has been revoked.'), saved: undo.ok }
+    }
     const found: Active = { entry, untilMs }
     active.set(sessionId, found)
     installed?.()
@@ -494,6 +559,69 @@ export async function endCodexAutoApproveOutside(
   return { ended, failed }
 }
 
+/**
+ * ★★ A phone was revoked: turn off what it turned on (2026-12-08 security review). Before, a stolen phone's 24 hours
+ *    of "approve everything" outlived its revocation.
+ */
+export async function endAutoApproveSetBy(device: string): Promise<{ ended: string[]; failed: string | undefined }> {
+  if (state.kind !== 'ok') return { ended: [], failed: undefined }
+  // ⚠️ An entry with no phone on it could be this one's (saved by a version before 2026-12-08, or turned on over Tailscale):
+  //    its owner is unknown, so it ends too (round 1: older grants survived the revocation). Turning off is the safe direction.
+  const ids = [...state.active.values()].filter((a) => a.entry.device === undefined || a.entry.device === device).map((a) => a.entry.id)
+  const ended: string[] = []
+  let failed: string | undefined
+  for (const { id, r } of await Promise.all(ids.map(async (id) => ({ id, r: await endSessionAutoApprove(id) })))) {
+    if (r.had) ended.push(id)
+    if (!r.ok) failed = r.reason
+  }
+  return { ended, failed }
+}
+
+/**
+ * ★★ End the entries whose bound Claude process is gone, and Claude entries bound to none (round 1 and 2 of the
+ *   2026-12-08 review; run every minute). They stopped passing already (`shouldAutoApprove`); this takes them off the
+ *   phone and out of the file.
+ * ⚠️ Only a process known to be gone (a start time that cannot be read now is not "gone").
+ */
+export function endAutoApproveProcessGone(): Promise<{ ended: string[]; failed: string | undefined }> {
+  return endEntriesWhere((a) => procRunning(a.entry) === false)
+}
+
+/**
+ * ★★ End the entries turned on by a phone that is not registered now (round 2 of the 2026-12-08 review): a revocation
+ *   whose clean-up could not be written (the file kept the grant, and a restart loaded it) is caught here.
+ * @param registered the fingerprints of every registered phone. ⚠️ Call it only when the device list is known (not broken)
+ * @param asOf when that list was read
+ */
+export function endAutoApproveOwnerGone(registered: ReadonlySet<string>, asOf: number): Promise<{ ended: string[]; failed: string | undefined }> {
+  // ⚠️ Only grants turned on before the list was read (a phone paired just after it could have turned one on / agy round 3)
+  return endEntriesWhere((a) => a.entry.device !== undefined && !registered.has(a.entry.device) && Date.parse(a.entry.at) < asOf)
+}
+
+/**
+ * ★ Drop the entries that match, inside the chain, each only if it is still the very entry that matched.
+ * ⚠️⚠️ Not `endSessionAutoApprove` (round 2): that cancels an "on" still saving for the same session — a fresh grant for
+ *    the resumed process was dropped while the phone was told it was on. Here a newer entry is simply not touched.
+ */
+async function endEntriesWhere(match: (a: Active) => boolean): Promise<{ ended: string[]; failed: string | undefined }> {
+  if (state.kind !== 'ok') return { ended: [], failed: undefined }
+  return await enqueue(async () => {
+    if (state.kind !== 'ok') return { ended: [], failed: undefined }
+    const active = state.active
+    const ended: string[] = []
+    for (const a of [...active.values()]) {
+      if (!match(a) || active.get(a.entry.id) !== a) continue
+      active.delete(a.entry.id)
+      clearTimer(a.entry.id)
+      changes.set(a.entry.id, (changes.get(a.entry.id) ?? 0) + 1)
+      ended.push(a.entry.id)
+    }
+    if (ended.length === 0 || ended.every(memoryOnly)) return { ended, failed: undefined }
+    const saved = await writeState([...active.values()].map((x) => x.entry))
+    return { ended, failed: saved.ok ? undefined : saved.reason }
+  })
+}
+
 /** Ticks for every toggle asked and every session end (orders them; see `endSessionAutoApprove`) */
 let seq = 0
 /** Sessions that ended while their cleanup waits in the chain: when they ended */
@@ -534,6 +662,16 @@ function enqueue<T>(op: () => Promise<T>): Promise<T> {
  * which an agent restart forgets anyway. ⚠️ Never written, and ignored when read (codex review: an older agent read
  * back a persisted agy grant it could neither use nor turn off, and the phone showed it on).
  */
+/** ★ A Claude session's grant: always bound to its process (`proc`). Codex threads and agy conversations are bound elsewhere */
+function bindsClaudeProcess(id: string): boolean {
+  return requireClaudeProc && !memoryOnly(id) && !isCodexSessionId(id)
+}
+let requireClaudeProc = true
+/** ★ Tests about other things turn Claude grants on without a process. ⚠️ Never from production code */
+export function requireClaudeProcessForTest(on: boolean): void {
+  requireClaudeProc = on
+}
+
 function memoryOnly(id: string): boolean {
   return id.startsWith('agy-')
 }

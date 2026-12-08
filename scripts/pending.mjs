@@ -29,6 +29,7 @@
 
 import { readFileSync } from 'node:fs'
 import { t } from '../shared/i18n.ts'
+import { printable } from '../shared/reveal.ts'
 import { initCliLang, agentUrl } from './lib/lang.mjs'
 // ★★ **Unexpected exceptions always give 3** (2026-09-23 / codex round 13, medium #4).
 //   ⚠️⚠️ By default Node exits with **1** on an uncaught exception = **the same as "approvals pending"**.
@@ -130,7 +131,7 @@ for (const way of ways) {
 if (!res.ok) {
   // ⚠️⚠️ **Never mix with "approvals pending" (1)**. Could not check is 3
   // ⚠️ Read the body only once (t() builds both arguments = a second read would throw)
-  const detail = (await res.text()).slice(0, 200)
+  const detail = printable((await res.text()).slice(0, 200))
   console.error(t(`✗ 確かめられませんでした（${res.status}）: ${detail}`, `✗ Could not check (${res.status}): ${detail}`))
   if (!login) {
     console.error(
@@ -209,8 +210,8 @@ if (autoApprove.length > 0) {
     const left = Math.round((Date.parse(a?.until) - Date.now()) / 60000)
     console.log(
       t(
-        `  ${String(a?.id ?? '?').slice(0, 8)}  残り ${left} 分（${new Date(a?.until ?? 0).toLocaleTimeString()} まで）`,
-        `  ${String(a?.id ?? '?').slice(0, 8)}  ${left} min left (until ${new Date(a?.until ?? 0).toLocaleTimeString()})`,
+        `  ${printable(String(a?.id ?? '?').slice(0, 8))}  残り ${left} 分（${new Date(a?.until ?? 0).toLocaleTimeString()} まで）`,
+        `  ${printable(String(a?.id ?? '?').slice(0, 8))}  ${left} min left (until ${new Date(a?.until ?? 0).toLocaleTimeString()})`,
       ),
     )
   }
@@ -256,7 +257,10 @@ console.log(
 for (const p of permissions) {
   // ⚠️ **Never crash** on a malformed shape (if they are known to exist, stopping with 1 is the job)
   const hhmm = new Date(p?.at ?? 0).toLocaleTimeString()
-  console.log(`  ${hhmm}  [${p?.account ?? '?'}] ${p?.project ?? '?'}  ${p?.toolName ?? '?'}: ${String(p?.summary ?? '').slice(0, 60)}`)
+  // ⚠️⚠️ Every field is agent-supplied (the command comes from the model): never print it raw (ESC / OSC 52 run in the terminal)
+  console.log(
+    `  ${hhmm}  [${printable(p?.account ?? '?')}] ${printable(p?.project ?? '?')}  ${printable(p?.toolName ?? '?')}: ${printable(String(p?.summary ?? '').slice(0, 60))}`,
+  )
 }
 console.log(t('\n→ 先に答えてから（スマホでもPCでも可）再起動してください', '\n→ Answer them first (on the phone or PC), then restart'))
 process.exit(1)

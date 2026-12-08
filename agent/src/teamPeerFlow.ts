@@ -28,7 +28,7 @@ import {
   type Team,
 } from './team.ts'
 import { endTeam, keepLeadReports, tellLeader } from './teamHooks.ts'
-import { BOOT_ID, dropExpiredInvites, logText, PEER_GONE_MS, peerGrant, peerRequest, releasePeer, type PeerGrant } from './teamPeer.ts'
+import { BOOT_ID, cancelInvitesBy, dropExpiredInvites, logText, PEER_GONE_MS, peerGrant, peerRequest, releasePeer, takeSetUpBy, type PeerGrant } from './teamPeer.ts'
 
 /** How often each side checks the other */
 export const PEER_CHECK_MS = 30_000
@@ -248,10 +248,11 @@ export function removeRemote(team: Team, member: RemoteMember, why: string): { d
 }
 
 /** ★ A: members on a PC left (that PC said so, or it is gone): taken out, and the lead is told once */
-export function remoteLeft(team: Team, members: readonly RemoteMember[], ja: string, en: string): void {
+export function remoteLeft(team: Team, members: readonly RemoteMember[], ja: string, en: string, quiet = true): void {
   let disbanded = false
   for (const m of members) {
-    const r = quietly(() => removeRemote(team, m, en))
+    // ⚠️ `quiet` = that PC already knows (it said so, or it is gone); a revocation here must tell it
+    const r = quiet ? quietly(() => removeRemote(team, m, en)) : removeRemote(team, m, en)
     if (r?.disbanded) disbanded = true
   }
   if (members.length === 0) return
@@ -386,4 +387,52 @@ export function startPeerTimers(): void {
   if (timers) return
   timers = true
   setInterval(() => void peerCheckNow().catch(() => undefined), PEER_CHECK_MS).unref()
+}
+
+/**
+ * ★★ A phone was revoked: end every cross-PC member it set up (2026-12-08 security review).
+ *   B: its invites are cancelled and the members hosted through them leave (the lead's PC is told and loses its way in).
+ *   A: the members it added from another PC are taken out (that PC is told to let them go and loses its way in).
+ * ⚠️ Only what this phone set up (round 1: members another phone added to the same team stay).
+ * ⚠️ Never throws (the revocation itself stands whatever happens here).
+ * @returns how many invites were cancelled and how many members ended
+ */
+export function endPeerLinksSetUpBy(device: string): { invites: number; members: number } {
+  let members = 0
+  const invites = cancelInvitesBy(device)
+  const remoteByTeam = new Map<Team, RemoteMember[]>()
+  for (const what of takeSetUpBy(device)) {
+    try {
+      const m = /^(hosted|remote):([^/]+)\/(.+)$/.exec(what)
+      if (!m) continue
+      const team = teamById(m[2]!)
+      if (!team) continue
+      if (m[1] === 'hosted') {
+        if (!peerLed(team)) continue
+        const member = team.members.find((x) => x.name === m[3])
+        if (!member) continue
+        // ★ Not quietly: the lead's PC hears that this member left (`memberRemoved`)
+        removeMember(member.sessionId)
+        console.log(`[team] member removed team=${team.id} ${member.name} (the phone that invited it was revoked)`)
+        members++
+        continue
+      }
+      if (peerLed(team)) continue
+      const member = (team.remote ?? []).find((x) => x.name === m[3])
+      if (member) remoteByTeam.set(team, [...(remoteByTeam.get(team) ?? []), member])
+    } catch (err) {
+      console.log(`[team] could not end a link set up by a revoked phone (${what}): ${logText(err)}`)
+    }
+  }
+  for (const [team, list] of remoteByTeam) {
+    try {
+      // ★ Not quietly: the member's PC is told to let them go (`remoteRemoved`); the lead is told once
+      remoteLeft(team, list, 'それを足したスマホが失効した', 'the phone that added them was revoked', false)
+      members += list.length
+    } catch (err) {
+      console.log(`[team] could not end a link set up by a revoked phone (team ${team.id}): ${logText(err)}`)
+    }
+  }
+  if (members > 0) changed()
+  return { invites, members }
 }

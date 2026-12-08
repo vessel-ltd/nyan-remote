@@ -1698,12 +1698,22 @@ export function visibleHead(text: string): string {
  *
  * ★ The agent (refusing it on every route: keystrokes and the inbox) and the UI (Send disabled) look at **this one function**.
  */
-export function looksLikeCommand(text: string): '/' | '!' | null {
+export function looksLikeCommand(text: string): '/' | '!' | 'exit' | null {
   const head = visibleHead(text)
   if (head.startsWith('/')) return '/'
   if (head.startsWith('!')) return '!'
+  if (EXIT_WORDS.has(head.replace(INVISIBLE_ANYWHERE, '').trim())) return 'exit'
   return null
 }
+
+/**
+ * ★★ Bodies the CLI turns into `/exit` by themselves (2026-12-08 security review / measured in the Claude Code
+ * 2.1.33x binary: `["exit","quit",":q",":q!",":wq",":wq!"].includes(input.trim())` ⇒ the session ends, no `/`).
+ * ⚠️ Exact and case-sensitive like the CLI. ⚠️ The CLI also strips invisible characters first, so we do too.
+ * ⚠️ If a CLI update adds words, add them here (refusing is the only safe way: rewriting breaks with CLI updates).
+ */
+export const EXIT_WORDS: ReadonlySet<string> = new Set(['exit', 'quit', ':q', ':q!', ':wq', ':wq!'])
+const INVISIBLE_ANYWHERE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
 
 /**
  * ★★★ Why a body that `looksLikeCommand` is refused (2026-11-10). **One copy**: the agent's 400 and the UI's
@@ -1712,7 +1722,7 @@ export function looksLikeCommand(text: string): '/' | '!' | null {
  */
 export function commandLikeMessage(): string {
   return t(
-    '`/` や `!` で始まる文は送れません（PC でコマンドとして実行されるため）。前に語を足してください（例:「パス /home/... を見て」）。コマンドはメニューから実行できます',
-    'Messages starting with `/` or `!` cannot be sent (the PC would run them as a command). Add a word in front (e.g. "look at the path /home/..."). Commands can be run from the menu.',
+    '`/` や `!` で始まる文と、`exit`・`quit`・`:q` だけの文は送れません（PC でコマンドとして実行されるため）。前に語を足してください（例:「パス /home/... を見て」）。コマンドはメニューから実行できます',
+    'Messages starting with `/` or `!`, and a bare `exit`, `quit` or `:q`, cannot be sent (the PC would run them as a command). Add a word in front (e.g. "look at the path /home/..."). Commands can be run from the menu.',
   )
 }

@@ -27,6 +27,9 @@ import {
   revokeDevice,
 } from '../devices.ts'
 import { removeSubscriptionsFor } from '../push.ts'
+import { endAutoApproveSetBy } from '../autoApprove.ts'
+import { endPeerLinksSetUpBy } from '../teamPeerFlow.ts'
+import { broadcast } from '../events.ts'
 import { HttpError, readJsonBody } from '../router.ts'
 import { selfAgentUrl } from '../tailscale.ts'
 import { t } from '../../../shared/i18n.ts'
@@ -167,6 +170,23 @@ export async function deviceRevoke(ctx: {
   //      merely aftercare ⇒ **do not throw** here (the revocation stands even if the subscription file is corrupt).
   //      ★ Log that it could not be dropped (do not pretend it silently disappeared).
   //   ⚠️ The fingerprint is **not recomputed separately**; it comes from the single `fingerprint` (same value as the list = the value in the subscription).
+  // ★★ What that phone set up goes with it (2026-12-08 security review): its auto-approve, and the links to other PCs
+  //    it admitted (an attacker's key invited from a stolen phone kept typing, reading and approving after revocation).
+  //    ⚠️ Aftercare like the subscriptions below: never rolls the revocation back, never throws.
+  try {
+    const fp = await fingerprint(fromBase64Url(key))
+    const auto = await endAutoApproveSetBy(fp)
+    if (auto.ended.length > 0) {
+      console.log(t(`[auto] 失効した端末がオンにした自動承認を切りました: ${auto.ended.length} 件`, `[auto] Turned off ${auto.ended.length} auto-approve entries the revoked device turned on`))
+      // ★ The other phones' lists drop the mark now, not at their next poll
+      broadcast({ type: 'sessions-changed', at: new Date().toISOString() })
+    }
+    if (auto.failed) console.error(t(`[auto] 保存に失敗（再起動で戻る）: ${auto.failed}`, `[auto] Could not save (a restart revives them): ${auto.failed}`))
+    const links = endPeerLinksSetUpBy(fp)
+    if (links.invites + links.members > 0) console.log(t(`[team] 失効した端末が繋いだほかの PC との連携を終えました: 招待 ${links.invites} 件・メンバー ${links.members} 人`, `[team] Ended the links to other PCs the revoked device set up: ${links.invites} invites, ${links.members} members`))
+  } catch (e) {
+    console.error(t('[devices] 失効した端末の後始末に失敗: ', '[devices] Could not clean up after the revoked device: ') + (e instanceof Error ? e.message : String(e)))
+  }
   try {
     const dropped = await removeSubscriptionsFor(await fingerprint(fromBase64Url(key)))
     if (dropped > 0) console.log(t(`[push] 失効に伴い購読を落としました: ${dropped} 件`, `[push] Removed ${dropped} subscriptions of the revoked device`))

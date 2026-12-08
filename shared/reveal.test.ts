@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { hasBidi, hasHidden, reveal } from './reveal.ts'
+import { hasBidi, hasHidden, printable, reveal } from './reveal.ts'
 
 const labels = (text: string) => reveal(text).filter((p) => p.kind === 'hidden').map((p) => (p.kind === 'hidden' ? p.label : ''))
 const visible = (text: string) => reveal(text).map((p) => (p.kind === 'text' ? p.text : `[${p.label}]`)).join('')
@@ -82,4 +82,14 @@ test("reveal 'bidi': only direction controls are marked (labels keep emoji ZWJ a
 test('hasBidi: direction controls only', () => {
   assert.equal(hasBidi('a\u2067b'), true)
   assert.equal(hasBidi(undefined, 'x\u200Dy\u00A0z'), false)
+})
+
+test('★★ printable: terminal control sequences come out as visible marks (2026-12-08 security review)', () => {
+  const osc52 = '\u001b]52;c;ZWNobyBoaQ==\u0007\u001b[1A\u001b[2Krm -rf x'
+  const out = printable(osc52)
+  assert.doesNotMatch(out, /[\u0000-\u001f\u007f-\u009f]/u, 'a raw control character reached the terminal')
+  assert.ok(out.startsWith('<U+001B>]52;c;'), out)
+  assert.equal(printable('a\nb\tc\rd'), 'a<U+000A>b<U+0009>c<U+000D>d')
+  assert.equal(printable('ふつうの名前 nyan-remote'), 'ふつうの名前 nyan-remote', 'ordinary text is unchanged')
+  assert.equal(printable(undefined), '')
 })
