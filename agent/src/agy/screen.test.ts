@@ -219,6 +219,52 @@ test('★ the input box: empty, a draft, or none on the screen', () => {
   assert.equal(inputRowOf('> quoted text\nmore'), undefined)
 })
 
+test('★★ the grey mode hint in an empty box reads as empty (measured agy 1.5.27), also cut short at a narrow pane’s edge', () => {
+  for (const hint of [
+    'Auto mode: edits & safe commands auto-approved (shift+tab to cycle)',
+    'Plan mode: research & plan only (shift+tab to cycle)',
+    'Accept-edits mode: file edits auto-approved (shift+tab to cycle)',
+    'Best-of-N mode: parallel arms, /model to pick models (shift+tab to cycle)',
+  ]) {
+    assert.equal(inputRowOf(parentWith(`> ${hint}`)), '', hint)
+    assert.deepEqual(inputBoxOf(parentWith(`> ${hint}`)), [''], hint)
+  }
+  // cut at a 50-column pane's edge (as measured: 49 characters under 50-column rules)
+  const R50 = '─'.repeat(50)
+  const narrow = (row: string): string => ['  ok', R50, row, R50, '? for shortcuts'].join('\n')
+  for (const row of ['> Plan mode: research & plan only (shift+tab t...', '> Accept-edits mode: file edits auto-approved ...', '> Auto mode: edits & safe commands auto-approv...']) {
+    assert.equal(inputRowOf(narrow(row)), '', row)
+    assert.deepEqual(inputBoxOf(narrow(row)), [''], row)
+  }
+  // drafts stay drafts: another mode's words, a hint's start not at the edge, a cut no hint starts with, text after a hint
+  for (const draft of [
+    'Review mode: ask before editing (shift+tab to cycle)',
+    'Auto mode: edits & safe commands auto-approved',
+    'Auto mode: ...',
+    'Plan mode: research & plan only (shift+tab t...',
+    'Plan mode: write it all...',
+    'Auto mode: edits & safe commands auto-approved (shift+tab to cycle) and more',
+  ]) {
+    assert.equal(inputRowOf(parentWith(`> ${draft}`)), draft, draft)
+    assert.deepEqual(inputBoxOf(parentWith(`> ${draft}`)), [draft], draft)
+  }
+  assert.equal(inputRowOf(narrow('> Plan mode: write it all down for the team, now...')), 'Plan mode: write it all down for the team, now...')
+  // a whole hint with "..." after it, where the hint would fit (58 columns: not a cut / codex review)
+  const R58 = '─'.repeat(58)
+  const dotted = ['  ok', R58, '> Plan mode: research & plan only (shift+tab to cycle)...', R58, '? for shortcuts'].join('\n')
+  assert.equal(inputRowOf(dotted), 'Plan mode: research & plan only (shift+tab to cycle)...')
+  assert.deepEqual(inputBoxOf(dotted), ['Plan mode: research & plan only (shift+tab to cycle)...'])
+  // an indented copy of a hint (codex review)
+  const indented = parentWith('>   Plan mode: research & plan only (shift+tab to cycle)')
+  assert.equal(inputRowOf(indented), 'Plan mode: research & plan only (shift+tab to cycle)')
+  assert.deepEqual(inputBoxOf(indented), ['Plan mode: research & plan only (shift+tab to cycle)'])
+  // a draft starting with a hint's text, then its own indented "────" line (codex review)
+  const ruled = ['  ok', RULE, '> Plan mode: research & plan only (shift+tab to cycle)', `  ${RULE}`, '  why?', RULE, '? for shortcuts'].join('\n')
+  assert.equal(inputRowOf(ruled), 'Plan mode: research & plan only (shift+tab to cycle)')
+  const twoRows = ['  ok', RULE, '> Plan mode: research & plan only (shift+tab to cycle)', '  more', RULE, '? for shortcuts'].join('\n')
+  assert.deepEqual(inputBoxOf(twoRows), ['Plan mode: research & plan only (shift+tab to cycle)', 'more'])
+})
+
 test('★ the input box with all its rows (a draft of several lines, measured 1.5.14); the slash list under it is not the box', () => {
   assert.deepEqual(inputBoxOf(parentWith('>')), [''])
   assert.deepEqual(inputBoxOf(parentWith('> abc')), ['abc'])

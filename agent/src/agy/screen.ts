@@ -338,6 +338,33 @@ export function sameQuestionText(shown: string, question: string): boolean {
 const RULE = /^─{8,}$/
 
 /**
+ * ★ The grey hint agy draws in an empty input box while a mode other than the default one is on (measured 1.5.27):
+ * "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)". The relay's screen keeps no colours, so it
+ * read as a draft, and a team's send (typed only into an empty box) was refused as "not-empty" (2026-12-09).
+ * ⚠️ Only agy's own hints, whole (a draft of the same shape with other words stays a draft / codex review).
+ * ⚠️ A narrow pane cuts it short with "..." at its right edge ("> Plan mode: research & plan only (shift+tab t...":
+ *    49 characters under 50-column rules, measured): a cut counts only when it reaches that edge (`width` = the rule's
+ *    length) and is the start of a hint too long for the row, so a short draft such as "Auto mode: ..." stays a draft,
+ *    and so does a whole hint with "..." after it where the hint would fit (codex review).
+ * ⚠️ `row` as drawn after "> " (not trimmed): an indented copy of a hint stays a draft (codex review).
+ * ⚠️ Accepted: a draft that is exactly such a hint (or fills the row with the start of one) reads as empty — the text
+ *    typed after it would be sent joined to it. The screen keeps no colours to tell them apart.
+ */
+const MODE_HINTS = [
+  'Auto mode: edits & safe commands auto-approved (shift+tab to cycle)',
+  'Plan mode: research & plan only (shift+tab to cycle)',
+  'Accept-edits mode: file edits auto-approved (shift+tab to cycle)',
+  'Best-of-N mode: parallel arms, /model to pick models (shift+tab to cycle)',
+] as const
+
+export function modeHint(row: string, width: number): boolean {
+  if ((MODE_HINTS as readonly string[]).includes(row)) return true
+  if (!row.endsWith('...') || [...`> ${row}`].length < width - 1) return false
+  const head = row.slice(0, -3)
+  return head.includes(' mode: ') && MODE_HINTS.some((h) => h.startsWith(head) && [...`> ${h}`].length > width - 1)
+}
+
+/**
  * ★ What agy's input box holds on the parent's view: the row "> …" between two rules (measured 1.5.14:
  * "────" / "> abc" / "────"); '' when empty, undefined when no input box is on the screen (a dialog, a subagent's view).
  */
@@ -348,7 +375,11 @@ export function inputRowOf(screen: string): string | undefined {
     //    also one wrapped or cut short (agy review)
     if (inSubagentList(rows, i)) continue
     const m = /^>(?: (.*))?$/.exec(rows[i]!)
-    if (m && RULE.test(rows[i - 1]!.trim()) && RULE.test(rows[i + 1]!.trim())) return (m[1] ?? '').trim()
+    if (m && RULE.test(rows[i - 1]!.trim()) && RULE.test(rows[i + 1]!.trim())) {
+      const row = (m[1] ?? '').trim()
+      // ⚠️ The hint only above the box's own closing rule (flush left): not a draft whose own indented "────" follows it
+      return RULE.test(rows[i + 1]!) && modeHint(m[1] ?? '', [...rows[i - 1]!.trim()].length) ? '' : row
+    }
   }
   return undefined
 }
@@ -368,7 +399,8 @@ export function inputBoxOf(screen: string): string[] | undefined {
     if (!m || !RULE.test(rows[i - 1]!)) continue
     const box = [(m[1] ?? '').trim()]
     for (let j = i + 1; j < rows.length; j++) {
-      if (RULE.test(rows[j]!)) return box
+      // (the mode hint shows only in an empty box: one row)
+      if (RULE.test(rows[j]!)) return box.length === 1 && modeHint(m[1] ?? '', [...rows[i - 1]!].length) ? [''] : box
       if (rows[j] !== '' && !rows[j]!.startsWith('  ')) break
       box.push(rows[j]!.trim())
     }

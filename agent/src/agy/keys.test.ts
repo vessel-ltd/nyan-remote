@@ -2610,6 +2610,11 @@ test('★★ send (a team’s, `emptyBoxOnly`): typed only into an empty box; an
   assert.equal((await sendToAgy(A, 'more', l.deps, undefined, only)).reason, 'draft')
   await settle()
   assert.equal(l.got.join(''), '')
+  // ★ the empty box showing the grey mode hint (agy 1.5.27): typed (it was refused as "not-empty" / 2026-12-09)
+  withScreenPane(l, () => ['  hi', RULE60, '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)', RULE60, '? for shortcuts'].join('\n'))
+  const hinted = await sendToAgy(A, 'hinted', l.deps, undefined, only)
+  assert.equal(hinted.ok, true, hinted.message)
+  assert.ok(l.got.join('').includes('hinted'))
   // the empty box: typed
   withScreenPane(l, () => ['  hi', RULE60, '>', RULE60, '? for shortcuts'].join('\n'))
   const ok = await sendToAgy(A, 'more', l.deps, undefined, only)
