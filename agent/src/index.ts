@@ -213,15 +213,21 @@ async function main(): Promise<void> {
       return agyCards.unsureAbout(conv) ? undefined : false
     },
     // ★ The same text builder and sender as Claude and Codex
-    send: async (row, fields, current) => {
+    send: async (row, fields, current, at) => {
       const push = async (guard?: () => boolean): Promise<number> =>
         (await sendToAll(withPendingPerms(codexPayload(row, fields, new Date().toISOString(), toPushPayload)), undefined, () => (current?.() ?? true) && (guard?.() ?? true))).sent
       // ★ A team member (docs/TEAM.md §9): its turn end is reported to the leader instead of ringing; the phone rings
       //   when that report does not get through (its own count: a failed push is tried again by the notifier)
       // ⚠️ A member's "done" is not sent to the phone once the leader got that turn (`agyPhoneFallback`)
       // ★ With the completion's own turn when known (codex review: the latest turn, read later, was another one)
-      const fallback = (turn?: { turn: number; at: number }): Promise<number> =>
-        agyPhoneFallback(row.sessionId, fields.label, push, turn === undefined ? undefined : () => turn)
+      // ★ The notifier's own completion first when it names its answer (codex review: a member's later answer, read when
+      //   the leader write failed, let an earlier answer the leader already got ring)
+      const fallback = (turn?: { turn: number; at: number; answer?: number }): Promise<number> => {
+        const id = at?.answer !== undefined ? at : (turn ?? at)
+        return agyPhoneFallback(row.sessionId, fields.label, push, id === undefined ? undefined : () => id)
+      }
+      // ★ Not a member (any more): with this completion's own turn and answer (codex review: a turn read later can be
+      //   the next answer's, and the guard then let an answer the leader already got ring)
       return (await agyMemberDone(row, fields.label, fallback, undefined, current)) ?? fallback()
     },
     log: (line) => console.log(line),

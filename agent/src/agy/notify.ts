@@ -13,6 +13,8 @@
 //     whose auto-approve grant the restart ended, stayed silent). Accepted: a restart rings a still-waiting card again.
 //  4. Same turn and same words ⇒ not sent again; for "needs you", same card (each card rings once, like a Claude
 //     approval). ⚠️ Remembered only when a send succeeded. The turn is the last USER_INPUT's step.
+//     ★ For "done", same answer too (2026-12-11): a prompt can be answered twice — "running in the background, I will
+//     report" and, when that task ends, the real result (agy goes on by itself, no new USER_INPUT). Each answer is told.
 //  4b. ★ A send that reached no device is tried again while the row stays in that state (at most every
 //     `RETRY_MS`; codex review: a short push outage left a card waiting with no ring at all, since only changes are told).
 //  5. Never conversation content: the title goes through `notificationText`, which only lets AI titles through.
@@ -54,7 +56,8 @@ export interface AgyNotifyDeps {
    * Build the payload (the one text builder) and send it. Returns how many devices got it.
    * @param current asked right before each device's send (`sendToAll`'s guard): false = the state moved on, not sent
    */
-  send(row: SessionSummary, fields: NotifyFields, current?: () => boolean): Promise<number>
+  /** @param at this completion's turn and answer, when known (a team member's phone fallback checks that answer / codex review) */
+  send(row: SessionSummary, fields: NotifyFields, current?: () => boolean, at?: { turn: number; at: number; answer?: number }): Promise<number>
   tail?: (path: string) => Record<string, unknown>[]
   log?: (line: string) => void
   now?: () => number
@@ -79,6 +82,8 @@ interface Sent {
   label: string
   /** For "needs you": which card (each card of a turn rings once / rule 4) */
   card?: string
+  /** For "done": the answer's step (`TurnEnd.answeredStep` / rule 4) */
+  answer?: number
 }
 
 const ACTIVE = new Set(['working', 'waiting'])
@@ -102,6 +107,8 @@ interface Owed {
   nextAt: number
   /** Rule 12: how many looks in a row could not tell whether auto-approve is answering this card */
   unsure?: number
+  /** For "done": the answer it is for (a retry for another answer, or one no read can confirm, is not sent / rule 4) */
+  answer?: number
 }
 
 /** Rule 12: looks that may hold back a "needs you" while it cannot be told whether auto-approve answers it */
@@ -132,6 +139,16 @@ function cardOf(row: Pick<SessionSummary, 'status' | 'lastActivity'>): string | 
   return row.status === 'waiting' ? row.lastActivity : undefined
 }
 
+/** A `done` row's answer step, when read (rule 4) */
+function answerOf(row: Pick<SessionSummary, 'status'>, end: TurnEnd): { answer?: number } {
+  return row.status === 'done' && end.answered && end.answeredStep !== undefined ? { answer: end.answeredStep } : {}
+}
+
+/** ★ For "done", the same answer when both are known (codex review: a stale look sent answer A while B was current) */
+function answerMatches(a: number | undefined, b: number | undefined, to: string): boolean {
+  return to !== 'done' || a === undefined || b === undefined || a === b
+}
+
 function stateOfTurn(row: Pick<SessionSummary, 'lastActivity'>, end: TurnEnd | undefined): boolean {
   if (end?.turnAt === undefined) return true
   const at = Date.parse(row.lastActivity)
@@ -155,7 +172,7 @@ function newSince(end: { erroredAt?: number; turnAt?: number }, prevAt: number |
 export class AgyNotifier {
   readonly #deps: AgyNotifyDeps
   /** session → its status and turn at the last look */
-  #last: Map<string, { status: string; turn: number | undefined; card?: string; idleAnswer?: number; missingSince?: number }> | undefined
+  #last: Map<string, { status: string; turn: number | undefined; card?: string; idleAnswer?: number; answer?: number; missingSince?: number }> | undefined
   #sent = new Map<string, Sent>()
   /** Rule 4b: session → the push still owed for its current state */
   #owed = new Map<string, Owed>()
@@ -168,7 +185,7 @@ export class AgyNotifier {
   #ringAgain = new Map<string, { seq: number; nextAt: number; card: string | undefined; once?: true }>()
   #ringSeq = 0
   /** The newest snapshot's states, as soon as it is read (rule 6, the sender's guard) */
-  #seen = new Map<string, { status: string; turn: number | undefined; card?: string }>()
+  #seen = new Map<string, { status: string; turn: number | undefined; card?: string; answer?: number }>()
   #seenAt = -Infinity
 
   constructor(deps: AgyNotifyDeps) {
@@ -220,7 +237,7 @@ export class AgyNotifier {
     // ★ The newest state seen, for the sender's guard (rule 6: a push already on its way stops when it moved on)
     if (at >= this.#seenAt) {
       this.#seenAt = at
-      this.#seen = new Map(snap.items.map((x) => [x.row.sessionId, { status: x.row.status, turn: x.end.turn, card: cardOf(x.row) }]))
+      this.#seen = new Map(snap.items.map((x) => [x.row.sessionId, { status: x.row.status, turn: x.end.turn, card: cardOf(x.row), ...answerOf(x.row, x.end) }]))
     }
     return snap
   }
@@ -246,7 +263,18 @@ export class AgyNotifier {
           e.answeredAt !== undefined &&
           before !== undefined &&
           ((was !== undefined && ACTIVE.has(was.status)) ||
+            // ★ another answer of the same prompt after a `done` (agy went on by itself; its children outlive it / codex)
+            (was?.answer !== undefined && was.turn === e.turn && e.answeredStep !== undefined && e.answeredStep !== was.answer && after) ||
             (was?.status === 'idle' && was.idleAnswer === e.answeredAt) ||
+            // ★ a recent answer after a `done` look that read none (as `answerNowRead` / codex review: an unreadable
+            //   start-up look, then the answer held `idle` for a child's closing record, rang nothing)
+            (was?.status === 'done' &&
+              was.answer === undefined &&
+              (was.turn === undefined || was.turn === e.turn) &&
+              e.answeredStep !== undefined &&
+              after &&
+              this.#lastAt !== undefined &&
+              e.answeredAt >= this.#lastAt - 1000) ||
             // ★ a new turn already over when first seen (its running looks fell between two looks / codex review)
             (was !== undefined && was.turn !== undefined && e.turn !== undefined && e.turn !== was.turn && after) ||
             // ★ a conversation's first turn seen already over (no row, or an `idle` row with no turn before): only one
@@ -255,15 +283,30 @@ export class AgyNotifier {
               after &&
               this.#lastAt !== undefined &&
               ((e.turnAt !== undefined && e.turnAt >= this.#lastAt - 1000) || e.answeredAt >= this.#lastAt - 1000)))
-        const held = armed ? { idleAnswer: e.answeredAt! } : {}
-        return [r.sessionId, { status: r.status, turn: after ? e?.turn : before !== undefined ? before.get(r.sessionId)?.turn : e?.turn, ...(card !== undefined ? { card } : {}), ...held }] as const
+        // ⚠️ A transcript not read at all (no turn): the turn and its answer are kept too (codex review: done(A) →
+        //    unreadable → done(B) lost B; an armed rule 7b was lost the same way)
+        const unread = e?.turn === undefined && was?.turn !== undefined
+        //    ★ Also when the read finds the same turn but no answer (a failed tail, the prompt found deeper / codex review)
+        const keepArmed =
+          r.status === 'idle' && was?.status === 'idle' && was.idleAnswer !== undefined && e?.answeredAt === undefined && (unread || e?.turn === was.turn)
+        const held = armed ? { idleAnswer: e.answeredAt! } : keepArmed ? { idleAnswer: was.idleAnswer } : {}
+        // ★ The answer a `done` stands on (rule 4: a second answer of the same prompt is news). ⚠️ Kept from the previous
+        //   look for the same turn when this read has none (a look between the row and its continuation's first call
+        //   forgot it, and the second answer then seen `done` was not news / codex review)
+        // ⚠️ Only a `done` look's answer (codex review: an answer read while the row still said `working` was taken as
+        //    told, and the `done` after one unreadable look was no longer news)
+        //    ⚠️ And only with its turn read (codex review: an answer whose prompt lookup failed replaced A unmatched)
+        const read = r.status === 'done' && after && e?.answered === true && e.turn !== undefined ? e.answeredStep : undefined
+        const keptAnswer = read ?? (was?.answer !== undefined && (unread || was.turn === (after ? e?.turn : was.turn)) ? was.answer : undefined)
+        const answer = keptAnswer === undefined ? {} : { answer: keptAnswer }
+        return [r.sessionId, { status: r.status, turn: unread ? was.turn : after ? e?.turn : before !== undefined ? before.get(r.sessionId)?.turn : e?.turn, ...(card !== undefined ? { card } : {}), ...held, ...answer }] as const
       }),
     )
     // ★ A conversation missing from this look (a lock probe that failed, a file being rewritten) is carried over for a
     //   while instead of read as gone: otherwise its "working" was forgotten and the completion seen after it was not
     //   news, and owed pushes were dropped (codex review). Gone for `MISSING_KEEP_MS` ⇒ forgotten.
     const seenAt = (this.#deps.now ?? Date.now)()
-    const kept = new Map<string, { status: string; turn: number | undefined; card?: string; idleAnswer?: number; missingSince?: number }>(now)
+    const kept = new Map<string, { status: string; turn: number | undefined; card?: string; idleAnswer?: number; answer?: number; missingSince?: number }>(now)
     for (const [id, was] of before ?? []) {
       if (now.has(id)) continue
       const since = was.missingSince ?? seenAt
@@ -274,7 +317,7 @@ export class AgyNotifier {
     this.#lastAt = snap.at
     // Rule 3: the baseline tells only the cards waiting now
     const baseline = before === undefined
-    const prior = before ?? new Map<string, { status: string; turn: number | undefined; card?: string; idleAnswer?: number }>()
+    const prior = before ?? new Map<string, { status: string; turn: number | undefined; card?: string; idleAnswer?: number; answer?: number }>()
     const nowMs = (this.#deps.now ?? Date.now)()
     // a push owed for a state or turn that is over is dropped (codex review: an old turn's "done" was retried after the
     // next turn had been stopped)
@@ -284,7 +327,8 @@ export class AgyNotifier {
       const n = now.get(id)
       // ★ "needs you" by its card (a second agy's prompt can change the turn of the same card / codex review)
       const same = o.status === 'waiting' && o.card !== undefined ? n?.card === o.card : n?.turn === o.turn
-      if (n?.status !== o.status || !same) this.#owed.delete(id)
+      // ★ "done" for another answer of the same prompt (codex review)
+      if (n?.status !== o.status || !same || !answerMatches(n?.answer, o.answer, o.status)) this.#owed.delete(id)
     }
     // ⚠️ By the newest look, not this one (a queued older look must not drop a ring asked for since / codex review)
     for (const [id, ring] of this.#ringAgain) {
@@ -292,9 +336,9 @@ export class AgyNotifier {
       // (a look not yet showing that card keeps it: the request can come before the look that sees the card)
       if (seen && (seen.status !== 'waiting' || seen.card !== ring.card) && seen.status !== 'working') this.#ringAgain.delete(id)
     }
-    const latestOf = async (id: string): Promise<{ status: string; turn: number | undefined; card?: string } | undefined> => {
+    const latestOf = async (id: string): Promise<{ status: string; turn: number | undefined; card?: string; answer?: number } | undefined> => {
       const x = (this.#newest ? await this.#newest : snap).items.find((y) => y.row.sessionId === id)
-      return x && { status: x.row.status, turn: x.end.turn, card: cardOf(x.row) }
+      return x && { status: x.row.status, turn: x.end.turn, card: cardOf(x.row), ...answerOf(x.row, x.end) }
     }
     // ★ For "needs you", the same card too (a queued alert for a card already answered is not sent for the next one)
     const sameCard = (a: string | undefined, b: string | undefined, to: string): boolean => to !== 'waiting' || a === b
@@ -315,6 +359,18 @@ export class AgyNotifier {
       //      codex review)
       const stateAfterTurn = stateOfTurn(row, end)
       const newTurn = from !== undefined && from.turn !== undefined && end.turn !== undefined && end.turn !== from.turn && stateAfterTurn
+      // ★ The same prompt answered again (2026-12-11): agy went on by itself after a background task of its own ended, and
+      //   that second part began and ended between two looks (`done` both times). Same turn, another answer step
+      const newAnswer =
+        to === 'done' &&
+        from?.status === 'done' &&
+        !newTurn &&
+        from.turn === end.turn &&
+        from.answer !== undefined &&
+        end.answered &&
+        end.answeredStep !== undefined &&
+        end.answeredStep !== from.answer &&
+        stateAfterTurn
       const cardKey = cardOf(row)
       // ★ Another card while it still waits (the `working` between two cards was not seen / codex review)
       //   ⚠️ A name going back is an older wait still up after a newer one ended: not new when a "needs you" reached the
@@ -325,7 +381,22 @@ export class AgyNotifier {
       const newCard = to === 'waiting' && from?.status === 'waiting' && cardKey !== undefined && cardKey !== from.card && (laterCard(cardKey, from.card) || !covered)
       // ★ For "needs you" the card alone decides (a second agy's prompt can make the same card look like a new turn's /
       //   codex review); other states go by turn
-      const fresh = from === undefined || from.status !== to || (to === 'waiting' ? newCard : newTurn)
+      // ★ A `done` whose answer was not read, now with a recent one (codex review: a start-up look with a failed tail,
+      //   then the second answer written before the next look). An older answer stays quiet
+      const answerNowRead =
+        to === 'done' &&
+        from?.status === 'done' &&
+        from.answer === undefined &&
+        // (or a look that read neither its turn: the file not readable then / codex review)
+        (from.turn === end.turn || from.turn === undefined) &&
+        end.answered &&
+        // ⚠️ A step read now: an answer whose step is never read cannot be told apart from the one the look before
+        //    missed (codex review: the same record rang on the next look)
+        end.answeredStep !== undefined &&
+        end.answeredAt !== undefined &&
+        prevAt !== undefined &&
+        end.answeredAt >= prevAt - 1000
+      const fresh = from === undefined || from.status !== to || (to === 'waiting' ? newCard : newTurn || newAnswer || answerNowRead)
       // Rule 11
       let ring = to === 'waiting' ? this.#ringAgain.get(row.sessionId) : undefined
       if (ring?.once && ring.card !== undefined && this.#sent.get(row.sessionId)?.card === ring.card) {
@@ -339,6 +410,19 @@ export class AgyNotifier {
       } else if (!fresh) {
         // Rule 4b: the same state, with a push still owed for it
         if (!owed || owed.nextAt > nowMs) continue
+        // ★ A "done" owed for one answer: retried only once a read shows that answer (codex review: a read with no answer
+        //   matched the earlier answer by turn, and the owed one was dropped for good); another answer drops it
+        if (owed.answer !== undefined && to === 'done') {
+          const a = end.answered ? end.answeredStep : undefined
+          if (a === undefined) {
+            owed.nextAt = nowMs + RETRY_MS
+            continue
+          }
+          if (a !== owed.answer) {
+            this.#owed.delete(row.sessionId)
+            continue
+          }
+        }
       } else if (to === 'rate-limited' && (from === undefined || from.status === 'idle') && !newSince(end, prevAt)) {
         // ★ A row seen for the first time at a limit, or coming from idle, rings only when its turn or its error is
         //   newer than the last look (as rule 7 for "done"): reopening an old conversation whose last turn stopped at a
@@ -351,12 +435,14 @@ export class AgyNotifier {
         continue
       } else if (to === 'waiting' || to === 'error' || to === 'rate-limited') {
         // fall through to send
-      } else if (to === 'done' && from !== undefined && (ACTIVE.has(from.status) || newTurn)) {
+      } else if (to === 'done' && from !== undefined && (ACTIVE.has(from.status) || newTurn || newAnswer)) {
         // Rule 2
         if (!end.answered) continue
       } else if (
         to === 'done' &&
-        (from === undefined || from.status === 'idle') &&
+        // ★ also a `done` whose answer was not read (codex review: a start-up look with a failed tail, then the second
+        //   answer written before the next look, was never told); an older answer stays quiet (the time below)
+        (from === undefined || from.status === 'idle' || (from.status === 'done' && from.answer === undefined && (from.turn === end.turn || from.turn === undefined))) &&
         end.answered &&
         end.answeredAt !== undefined &&
         prevAt !== undefined &&
@@ -410,7 +496,8 @@ export class AgyNotifier {
         if (others === undefined) {
           // ⚠️ Cannot tell now (a lock probe failed): tried again later, not dropped (codex review)
           const l = statusLabel(row.status)
-          if (l) this.#owed.set(row.sessionId, { status: to, turn: now.get(row.sessionId)?.turn, label: l, nextAt: nowMs + RETRY_MS })
+          const a = end.answered ? end.answeredStep : undefined
+          if (l) this.#owed.set(row.sessionId, { status: to, turn: now.get(row.sessionId)?.turn, ...(a !== undefined ? { answer: a } : {}), label: l, nextAt: nowMs + RETRY_MS })
           continue
         }
       }
@@ -426,12 +513,17 @@ export class AgyNotifier {
       }
       // Rule 6
       const l = await latestOf(row.sessionId)
-      if (!l) {
-        // ⚠️ The newest look lacks it (a probe that failed): cannot tell ⇒ owed, tried again (not dropped / codex review)
-        this.#owed.set(row.sessionId, { status: to, turn: now.get(row.sessionId)?.turn, ...(cardKey !== undefined ? { card: cardKey } : {}), label, nextAt: nowMs + RETRY_MS })
+      const doneAnswer = to === 'done' && end.answered ? end.answeredStep : undefined
+      const owedFor = { ...(cardKey !== undefined ? { card: cardKey } : {}), ...(doneAnswer !== undefined ? { answer: doneAnswer } : {}) }
+      // ⚠️ The newest look lacks it (a probe that failed), or (for "done") cannot read the turn or the answer the state
+      //    stands on: cannot tell ⇒ owed, tried again (not dropped / codex review: a second answer seen by a look that
+      //    waited, while the newer look could not read the transcript, was lost)
+      const unsure = !l || (to === 'done' && l.status === to && ((l.turn === undefined && end.turn !== undefined) || (l.answer === undefined && doneAnswer !== undefined)))
+      if (unsure) {
+        this.#owed.set(row.sessionId, { status: to, turn: now.get(row.sessionId)?.turn, ...owedFor, label, nextAt: nowMs + RETRY_MS })
         continue
       }
-      if (l.status !== to || !sameTurn(l.turn, end.turn, to) || !sameCard(l.card, cardKey, to)) continue
+      if (l.status !== to || !sameTurn(l.turn, end.turn, to) || !sameCard(l.card, cardKey, to) || !answerMatches(l.answer, end.answeredStep, to)) continue
       // ★ The turn this state belongs to (not merely the newest prompt: a state written before it is the previous
       //   turn's, and is remembered under that turn / codex review)
       const turn = now.get(row.sessionId)?.turn
@@ -439,7 +531,11 @@ export class AgyNotifier {
       // ★ A card is told once; another card of the same turn is news (codex review: the open app closes a "needs you"
       //   that is over, so a second card deduplicated by turn was left without any alert)
       const card = to === 'waiting' ? cardKey : undefined
-      const same = to === 'waiting' && card !== undefined ? prev?.card === card : prev?.turn === turn && prev?.card === card
+      // ★ "Done" once per answer (2026-12-11: a prompt answered again after a background task of its own ended was never
+      //   told — the lead waited for a report that had been written). Either answer not known ⇒ by turn, as before
+      const answer = to === 'done' && end.answered ? end.answeredStep : undefined
+      const sameAnswer = prev?.answer === undefined || answer === undefined || prev.answer === answer
+      const same = to === 'waiting' && card !== undefined ? prev?.card === card : prev?.turn === turn && prev?.card === card && sameAnswer
       if (again === undefined && prev && prev.label === label && same) {
         this.#owed.delete(row.sessionId)
         continue
@@ -461,7 +557,7 @@ export class AgyNotifier {
           label,
         }, () => {
           const n = this.#seen.get(row.sessionId)
-          if (n?.status !== to || !sameTurn(n.turn, end.turn, to) || !sameCard(n.card, cardKey, to)) return false
+          if (n?.status !== to || !sameTurn(n.turn, end.turn, to) || !sameCard(n.card, cardKey, to) || !answerMatches(n.answer, end.answeredStep, to)) return false
           if (!this.#deps.statusNow) return true
           // ⚠️ The direct read once per send, reused for its devices for a second (a Mac's `lsof` per device stalled
           //    the agent / codex review)
@@ -469,7 +565,7 @@ export class AgyNotifier {
           if (!direct || t0 - direct.at > 1000) direct = { at: t0, cur: this.#deps.statusNow(row.sessionId) }
           const cur = direct.cur
           return cur?.status === to && sameTurn(cur.turn, end.turn, to) && sameCard(cur.card, cardKey, to)
-        })
+        }, turn !== undefined && turn === end.turn && end.turnAt !== undefined ? { turn, at: end.turnAt, ...(answer !== undefined ? { answer } : {}) } : undefined)
         .catch((err: unknown) => {
           this.#deps.log?.(`[agy] notify failed: ${err instanceof Error ? err.message : String(err)}`)
           return 0
@@ -480,10 +576,10 @@ export class AgyNotifier {
         // ⚠️ Only the ring asked for before this send started is done (an `owe` made meanwhile stays)
         if (again !== undefined && this.#ringAgain.get(row.sessionId) === again) this.#ringAgain.delete(row.sessionId)
         this.#sent.delete(row.sessionId)
-        this.#sent.set(row.sessionId, { turn, label, ...(card ? { card } : {}) })
+        this.#sent.set(row.sessionId, { turn, label, ...(card ? { card } : {}), ...(answer !== undefined ? { answer } : {}) })
         if (this.#sent.size > MAX_REMEMBERED) this.#sent.delete(this.#sent.keys().next().value as string)
       } else {
-        this.#owed.set(row.sessionId, { status: to, turn, ...(card !== undefined ? { card } : {}), label, nextAt: nowMs + RETRY_MS })
+        this.#owed.set(row.sessionId, { status: to, turn, ...(card !== undefined ? { card } : {}), ...(answer !== undefined ? { answer } : {}), label, nextAt: nowMs + RETRY_MS })
         if (again !== undefined && this.#ringAgain.get(row.sessionId) === again) again.nextAt = nowMs + RETRY_MS
       }
     }

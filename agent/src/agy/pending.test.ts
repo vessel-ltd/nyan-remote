@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { callBeforeState, lastTurnStart, lastTurnStartCached, readTailRecords, turnEnd } from './pending.ts'
+import { backgroundAtAnswer, backgroundTasksRunning, callBeforeState, lastTurnStart, lastTurnStartCached, readTailRecords, turnEnd } from './pending.ts'
 
 const user = (step: number) => ({ step_index: step, type: 'USER_INPUT', content: '<USER_REQUEST>\nx\n</USER_REQUEST>' })
 const PLAN_AT = '2026-11-20T04:00:00Z'
@@ -124,4 +124,69 @@ test('the cached lookup follows a growing file (new prompt found, old one kept) 
   assert.equal(lastTurnStartCached(p)?.turn, 9)
   rmSync(p)
   assert.equal(lastTurnStartCached(p), undefined)
+})
+
+// ★ 2026-12-11 (measured, agy 1.5.27–28): a turn that sent a command to the background ends ("running, I will report");
+//   the task's end comes as a SYSTEM_MESSAGE from `<conversation>/task-<n>` and agy goes on by itself — no new USER_INPUT
+const CONV_ID = 'b3307eea-6710-4527-ada1-cfe7b1afa47e'
+const started = (step: number, task: string) => ({
+  step_index: step,
+  type: 'GENERIC',
+  content: `Created At: 2026-12-11T14:42:33+09:00\nTool is running as a background task with task id: ${task}\nTask Description: cd /home/user/p && npm run check`,
+})
+const taskEnded = (step: number, task: string) => ({
+  step_index: step,
+  type: 'SYSTEM_MESSAGE',
+  source: 'SYSTEM',
+  content: `The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-11T05:44:50Z sender=${task} priority=MESSAGE_PRIORITY_HIGH content=Task id ${task} finished\n</SYSTEM_MESSAGE>`,
+})
+
+test('★★ the answer\'s own step: a prompt answered again after a background task of its own ended (2026-12-11)', () => {
+  const T = `${CONV_ID}/task-74`
+  const prompt = { step_index: 72, type: 'USER_INPUT', created_at: '2026-12-11T05:42:00Z' }
+  const call = { step_index: 73, type: 'PLANNER_RESPONSE', created_at: '2026-12-11T05:42:30Z', tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm run check' } }] }
+  const first = [prompt, call, started(74, T), { step_index: 75, type: 'PLANNER_RESPONSE', created_at: '2026-12-11T05:42:58Z', content: 'Running. I will report.' }]
+  const a = turnEnd(first)
+  assert.equal(a.answered, true)
+  assert.equal(a.answeredStep, 75)
+  assert.equal(a.turn, 72)
+  assert.deepEqual(backgroundTasksRunning(first), [T], 'the task still runs')
+  const second = [...first, taskEnded(76, T), { step_index: 77, type: 'PLANNER_RESPONSE', created_at: '2026-12-11T05:44:59Z', content: 'Checks passed. Commit abc.' }]
+  const b = turnEnd(second)
+  assert.equal(b.turn, 72, 'the same prompt')
+  assert.equal(b.answeredStep, 77, 'another answer')
+  assert.deepEqual(backgroundTasksRunning(second), [], 'its end came')
+  // ⚠️ the end's message alone (agy not answered yet): not answered, no answer step
+  const between = turnEnd([...first, taskEnded(76, T)])
+  assert.equal(between.answered, true, 'a system record says nothing of the answer (as before)')
+  assert.equal(between.answeredStep, 75)
+  // ★ only this prompt's tasks: one left from an earlier prompt says nothing of this turn
+  assert.deepEqual(backgroundTasksRunning([started(10, `${CONV_ID}/task-10`), ...first]), [T])
+  // not answered (ended on a call): no answer step
+  assert.equal(turnEnd([prompt, call]).answeredStep, undefined)
+})
+
+test('★ a background launch is only the head of a tool result; its end may come after a later prompt (codex review)', () => {
+  const T = `${CONV_ID}/task-74`
+  const prompt = { step_index: 72, type: 'USER_INPUT', created_at: '2026-12-11T05:42:00Z' }
+  // a command's own output quoting the line (a saved log printed with cat) is not a launch
+  const quoted = { step_index: 74, type: 'GENERIC', content: `Created At: x\nCompleted At: y\nlog line\nTool is running as a background task with task id: ${T}\n` }
+  assert.deepEqual(backgroundTasksRunning([prompt, quoted]), [])
+  // the end looked for in later records too
+  const own = [prompt, started(74, T)]
+  assert.deepEqual(backgroundTasksRunning(own), [T])
+  assert.deepEqual(backgroundTasksRunning(own, [...own, { step_index: 80, type: 'USER_INPUT' }, taskEnded(81, T)]), [])
+})
+
+test('★ background tasks as of the answer: one that ended after the answer was written still counts (codex review r9)', () => {
+  const T = 'c/task-1'
+  const recs = [
+    { type: 'USER_INPUT', step_index: 0, content: 'go' },
+    { type: 'GENERIC', step_index: 1, content: `Tool is running as a background task with task id: ${T}` },
+    { type: 'PLANNER_RESPONSE', step_index: 2, content: 'Running.' },
+    { type: 'SYSTEM_MESSAGE', step_index: 3, content: `[Message] timestamp=x sender=${T} priority=P content=done` },
+  ]
+  assert.deepEqual(backgroundAtAnswer(recs, 2), [T])
+  assert.deepEqual(backgroundAtAnswer(recs, undefined), [], 'no step: as of now')
+  assert.deepEqual(backgroundTasksRunning(recs), [])
 })

@@ -38,6 +38,13 @@ export interface TurnEnd {
   answered: boolean
   /** When that answer was written (epoch ms, from its `created_at`; agy writes whole seconds) */
   answeredAt?: number
+  /**
+   * ★ That answer's own `step_index` (2026-12-11): one prompt can end answered more than once — agy ends a turn while a
+   *   background task of its own runs ("running, I will report"), and when the task ends it goes on by itself (a
+   *   `SYSTEM_MESSAGE` from `<conversation>/task-<n>`, no new USER_INPUT) to a second answer. "Done" is told once per
+   *   answer, not once per prompt (`notify.ts` rule 4, `teamHooks.ts` `agyMemberDone`).
+   */
+  answeredStep?: number
   /** ★ The turn ended with an error record: when it was written (epoch ms, its `created_at`). For a newly seen
    *    "rate-limited" row: only a recent error rings (a reopened old conversation does not / `notify.ts`) */
   erroredAt?: number
@@ -123,7 +130,13 @@ export function turnEnd(records: readonly Record<string, unknown>[]): TurnEnd {
     const calls = Array.isArray(r['tool_calls']) ? (r['tool_calls'] as unknown[]) : []
     if (calls.length === 0) {
       const at = typeof r['created_at'] === 'string' ? Date.parse(r['created_at']) : NaN
-      return withTurn({ ...(turn === undefined ? {} : { turn }), answered: results === 0, ...(results === 0 && Number.isFinite(at) ? { answeredAt: at } : {}) })
+      const step = num(r['step_index'])
+      return withTurn({
+        ...(turn === undefined ? {} : { turn }),
+        answered: results === 0,
+        ...(results === 0 && Number.isFinite(at) ? { answeredAt: at } : {}),
+        ...(results === 0 && step !== undefined ? { answeredStep: step } : {}),
+      })
     }
     const step = num(r['step_index'])
     const call = calls[results]
@@ -251,4 +264,54 @@ export function lastTurnStartCached(path: string): { turn: number; at: number } 
   turnCache.set(path, { size, found })
   if (turnCache.size > TURN_CACHE_MAX) turnCache.delete(turnCache.keys().next().value as string)
   return found
+}
+
+// agy 1.5.27–28: a command sent to the background answers `Tool is running as a background task with task id: <id>`,
+// and its end comes later as a SYSTEM_MESSAGE `[Message] timestamp=… sender=<id> priority=… content=Task id …`
+// ⚠️ At the head of the result (after its time lines): a command's own output quoting the line is not a launch (codex)
+const BACKGROUND_STARTED = /^(?:(?:Created|Completed) At: [^\n]*\n)*Tool is running as a background task with task id: (\S+)(?:\n|$)/
+const BACKGROUND_SENDER = /\[Message\] timestamp=\S+ sender=(\S+) /
+
+/**
+ * ★ The background tasks this prompt's turn started that have not reported their end yet (2026-12-11): agy then
+ *   usually goes on by itself when one ends, and answers again (`TurnEnd.answeredStep`). Only records after the last
+ *   USER_INPUT (an earlier prompt's task, left over from a restart, says nothing of this turn). ⚠️ A hint only: a task
+ *   whose end agy does not report stays listed.
+ */
+/**
+ * ★ The background tasks of the last prompt still running **when its answer was written** (the records up to that
+ *   answer's step): a task that ended after it is still "was running" (codex review: an end landing between the answer
+ *   and the report dropped the note, and with it the wait for the next answer)
+ */
+export function backgroundAtAnswer(records: readonly Record<string, unknown>[], answerStep: number | undefined): string[] {
+  const i = answerStep === undefined ? -1 : records.findIndex((r) => num(r['step_index']) === answerStep)
+  return backgroundTasksRunning(i < 0 ? records : records.slice(0, i + 1))
+}
+
+export function backgroundTasksRunning(
+  records: readonly Record<string, unknown>[],
+  /** ★ Where their ends are looked for (default the same): a later prompt's records too — an end can land after it (codex) */
+  ends: readonly Record<string, unknown>[] = records,
+): string[] {
+  let from = 0
+  for (let i = records.length - 1; i >= 0; i--) {
+    if (records[i]!['type'] === 'USER_INPUT') {
+      from = i + 1
+      break
+    }
+  }
+  const running = new Set<string>()
+  for (const r of records.slice(from)) {
+    const c = r['content']
+    if (r['type'] !== 'GENERIC' || typeof c !== 'string') continue
+    const m = BACKGROUND_STARTED.exec(c)
+    if (m) running.add(m[1]!)
+  }
+  for (const r of ends) {
+    const c = r['content']
+    if (r['type'] !== 'SYSTEM_MESSAGE' || typeof c !== 'string') continue
+    const m = BACKGROUND_SENDER.exec(c)
+    if (m) running.delete(m[1]!)
+  }
+  return [...running]
 }

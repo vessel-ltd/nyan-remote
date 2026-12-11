@@ -23,7 +23,7 @@ import { codexLists, codexRowsNow, codexSend } from './codex/run.ts'
 import { looksLikeCommand, MAX_SEND_BYTES } from '../../shared/types.ts'
 import { AGY_QUESTION_TOOL, agyChildQuestions, agyChildrenSettled, agyDir, agyBlockedWaits, agyLimited, agyLocksOfAsync, agyQuestionWaitAt, agyVisitedSince, conversationOf, defaultAgyDeps, readAgyPidFile, transcriptPathOf, type AgyFile } from './agy/sessions.ts'
 import { defaultAgyKeysDeps, findAgyTarget, looksLikeAgyShortcut, sendToAgy, type AgySendFailure } from './agy/keys.ts'
-import { lastTurnStart, readTailRecords, TAIL_BYTES, turnEnd } from './agy/pending.ts'
+import { backgroundAtAnswer, lastTurnStart, readTailRecords, TAIL_BYTES, turnEnd } from './agy/pending.ts'
 import {
   disbandTeam,
   expireApprovals,
@@ -1023,7 +1023,7 @@ const ANNOUNCED_MAX = 1024
 /** (tests) What an agy member's turn-end report reads: its lock, its last words, the leader's inbox */
 export interface AgyDoneDeps {
   locks(pid: number): Promise<string[] | undefined>
-  lastWords(sessionId: string): { text: string | undefined; answered?: boolean; turn?: number; turnAt?: number; prompt?: string; answerAt?: number } | undefined
+  lastWords(sessionId: string): ReturnType<typeof agyLastWords>
   tell: typeof tellLeader
   /** The conversation's last turn (absent = `lastTurnStart` of its transcript) */
   turn?(sessionId: string): { turn: number; at: number } | undefined
@@ -1063,7 +1063,7 @@ export async function agyMemberDone(
   //   as this one's result)
   // ⚠️ Not this completion any more: the push (with the same guard) settles it — the newer state speaks for itself
   if (current && !current()) return undefined
-  let read: { text: string | undefined; answered?: boolean; turn?: number; turnAt?: number; prompt?: string; answerAt?: number } | undefined
+  let read: ReturnType<typeof agyLastWords>
   try {
     read = deps.lastWords(row.sessionId)
   } catch {
@@ -1087,18 +1087,26 @@ export async function agyMemberDone(
   //    seconds — the next prompt can share the answer's second (codex review); a prompt past the tail is long before
   //    its own answer
   if (turn !== undefined && read?.turn === undefined && read?.answerAt !== undefined && turn.at >= read.answerAt) turn = undefined
-  // ★ The safety net already told the leader this turn: handled — before anything that can fail and ring the phone
-  //   (codex review: a transient read of the leader's index rang it)
-  if (turn !== undefined && wasReported(member, turn)) return 1
+  // ★ This answer (2026-12-11: one prompt can be answered twice — a background task's end makes agy go on by itself).
+  //   Not known ⇒ by turn, as before
+  const answer = read?.answered === true ? read.answerStep : undefined
+  /** ★ The phone's guard gets this answer too (codex review: given the turn alone, a later answer's ring was taken for
+   *  the earlier one the leader got, and never retried) */
+  const ringTurn = turn === undefined || answer === undefined ? turn : { ...turn, answer }
   // ⚠️ The transcript read says its last turn did not end answered: a next prompt came in after the notifier looked
   //    (codex review: that turn was reported "finished" and marked, silencing its real end). Nothing sent: the notifier
-  //    tries again and drops it once the new turn shows (agy review: `undefined` let the phone ring for it)
+  //    tries again and drops it once the new turn shows (agy review: `undefined` let the phone ring for it).
+  //    ★ Before the "already told" check (codex review: a continuation begun after answer B fell back to the turn's
+  //    mark for A, and B was counted as delivered)
   if (read?.answered === false) return 0
+  // ★ The safety net already told the leader this answer: handled — before anything that can fail and ring the phone
+  //   (codex review: a transient read of the leader's index rang it)
+  if (turn !== undefined && doneReported(member, turn, answer)) return 1
   // ★ Not told by this path: handled when the net told this turn (waited for in the queue); else the phone — outside
   //   the queue, with this completion's own turn (codex · agy review: the latest turn, read later, was another one)
   const notTold = async (): Promise<number | undefined> => {
-    if (await serial(member, async () => turn !== undefined && wasReported(member, turn))) return 1
-    return turn === undefined ? undefined : push(turn)
+    if (await serial(member, async () => turn !== undefined && doneReported(member, turn, answer))) return 1
+    return turn === undefined ? undefined : push(ringTurn)
   }
   // ⚠️ A leader that is gone gets nothing, and a member that is no longer the recorded agy rings as usual
   // ★ Decided in the queue: a net write under way for this turn settles it (agy review: a transient read here rang the
@@ -1124,7 +1132,7 @@ export async function agyMemberDone(
   // ⚠️ The phone push runs after the member's report queue is released (codex review: a stalled push held the queue,
   //    and the net could never tell that member's next turn)
   const r = await serial(member, async (): Promise<number | 'push'> => {
-    if (turn !== undefined && wasReported(member, turn)) return 1
+    if (turn !== undefined && doneReported(member, turn, answer)) return 1
     const told =
       stillMember() &&
       (await deps.tell(
@@ -1133,6 +1141,7 @@ export async function agyMemberDone(
           withTeamId(t(`[nyan-team] ${member.name}（agy）のターンが終わりました`, `[nyan-team] ${member.name} (agy) finished its turn`), member, team),
           ...(read?.text ? [asMemberData(member, read.text)] : []),
           ...(read === undefined ? [t('（結果を読めませんでした。nyan team read で見てください）', '(its result could not be read; see nyan team read)')] : []),
+          ...(read?.background ? [backgroundNote(member)] : []),
         ].join('\n'),
         stillMember,
         { about: member },
@@ -1144,7 +1153,7 @@ export async function agyMemberDone(
     //   settle an earlier sent turn that stopped / codex review). A turn that cannot be dated settles nothing (codex
     //   review: a later turn's unreadable "done" erased the stopped instruction's debt) — the net may then tell it too.
     if (turn !== undefined) {
-      markReported(member, turn)
+      markReported(member, turn, read?.answered === true ? (answer ?? 'unknown') : undefined, read?.answered === true && (read.background ?? 0) > 0)
       notePrompt(member, turn, read?.prompt)
       // ★ The instruction's own turn (its tag in the prompt read with the words): the net settles by it even if that
       //   turn is gone before it looks (codex review: a `/rewind` then got a "cannot tell apart" after this report)
@@ -1153,7 +1162,7 @@ export async function agyMemberDone(
     }
     return 1
   })
-  return r === 'push' ? push(turn) : r
+  return r === 'push' ? push(ringTurn) : r
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -1162,6 +1171,8 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 interface TurnId {
   turn: number
   at: number
+  /** (the phone's guard only) the step of the answer it ended with, when read (`TurnEnd.answeredStep`) */
+  answer?: number
 }
 
 /**
@@ -1173,9 +1184,12 @@ function turnFresh(sessionId: string): TurnId | undefined {
   if (conv === undefined) return undefined
   const path = transcriptPathOf(conv, defaultAgyDeps().home)
   const e = turnEnd(readTailRecords(path))
+  const answer = e.answered && e.answeredStep !== undefined ? { answer: e.answeredStep } : {}
   // ★ A prompt past the tail: the deeper search, uncached (codex · agy review: the phone rang for a long turn the leader
   //   already got)
-  return e.turn !== undefined && e.turnAt !== undefined ? { turn: e.turn, at: e.turnAt } : lastTurnStart(path)
+  if (e.turn !== undefined && e.turnAt !== undefined) return { turn: e.turn, at: e.turnAt, ...answer }
+  const deep = lastTurnStart(path)
+  return deep && { ...deep, ...answer }
 }
 
 function turnOf(sessionId: string): TurnId | undefined {
@@ -1214,18 +1228,47 @@ interface Owed {
   /** The transcript's mtime right before the keys (a write after it is the instruction's or later) */
   beforeMtime?: number
 }
+
+/**
+ * ★ Whether the debt is paid: the sent turn reported, and not with an answer written while a background task of it
+ *   still ran (2026-12-11): agy goes on by itself when the task ends, so the debt waits for that next answer and the
+ *   net tells it if the notifier's "done" for it is lost (codex review: a PC prompt during that check …). Kept on the
+ *   report's mark, not the debt: either path may report it, before or after the net finds the sent turn
+ */
+function debtPaid(m: TeamMember, owed: Owed): boolean {
+  return owed.seen !== undefined && wasReported(m, owed.seen) && !awaitsMore(m, owed.seen)
+}
+
+/** ★ This end was told already (an answer the leader got, while the debt waits for the next one) */
+function endTold(m: TeamMember, ended: Ended): boolean {
+  return ended.kind === 'finished' && !ended.foreign && awaitsMore(m, ended.turn) && doneReported(m, ended.turn, ended.answerStep)
+}
 const owedBy = new WeakMap<TeamMember, Owed>()
 /**
  * ★ The turns reported to the leader, by either path (step and time: `/rewind` reuses a step / agy review). The newest
  *   few per member.
  */
 const reported = new Map<string, string[]>()
-const REPORTED_MAX = 16
+/** (a mark is the turn's key and, when known, its answer's: two entries) */
+const REPORTED_MAX = 32
 /** How many conversations' reported turns are kept (they outlive the team: a late "done" after a disband / codex review) */
 const REPORTED_CONVERSATIONS_MAX = 256
 const turnKey = (t: TurnId): string => `${t.turn}@${t.at}`
 function wasReported(m: Pick<TeamMember, 'sessionId'>, t: TurnId): boolean {
   return reported.get(m.sessionId)?.includes(turnKey(t)) === true
+}
+const answerKey = (t: TurnId, answer: number | 'unknown'): string => `${turnKey(t)}#${answer === 'unknown' ? '?' : answer}`
+/**
+ * ★ Whether this "done" was told (2026-12-11): by its answer's step when known — a prompt answered again after a
+ *   background task of its own ended is told again (the lead had waited on "running, I will report" for good);
+ *   else by its turn, as before
+ */
+function doneReported(m: Pick<TeamMember, 'sessionId'>, t: TurnId, answer: number | undefined): boolean {
+  if (answer === undefined) return wasReported(m, t)
+  const list = reported.get(m.sessionId)
+  // ★ An answer told without its step (not read then) covers the turn's answers (codex review: its late "done" that
+  //   could read the step was told again) — as before this change
+  return list?.includes(answerKey(t, answer)) === true || list?.includes(`${turnKey(t)}#?`) === true
 }
 /**
  * ★ The prompts of turns the notifier's "done" reported (newest few): a debt recorded after that report (a fast turn
@@ -1240,9 +1283,17 @@ function notePrompt(m: TeamMember, turn: TurnId, prompt: string | undefined): vo
 export function resetAgyReportedForTest(): void {
   reported.clear()
 }
-function markReported(m: TeamMember, t: TurnId): void {
-  const list = (reported.get(m.sessionId) ?? []).filter((k) => k !== turnKey(t))
-  list.push(turnKey(t))
+/** @param answer the answer told: its step, `'unknown'` = an answer whose step was not read, undefined = no answer */
+/** ★ The turn's last report was an answer written while a background task of it still ran (`debtPaid`) */
+const moreKey = (t: TurnId): string => `${turnKey(t)}#more`
+function awaitsMore(m: Pick<TeamMember, 'sessionId'>, t: TurnId): boolean {
+  return reported.get(m.sessionId)?.includes(moreKey(t)) === true
+}
+function markReported(m: TeamMember, t: TurnId, answer?: number | 'unknown', more = false): void {
+  const keys = [turnKey(t), ...(answer === undefined ? [] : [answerKey(t, answer)]), ...(more ? [moreKey(t)] : [])]
+  // (a later report of the turn without a task running clears the wait)
+  const list = (reported.get(m.sessionId) ?? []).filter((k) => !keys.includes(k) && k !== moreKey(t))
+  list.push(...keys)
   reported.delete(m.sessionId)
   reported.set(m.sessionId, list.slice(-REPORTED_MAX))
   while (reported.size > REPORTED_CONVERSATIONS_MAX) reported.delete(reported.keys().next().value as string)
@@ -1317,7 +1368,7 @@ export function agyPhoneMayRing(sessionId: string, label: string | null | undefi
   // ★ Whether or not it is still a member (the team may have ended since the leader got it / codex review)
   if (!reported.has(sessionId)) return true
   const turn = turnNow(sessionId)
-  return turn === undefined || !wasReported({ sessionId }, turn)
+  return turn === undefined || !doneReported({ sessionId }, turn, turn.answer)
 }
 
 /** (tests) What the net reads and how it tells */
@@ -1397,6 +1448,10 @@ interface Ended {
   text: string | undefined
   /** It used subagents and not all of them reported and finished well */
   childrenUnsure?: boolean
+  /** (finished) the answer's step (`TurnEnd.answeredStep`): its "done" is then not told again */
+  answerStep?: number
+  /** (finished) a background task of the turn still runs: agy will likely answer again (2026-12-11) */
+  background?: true
 }
 
 function endedAfterSend(m: TeamMember, owed: Owed, deps: AgyNetDeps): Ended | undefined {
@@ -1524,7 +1579,14 @@ function endedAfterSend(m: TeamMember, owed: Owed, deps: AgyNetDeps): Ended | un
     if (!e.answered && [...seg].reverse().find((r) => r['type'] !== 'SYSTEM_MESSAGE')?.['type'] === 'ERROR_MESSAGE') return withCaution({ turn, kind: 'error', text: undefined })
   }
   if (!e.answered) return withCaution({ turn, kind: 'stopped', text: undefined })
-  return withCaution({ turn, kind: 'finished', text: answerText(seg) })
+  return withCaution({
+    turn,
+    kind: 'finished',
+    text: answerText(seg),
+    ...(e.answeredStep === undefined ? {} : { answerStep: e.answeredStep }),
+    // ★ As of its answer, and only for the latest turn (a superseded one is not continued: a new prompt took over)
+    ...(!superseded && backgroundAtAnswer(seg, e.answeredStep).length > 0 ? { background: true as const } : {}),
+  })
 }
 
 function sameEnd(a: Ended, b: Ended | undefined): boolean {
@@ -1534,7 +1596,10 @@ function sameEnd(a: Ended, b: Ended | undefined): boolean {
     turnKey(a.turn) === turnKey(b.turn) &&
     a.kind === b.kind &&
     a.text === b.text &&
-    a.childrenUnsure === b.childrenUnsure
+    a.childrenUnsure === b.childrenUnsure &&
+    // ★ another answer with the same words, or the task's end, is another end (codex review)
+    a.answerStep === b.answerStep &&
+    a.background === b.background
   )
 }
 
@@ -1572,8 +1637,14 @@ export async function agyTeamSafetyNet(deps: AgyNetDeps = agyNetDeps): Promise<v
         // ★ The instruction's own turn (`seen`) reported settles it — even if the PC replaced it since (codex review). A
         //    mark on a turn that is not the instruction's says nothing of it (a PC prompt that replaced it was reported
         //    "finished", which had settled the debt / codex · agy review)
-        if (owed.seen !== undefined && wasReported(m, owed.seen)) {
+        if (debtPaid(m, owed)) {
           owedBy.delete(m)
+          continue
+        }
+        // ★ Waiting for the next answer after a background task: the answer the leader got is not told again
+        if (endTold(m, ended)) {
+          owed.quietSince = undefined
+          owed.quietEnded = undefined
           continue
         }
         // ★ The grace is timed for this end (another end — new words, another turn — starts it again / agy review)
@@ -1588,10 +1659,11 @@ export async function agyTeamSafetyNet(deps: AgyNetDeps = agyNetDeps): Promise<v
         if (!(await deps.locks(m.pid))?.includes(conv)) continue
         await serial(m, async () => {
           // ★ That very turn was reported (the notifier's "done", even before this debt was recorded / agy review): settled
-          if (owed.seen !== undefined && wasReported(m, owed.seen)) {
+          if (debtPaid(m, owed)) {
             if (owedBy.get(m) === owed) owedBy.delete(m)
             return
           }
+          if (endTold(m, ended)) return
           // ⚠️ Still owed the same, still this member, still the same end — also right before the write (codex review:
           //    a new turn and a question opened while the leader's inbox was being resolved)
           const stillSo = (): boolean => owedBy.get(m) === owed && membershipOf(m.sessionId)?.member === m && sameEnd(ended, read())
@@ -1601,8 +1673,16 @@ export async function agyTeamSafetyNet(deps: AgyNetDeps = agyNetDeps): Promise<v
           if (told) {
             // ⚠️ A turn that is not the instruction's is not marked (its own "done" still reaches the leader / codex
             //    review); the instruction's own turn is, whatever was said (agy review: told twice)
-            if (!ended.foreign) markReported(m, ended.turn)
-            if (owedBy.get(m) === owed) owedBy.delete(m)
+            const more = ended.kind === 'finished' && !ended.foreign && ended.background === true && ended.answerStep !== undefined
+            if (!ended.foreign) markReported(m, ended.turn, ended.kind === 'finished' ? (ended.answerStep ?? 'unknown') : undefined, more)
+            // ★ An answer told while a background task of the turn still ran: the debt waits for the next answer
+            if (owedBy.get(m) === owed) {
+              if (more) {
+                owed.seen ??= ended.turn
+                owed.quietSince = undefined
+                owed.quietEnded = undefined
+              } else owedBy.delete(m)
+            }
             console.log(`[team] safety net told the leader team=${team.id} ${m.name} (${ended.kind})`)
           } else {
             // ★ Tried again after another grace (not on every look)
@@ -1778,6 +1858,18 @@ async function pcWaitNotice(team: Team, m: TeamMember, deps: AgyNetDeps): Promis
   }
 }
 
+/**
+ * ★ A turn that ended answered while a background task of its own still ran (2026-12-11): agy usually goes on by
+ *   itself when the task ends and answers again — that answer is reported too. Said so the lead knows this report may
+ *   not be the result. ⚠️ As of the answer (the task can end before the report is delivered / codex review)
+ */
+function backgroundNote(m: TeamMember): string {
+  return t(
+    `（この答えを書いた時点で、${m.name} が裏で始めた処理はまだ動いていました。終わると agy はふつう自分で続きを書き、その報告もここに届きます。nyan team read ${m.name} で様子を見られます）`,
+    `(When it wrote this, a background task ${m.name} started was still running. When that task ends, agy usually goes on by itself, and that report reaches you too. See nyan team read ${m.name}.)`,
+  )
+}
+
 /** The subagents' caution line */
 function subagentCaution(m: TeamMember): string {
   const read = t(`nyan team read ${m.name} で様子を見られます`, `See nyan team read ${m.name}`)
@@ -1816,6 +1908,7 @@ function netNoticeBody(m: TeamMember, e: Ended): string {
         t(`[nyan-team] ${m.name}（agy）のターンが終わりました`, `[nyan-team] ${m.name} (agy) finished its turn`),
         ...(e.text ? [asMemberData(m, e.text)] : []),
         ...(e.childrenUnsure ? [subagentCaution(m)] : []),
+        ...(e.background ? [backgroundNote(m)] : []),
       ].join('\n')
     case 'error':
       return t(`[nyan-team] ${m.name}（agy）はエラーで止まりました。${read}`, `[nyan-team] ${m.name} (agy) stopped with an error. ${read}.`)
@@ -1849,7 +1942,7 @@ function netNoticeBody(m: TeamMember, e: Ended): string {
 export function agyLastWords(
   sessionId: string,
   tail: (path: string) => Record<string, unknown>[] = readTailRecords,
-): { text: string | undefined; answered?: boolean; turn?: number; turnAt?: number; prompt?: string; answerAt?: number } | undefined {
+): { text: string | undefined; answered?: boolean; turn?: number; turnAt?: number; prompt?: string; answerAt?: number; answerStep?: number; background?: number } | undefined {
   const conv = conversationOf(sessionId)
   if (conv === undefined) return undefined
   const records = tail(transcriptPathOf(conv, defaultAgyDeps().home))
@@ -1860,12 +1953,17 @@ export function agyLastWords(
   // ★ Its prompt (the safety net knows its own instruction by the tag in it)
   const p = [...records].reverse().find((r) => r['type'] === 'USER_INPUT')?.['content']
   const answerAt = e.answered ? e.answeredAt : undefined
+  const answerStep = e.answered ? e.answeredStep : undefined
+  // ★ Background tasks of this turn still running: agy will likely answer again when one ends (2026-12-11)
+  const background = e.answered ? backgroundAtAnswer(records, e.answeredStep).length : 0
   return {
     text: e.answered ? answerText(records) : undefined,
     answered: e.answered,
     ...at,
     ...(typeof p === 'string' ? { prompt: p } : {}),
     ...(answerAt === undefined ? {} : { answerAt }),
+    ...(answerStep === undefined ? {} : { answerStep }),
+    ...(background > 0 ? { background } : {}),
   }
 }
 

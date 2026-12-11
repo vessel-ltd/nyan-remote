@@ -57,7 +57,7 @@ test('★ an agy member is its process while its own state names the conversatio
 test('★ the last words: the final answer of a turn that ended answered; none when it ended on a call', () => {
   const tail = (recs: Record<string, unknown>[]) => () => recs
   const prompt = { type: 'USER_INPUT', step_index: 3, created_at: new Date(1000).toISOString() }
-  assert.deepEqual(agyLastWords(AGY, tail([prompt, { type: 'PLANNER_RESPONSE', step_index: 4, content: '  Done: 3 files  ' }])), { text: 'Done: 3 files', answered: true, turn: 3, turnAt: 1000 })
+  assert.deepEqual(agyLastWords(AGY, tail([prompt, { type: 'PLANNER_RESPONSE', step_index: 4, content: '  Done: 3 files  ' }])), { text: 'Done: 3 files', answered: true, turn: 3, turnAt: 1000, answerStep: 4 })
   assert.deepEqual(agyLastWords(AGY, tail([prompt, { type: 'PLANNER_RESPONSE', step_index: 4, tool_calls: [{ name: 'run_command', args: {} }] }])), { text: undefined, answered: false, turn: 3, turnAt: 1000 })
   assert.equal(agyLastWords(AGY, tail([])), undefined, 'nothing read')
   assert.equal(agyLastWords('not-agy', tail([prompt])), undefined)
@@ -2106,4 +2106,272 @@ test('★★ wiring: a team’s send to an agy member types only into an empty i
   assert.ok(at > 0, 'the team send calls sendToAgy')
   const call = code.slice(at, code.indexOf('if (!res.ok)', at))
   assert.match(call, /\{ emptyBoxOnly: true \}\)\s*$/)
+})
+
+test('★★ a prompt answered twice (agy went on by itself after a background task of its own ended): each answer reaches the leader once; a note while the task runs (2026-12-11)', async () => {
+  ownState(CONV)
+  const r = createTeam(LEADER, [member], undefined)
+  assert.ok(r.ok)
+  const done = statusLabel('done') as string
+  const told: string[] = []
+  let pushes = 0
+  const push = async (): Promise<number> => (pushes++, 1)
+  let words: ReturnType<typeof agyLastWords> = { text: 'Running. I will report.', answered: true, turn: 3, turnAt: 1000, answerStep: 5, background: 1 }
+  const deps: AgyDoneDeps = { locks: async () => [CONV], lastWords: () => words, tell: async (_t, text) => (told.push(text), true) }
+  assert.equal(await agyMemberDone({ sessionId: AGY }, done, push, deps), 1)
+  assert.match(told[0]!, /Running\. I will report\./)
+  assert.match(told[0]!, /background task|裏で始めた/, 'the lead is told a report should follow')
+  assert.equal(await agyMemberDone({ sessionId: AGY }, done, push, deps), 1)
+  assert.equal(told.length, 1, 'the same answer once')
+  // ★ the second answer of the same prompt
+  words = { text: 'Checks passed. Commit abc.', answered: true, turn: 3, turnAt: 1000, answerStep: 9 }
+  assert.equal(await agyMemberDone({ sessionId: AGY }, done, push, deps), 1)
+  assert.equal(told.length, 2)
+  assert.match(told[1]!, /Commit abc/)
+  assert.doesNotMatch(told[1]!, /background task|裏で始めた/)
+  assert.equal(await agyMemberDone({ sessionId: AGY }, done, push, deps), 1)
+  assert.equal(told.length, 2, 'once')
+  assert.equal(pushes, 0)
+  // the phone's guard: an answer the leader got stays quiet, another one rings; an answer not read goes by turn
+  assert.equal(agyPhoneMayRing(AGY, done, () => ({ turn: 3, at: 1000, answer: 9 })), false)
+  assert.equal(agyPhoneMayRing(AGY, done, () => ({ turn: 3, at: 1000, answer: 11 })), true)
+  assert.equal(agyPhoneMayRing(AGY, done, () => ({ turn: 3, at: 1000 })), false)
+  // ⚠️ an answer whose step is not read: by turn, as before (not told again)
+  words = { text: 'No step.', answered: true, turn: 3, turnAt: 1000 }
+  assert.equal(await agyMemberDone({ sessionId: AGY }, done, push, deps), 1)
+  assert.equal(told.length, 2)
+})
+
+test('★★ safety net: the answer it told is marked (its late "done" stays quiet); the same prompt answered again after a background task is told, with the note first (2026-12-11)', async () => {
+  const r = createTeam(LEADER, [member], undefined)
+  assert.ok(r.ok)
+  const m = r.team.members[0]!
+  const SENT = Date.now() - 60_000
+  const TURN = SENT + 2000
+  const T = `${CONV}/task-9`
+  const bg = { type: 'GENERIC', step_index: 9, content: `Created At: x\nTool is running as a background task with task id: ${T}\nTask Description: npm run check` }
+  const { rig, looks } = netRig([userInput(5, SENT - 30_000), said(6, 'old'), userInput(7, TURN), bg, said(10, 'Running. I will report.')], TURN + 10_000)
+  rig.transcriptAt = TURN + 4000
+  stateAt(TURN + 5000)
+  agyInstructionSent(m, SENT, { turn: 5, at: SENT - 30_000 })
+  await looks()
+  assert.equal(rig.told.length, 1)
+  assert.match(rig.told[0]!, /Running\. I will report\./)
+  assert.match(rig.told[0]!, /background task|裏で始めた/)
+  let pushes = 0
+  const doneDeps = (step: number, text: string): AgyDoneDeps => ({
+    locks: async () => [CONV],
+    lastWords: () => ({ text, answered: true, turn: 7, turnAt: TURN, answerStep: step }),
+    tell: async (_t, text) => (rig.told.push(text), true),
+  })
+  // ★ the notifier's late "done" for the answer the net told: quiet
+  assert.equal(await agyMemberDone({ sessionId: AGY }, statusLabel('done') as string, async () => (pushes++, 1), doneDeps(10, 'Running. I will report.')), 1)
+  assert.equal(rig.told.length, 1)
+  // ★ the second answer of the same prompt (agy went on by itself): told
+  assert.equal(await agyMemberDone({ sessionId: AGY }, statusLabel('done') as string, async () => (pushes++, 1), doneDeps(12, 'Checks passed.')), 1)
+  assert.equal(rig.told.length, 2)
+  assert.match(rig.told[1]!, /Checks passed\./)
+  assert.equal(pushes, 0)
+})
+
+test('★ a later answer whose leader write fails rings the phone with its own answer, not taken for the earlier one (codex review)', async () => {
+  ownState(CONV)
+  const r = createTeam(LEADER, [member], undefined)
+  assert.ok(r.ok)
+  const done = statusLabel('done') as string
+  let words: ReturnType<typeof agyLastWords> = { text: 'Running.', answered: true, turn: 3, turnAt: 1000, answerStep: 5 }
+  let ok = true
+  const deps: AgyDoneDeps = { locks: async () => [CONV], lastWords: () => words, tell: async () => ok }
+  assert.equal(await agyMemberDone({ sessionId: AGY }, done, async () => 0, deps), 1)
+  words = { text: 'Committed.', answered: true, turn: 3, turnAt: 1000, answerStep: 9 }
+  ok = false
+  const rang: unknown[] = []
+  assert.equal(await agyMemberDone({ sessionId: AGY }, done, async (t) => (rang.push(t), 0), deps), 0)
+  assert.deepEqual(rang, [{ turn: 3, at: 1000, answer: 9 }])
+  // and the guard lets that ring through (the leader got answer 5 only)
+  assert.equal(agyPhoneMayRing(AGY, done, () => rang[0] as { turn: number; at: number; answer: number }), true)
+  // ★ an answer told without its step covers the turn (its late "done" with the step is not told again)
+  words = { text: 'No step.', answered: true, turn: 4, turnAt: 2000 }
+  ok = true
+  const told: string[] = []
+  const deps2: AgyDoneDeps = { ...deps, tell: async (_t, text) => (told.push(text), true) }
+  assert.equal(await agyMemberDone({ sessionId: AGY }, done, async () => 0, deps2), 1)
+  words = { text: 'No step.', answered: true, turn: 4, turnAt: 2000, answerStep: 7 }
+  assert.equal(await agyMemberDone({ sessionId: AGY }, done, async () => 0, deps2), 1)
+  assert.equal(told.length, 1)
+})
+
+test('★ a "done" whose transcript now ends unanswered (a later continuation) is not counted as told by the turn\'s earlier mark (codex review r2)', async () => {
+  ownState(CONV)
+  const r = createTeam(LEADER, [member], undefined)
+  assert.ok(r.ok)
+  const done = statusLabel('done') as string
+  let words: ReturnType<typeof agyLastWords> = { text: 'Running.', answered: true, turn: 3, turnAt: 1000, answerStep: 5 }
+  const deps: AgyDoneDeps = { locks: async () => [CONV], lastWords: () => words, tell: async () => true }
+  assert.equal(await agyMemberDone({ sessionId: AGY }, done, async () => 0, deps), 1)
+  words = { text: undefined, answered: false, turn: 3, turnAt: 1000 }
+  assert.equal(await agyMemberDone({ sessionId: AGY }, done, async () => 0, deps), 0, 'not handled: the notifier tries again')
+})
+
+test('★★ safety net: an answer told while a background task ran keeps the debt; the next answer is told if the notifier loses it, settled if it does not (codex review r8)', async () => {
+  const r = createTeam(LEADER, [member], undefined)
+  assert.ok(r.ok)
+  const m = r.team.members[0]!
+  const SENT = Date.now() - 60_000
+  const TURN = SENT + 2000
+  const T = `${CONV}/task-9`
+  const bg = { type: 'GENERIC', step_index: 9, content: `Created At: x\nTool is running as a background task with task id: ${T}\nTask Description: npm run check` }
+  const ended = { type: 'SYSTEM_MESSAGE', step_index: 11, content: `<SYSTEM_MESSAGE>\n[Message] timestamp=x sender=${T} priority=P content=Task done\n</SYSTEM_MESSAGE>` }
+  const first = [userInput(5, SENT - 30_000), said(6, 'old'), userInput(7, TURN), bg, said(10, 'Running. I will report.')]
+  const { rig, looks } = netRig(first, TURN + 10_000)
+  rig.transcriptAt = TURN + 4000
+  stateAt(TURN + 5000)
+  agyInstructionSent(m, SENT, { turn: 5, at: SENT - 30_000 })
+  await looks()
+  assert.equal(rig.told.length, 1)
+  assert.match(rig.told[0]!, /background task|裏で始めた/)
+  await looks()
+  assert.equal(rig.told.length, 1, 'the answer it told is not told again while it waits')
+  // B, which the notifier lost
+  rig.records = [...first, ended, said(12, 'Checks passed. Commit abc.')]
+  rig.transcriptAt = TURN + 60_000
+  stateAt(TURN + 61_000)
+  rig.clock = TURN + 70_000
+  await looks()
+  assert.equal(rig.told.length, 2)
+  assert.match(rig.told[1]!, /Commit abc/)
+  assert.doesNotMatch(rig.told[1]!, /background task|裏で始めた/)
+  await looks()
+  assert.equal(rig.told.length, 2, 'paid')
+})
+
+test('★ safety net: the next answer after a background task told by the notifier pays the debt (no second report)', async () => {
+  const r = createTeam(LEADER, [member], undefined)
+  assert.ok(r.ok)
+  const m = r.team.members[0]!
+  const SENT = Date.now() - 60_000
+  const TURN = SENT + 2000
+  const T = `${CONV}/task-9`
+  const bg = { type: 'GENERIC', step_index: 9, content: `Created At: x\nTool is running as a background task with task id: ${T}\nTask Description: npm run check` }
+  const ended = { type: 'SYSTEM_MESSAGE', step_index: 11, content: `<SYSTEM_MESSAGE>\n[Message] timestamp=x sender=${T} priority=P content=Task done\n</SYSTEM_MESSAGE>` }
+  const first = [userInput(5, SENT - 30_000), said(6, 'old'), userInput(7, TURN), bg, said(10, 'Running. I will report.')]
+  const { rig, looks } = netRig(first, TURN + 10_000)
+  rig.transcriptAt = TURN + 4000
+  stateAt(TURN + 5000)
+  agyInstructionSent(m, SENT, { turn: 5, at: SENT - 30_000 })
+  await looks()
+  assert.equal(rig.told.length, 1)
+  rig.records = [...first, ended, said(12, 'Checks passed.')]
+  rig.transcriptAt = TURN + 60_000
+  stateAt(TURN + 61_000)
+  rig.clock = TURN + 70_000
+  const done = await agyMemberDone({ sessionId: AGY }, statusLabel('done') as string, async () => 0, {
+    locks: async () => [CONV],
+    lastWords: () => ({ text: 'Checks passed.', answered: true, turn: 7, turnAt: TURN, answerStep: 12 }),
+    tell: async (_t, text) => (rig.told.push(text), true),
+  })
+  assert.equal(done, 1)
+  assert.equal(rig.told.length, 2)
+  await looks()
+  await looks()
+  assert.equal(rig.told.length, 2)
+})
+
+test('★ an answer the notifier told while a background task ran keeps the debt too: the net tells the next one if it is lost', async () => {
+  const r = createTeam(LEADER, [member], undefined)
+  assert.ok(r.ok)
+  const m = r.team.members[0]!
+  const SENT = Date.now() - 60_000
+  const TURN = SENT + 2000
+  const T = `${CONV}/task-9`
+  const bg = { type: 'GENERIC', step_index: 9, content: `Created At: x\nTool is running as a background task with task id: ${T}\nTask Description: npm run check` }
+  const ended = { type: 'SYSTEM_MESSAGE', step_index: 11, content: `<SYSTEM_MESSAGE>\n[Message] timestamp=x sender=${T} priority=P content=Task done\n</SYSTEM_MESSAGE>` }
+  const first = [userInput(5, SENT - 30_000), said(6, 'old'), userInput(7, TURN), bg, said(10, 'Running. I will report.')]
+  const { rig, deps, looks } = netRig(first, TURN + 10_000)
+  rig.transcriptAt = TURN + 4000
+  stateAt(TURN + 5000)
+  agyInstructionSent(m, SENT, { turn: 5, at: SENT - 30_000 })
+  // the net finds the sent turn (not yet past its grace)
+  await agyTeamSafetyNet(deps)
+  assert.equal(rig.told.length, 0)
+  // the notifier tells A, with its task still running
+  assert.equal(
+    await agyMemberDone({ sessionId: AGY }, statusLabel('done') as string, async () => 0, {
+      locks: async () => [CONV],
+      lastWords: () => ({ text: 'Running. I will report.', answered: true, turn: 7, turnAt: TURN, answerStep: 10, background: 1 }),
+      tell: async (_t, text) => (rig.told.push(text), true),
+    }),
+    1,
+  )
+  await looks()
+  assert.equal(rig.told.length, 1, 'A is not told again')
+  rig.records = [...first, ended, said(12, 'Checks passed. Commit abc.')]
+  rig.transcriptAt = TURN + 60_000
+  stateAt(TURN + 61_000)
+  rig.clock = TURN + 70_000
+  await looks()
+  assert.equal(rig.told.length, 2, 'B, lost by the notifier, told by the net')
+  assert.match(rig.told[1]!, /Commit abc/)
+})
+
+test('★ an answer the notifier told while a background task ran, before the net found the sent turn, keeps the debt too (codex review r9)', async () => {
+  const r = createTeam(LEADER, [member], undefined)
+  assert.ok(r.ok)
+  const m = r.team.members[0]!
+  const SENT = Date.now() - 60_000
+  const TURN = SENT + 2000
+  const T = `${CONV}/task-9`
+  const bg = { type: 'GENERIC', step_index: 9, content: `Created At: x\nTool is running as a background task with task id: ${T}\nTask Description: npm run check` }
+  const ended = { type: 'SYSTEM_MESSAGE', step_index: 11, content: `<SYSTEM_MESSAGE>\n[Message] timestamp=x sender=${T} priority=P content=Task done\n</SYSTEM_MESSAGE>` }
+  const first = [userInput(5, SENT - 30_000), said(6, 'old'), userInput(7, TURN), bg, said(10, 'Running. I will report.')]
+  const { rig, deps, looks } = netRig(first, TURN + 10_000)
+  rig.transcriptAt = TURN + 4000
+  stateAt(TURN + 5000)
+  agyInstructionSent(m, SENT, { turn: 5, at: SENT - 30_000 })
+  void deps
+  // the notifier tells A, with its task still running
+  assert.equal(
+    await agyMemberDone({ sessionId: AGY }, statusLabel('done') as string, async () => 0, {
+      locks: async () => [CONV],
+      lastWords: () => ({ text: 'Running. I will report.', answered: true, turn: 7, turnAt: TURN, answerStep: 10, background: 1 }),
+      tell: async (_t, text) => (rig.told.push(text), true),
+    }),
+    1,
+  )
+  await looks()
+  assert.equal(rig.told.length, 1, 'A is not told again')
+  rig.records = [...first, ended, said(12, 'Checks passed. Commit abc.')]
+  rig.transcriptAt = TURN + 60_000
+  stateAt(TURN + 61_000)
+  rig.clock = TURN + 70_000
+  await looks()
+  assert.equal(rig.told.length, 2, 'B, lost by the notifier, told by the net')
+  assert.match(rig.told[1]!, /Commit abc/)
+})
+
+test('★ a background task that ended after the answer was written still counts: the note is given and the debt kept (codex review r9)', async () => {
+  const r = createTeam(LEADER, [member], undefined)
+  assert.ok(r.ok)
+  const m = r.team.members[0]!
+  const SENT = Date.now() - 60_000
+  const TURN = SENT + 2000
+  const T = `${CONV}/task-9`
+  const bg = { type: 'GENERIC', step_index: 9, content: `Created At: x\nTool is running as a background task with task id: ${T}\nTask Description: npm run check` }
+  const ended = { type: 'SYSTEM_MESSAGE', step_index: 11, content: `<SYSTEM_MESSAGE>\n[Message] timestamp=x sender=${T} priority=P content=Task done\n</SYSTEM_MESSAGE>` }
+  // the task's end landed right after A, B not written yet
+  const first = [userInput(5, SENT - 30_000), said(6, 'old'), userInput(7, TURN), bg, said(10, 'Running. I will report.'), ended]
+  const { rig, looks } = netRig(first, TURN + 10_000)
+  rig.transcriptAt = TURN + 4000
+  stateAt(TURN + 5000)
+  agyInstructionSent(m, SENT, { turn: 5, at: SENT - 30_000 })
+  await looks()
+  assert.equal(rig.told.length, 1)
+  assert.match(rig.told[0]!, /background task|裏で始めた/)
+  rig.records = [...first, said(12, 'Checks passed. Commit abc.')]
+  rig.transcriptAt = TURN + 60_000
+  stateAt(TURN + 61_000)
+  rig.clock = TURN + 70_000
+  await looks()
+  assert.equal(rig.told.length, 2)
+  assert.match(rig.told[1]!, /Commit abc/)
 })

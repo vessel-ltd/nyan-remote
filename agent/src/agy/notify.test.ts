@@ -1303,3 +1303,245 @@ test('★ usage history: a stop at a limit is told under its turn; a failed push
   assert.ok(r.limits.length >= 1)
   assert.deepEqual([...new Set(r.limits)], [`agy-${A}:e${Date.parse('2026-11-25T00:00:06Z')}`], 'one name for the stop (its error record), whatever the status file says')
 })
+
+test('★★ a prompt answered again after a background task of its own ended rings "done" again — also when it fell between two looks (2026-12-11)', async () => {
+  const r = rig()
+  await r.n.look()
+  r.set('working', [user(0)])
+  await r.n.look()
+  const first = [user(0), { step_index: 1, type: 'PLANNER_RESPONSE', content: 'Running. I will report.' }]
+  r.set('done', first)
+  await r.n.look()
+  await r.n.look()
+  assert.deepEqual(r.sent.map((f) => f.label), ['完了'], 'the same answer once')
+  // the task's end makes agy go on by itself: no new USER_INPUT
+  const sys = { step_index: 2, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: 'task ended' }
+  r.set('working', [...first, sys])
+  await r.n.look()
+  r.set('done', [...first, sys, { step_index: 3, type: 'PLANNER_RESPONSE', content: 'Checks passed.' }])
+  await r.n.look()
+  await r.n.look()
+  assert.deepEqual(r.sent.map((f) => f.label), ['完了', '完了'], 'the second answer of the same prompt is told, once')
+  // ★ begun and ended between two looks (`done` both times)
+  r.set('done', [...first, sys, { step_index: 3, type: 'PLANNER_RESPONSE', content: 'Checks passed.' }, { ...sys, step_index: 4 }, { step_index: 5, type: 'PLANNER_RESPONSE', content: 'Committed.' }])
+  await r.n.look()
+  await r.n.look()
+  assert.deepEqual(r.sent.map((f) => f.label), ['完了', '完了', '完了'])
+  // ⚠️ an answer whose step cannot be read: by turn, as before (not told again)
+  r.set('working')
+  await r.n.look()
+  r.set('done', [...first, sys, { type: 'PLANNER_RESPONSE', content: 'No step.' }])
+  await r.n.look()
+  assert.equal(r.sent.length, 3)
+})
+
+test('★ the answer is kept across a look that cannot read it (the continuation\'s first call), so the next answer is still news (codex review)', async () => {
+  const r = rig()
+  await r.n.look()
+  r.set('working', [user(0)])
+  await r.n.look()
+  const first = [user(0), { step_index: 1, type: 'PLANNER_RESPONSE', content: 'Running.' }]
+  r.set('done', first)
+  await r.n.look()
+  // a look reads the old `done` row while the transcript already shows the continuation's call
+  const sys = { step_index: 2, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: 'task ended' }
+  r.set('done', [...first, sys, { step_index: 3, type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: 'git log' } }] }])
+  await r.n.look()
+  // the next look sees the second answer already `done`
+  r.set('done', [...first, sys, { step_index: 3, type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: 'git log' } }] }, { step_index: 4, type: 'GENERIC', content: 'ok' }, { step_index: 5, type: 'PLANNER_RESPONSE', content: 'Committed.' }])
+  await r.n.look()
+  assert.deepEqual(r.sent.map((f) => f.label), ['完了', '完了'])
+})
+
+test('★ a look that cannot read the transcript keeps the turn and its answer: done(A) → unreadable → done(B) rings B (codex review r2)', async () => {
+  const r = rig()
+  await r.n.look()
+  r.set('working', [user(0)])
+  await r.n.look()
+  const first = [user(0), { step_index: 1, type: 'PLANNER_RESPONSE', content: 'Running.' }]
+  r.set('done', first)
+  await r.n.look()
+  r.set('done', [])
+  await r.n.look()
+  r.set('done', [...first, { step_index: 2, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: 'task ended' }, { step_index: 3, type: 'PLANNER_RESPONSE', content: 'Committed.' }])
+  await r.n.look()
+  assert.deepEqual(r.sent.map((f) => f.label), ['完了', '完了'])
+})
+
+test('★ a failed "done" for the second answer is retried for that answer: a read with no answer waits, another answer drops it (codex review r3)', async () => {
+  const r = rig()
+  await r.n.look()
+  r.set('working', [user(0)])
+  await r.n.look()
+  const first = [user(0), { step_index: 1, type: 'PLANNER_RESPONSE', content: 'Running.' }]
+  r.set('done', first)
+  await r.n.look()
+  const sys = { step_index: 2, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: 'task ended' }
+  const second = [...first, sys, { step_index: 3, type: 'PLANNER_RESPONSE', content: 'Committed.' }]
+  r.set('working', [...first, sys])
+  await r.n.look()
+  r.fail(true)
+  r.set('done', second)
+  await r.n.look()
+  assert.equal(r.sent.length, 1, 'B did not get through')
+  r.fail(false)
+  // the retry comes due while a read finds the prompt's turn but no answer (the deep lookup past a failed tail): not
+  // matched to A by turn, kept
+  r.tick(31_000)
+  r.set('done', [user(0)])
+  await r.n.look()
+  assert.equal(r.sent.length, 1)
+  r.tick(31_000)
+  r.set('done', second)
+  await r.n.look()
+  assert.deepEqual(r.sent.map((f) => f.label), ['完了', '完了'], 'B, once readable')
+})
+
+test('★ an answer read while the row still says working is not taken as told: the `done` after an unreadable look still rings (codex review r4)', async () => {
+  const r = rig()
+  await r.n.look()
+  r.set('working', [user(0)])
+  await r.n.look()
+  const first = [user(0), { step_index: 1, type: 'PLANNER_RESPONSE', content: 'Running.' }]
+  r.set('done', first)
+  await r.n.look()
+  const second = [...first, { step_index: 2, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: 'task ended' }, { step_index: 3, type: 'PLANNER_RESPONSE', content: 'Committed.' }]
+  // agy wrote B while its status still said working
+  r.set('working', second)
+  await r.n.look()
+  // the first `done` look cannot read the transcript
+  r.set('done', [])
+  await r.n.look()
+  r.set('done', second)
+  await r.n.look()
+  assert.deepEqual(r.sent.map((f) => f.label), ['完了', '完了'])
+})
+
+test('★ an answer read without its turn (the prompt lookup failed) does not replace the remembered one; B still rings once the turn is read (codex review r5)', async () => {
+  const r = rig()
+  await r.n.look()
+  r.set('working', [user(0)])
+  await r.n.look()
+  const first = [user(0), { step_index: 1, type: 'PLANNER_RESPONSE', content: 'Running.' }]
+  r.set('done', first)
+  await r.n.look()
+  r.set('working', first)
+  await r.n.look()
+  // the prompt pushed out of the tail, its deeper lookup failing once: B read, no turn
+  r.set('done', [{ step_index: 3, type: 'PLANNER_RESPONSE', content: 'Committed.' }])
+  await r.n.look()
+  r.set('done', [...first, { step_index: 2, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: 'task ended' }, { step_index: 3, type: 'PLANNER_RESPONSE', content: 'Committed.' }])
+  await r.n.look()
+  assert.deepEqual(r.sent.map((f) => f.label), ['完了', '完了'])
+})
+
+test('★ an armed rule 7b answer survives an unreadable `idle` look (codex review r5)', async () => {
+  let settled = false
+  const r = rig({ settled: () => settled })
+  r.tick(Date.parse('2026-11-21T00:00:00Z'))
+  await r.n.look()
+  r.set('working', [user(0)])
+  await r.n.look()
+  const first = [user(0), { step_index: 1, type: 'PLANNER_RESPONSE', created_at: '2026-11-20T00:00:05Z', content: 'Running.' }]
+  r.set('done', first)
+  await r.n.look()
+  const second = [...first, { step_index: 2, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: 'task ended' }, { step_index: 3, type: 'PLANNER_RESPONSE', created_at: '2026-11-20T00:00:08Z', content: 'Committed.' }]
+  r.set('working', second.slice(0, 3))
+  await r.n.look()
+  // B answered while a child's closing record is not readable yet: idle
+  r.set('idle', second)
+  await r.n.look()
+  r.tick(10_000)
+  r.set('idle', [])
+  await r.n.look()
+  r.tick(10_000)
+  settled = true
+  r.set('done', second)
+  await r.n.look()
+  assert.deepEqual(r.sent.map((f) => f.label), ['完了', '完了'])
+})
+
+test('★ an armed rule 7b answer survives an `idle` look that finds the turn but no answer (codex review r6)', async () => {
+  let settled = false
+  const r = rig({ settled: () => settled })
+  r.tick(Date.parse('2026-11-21T00:00:00Z'))
+  await r.n.look()
+  r.set('working', [user(0)])
+  await r.n.look()
+  const first = [user(0), { step_index: 1, type: 'PLANNER_RESPONSE', created_at: '2026-11-20T00:00:05Z', content: 'Running.' }]
+  r.set('done', first)
+  await r.n.look()
+  const second = [...first, { step_index: 2, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: 'task ended' }, { step_index: 3, type: 'PLANNER_RESPONSE', created_at: '2026-11-20T00:00:08Z', content: 'Committed.' }]
+  r.set('working', second.slice(0, 3))
+  await r.n.look()
+  // B answered while a child's closing record is not readable yet: idle
+  r.set('idle', second)
+  await r.n.look()
+  r.tick(10_000)
+  r.set('idle', [user(0)])
+  await r.n.look()
+  r.tick(10_000)
+  settled = true
+  r.set('done', second)
+  await r.n.look()
+  assert.deepEqual(r.sent.map((f) => f.label), ['完了', '完了'])
+})
+
+test('★ a `done` first seen without its answer (a failed tail at start-up) rings a recent second answer, not an old one (codex review r7)', async () => {
+  const r = rig()
+  r.tick(Date.parse('2026-11-20T00:00:20Z'))
+  // the baseline: done, the tail not read but the prompt found
+  r.set('done', [user(0)])
+  await r.n.look()
+  r.tick(10_000)
+  r.set('done', [user(0), { step_index: 1, type: 'PLANNER_RESPONSE', created_at: '2026-11-20T00:00:05Z', content: 'Running.' }])
+  await r.n.look()
+  assert.equal(r.sent.length, 0, 'an answer from before the last look stays quiet')
+  // a fresh one: the start-up look again without its answer, then the second answer written right after it
+  const q = rig()
+  q.tick(Date.parse('2026-11-20T00:00:20Z'))
+  q.set('done', [user(0)])
+  await q.n.look()
+  q.tick(10_000)
+  q.set('done', [user(0), { step_index: 1, type: 'PLANNER_RESPONSE', created_at: '2026-11-20T00:00:05Z', content: 'Running.' }, { step_index: 2, type: 'SYSTEM_MESSAGE', content: 'task ended' }, { step_index: 3, type: 'PLANNER_RESPONSE', created_at: '2026-11-20T00:00:25Z', content: 'Committed.' }])
+  await q.n.look()
+  assert.deepEqual(q.sent.map((f) => f.label), ['完了'])
+})
+
+test('★ a start-up `done` whose file could not be read rings a recent answer next; one whose step is never read does not ring twice (codex review r10)', async () => {
+  const r = rig()
+  r.tick(Date.parse('2026-11-20T00:00:20Z'))
+  r.set('done', [])
+  await r.n.look()
+  r.tick(10_000)
+  r.set('done', [user(0), { step_index: 1, type: 'PLANNER_RESPONSE', created_at: '2026-11-20T00:00:25Z', content: 'Committed.' }])
+  await r.n.look()
+  assert.deepEqual(r.sent.map((f) => f.label), ['完了'])
+  const q = rig()
+  q.tick(Date.parse('2026-11-20T00:00:20Z'))
+  const noStep = [user(0), { type: 'PLANNER_RESPONSE', created_at: '2026-11-20T00:00:19Z', content: 'Done.' }]
+  q.set('done', noStep)
+  await q.n.look()
+  q.tick(10_000)
+  await q.n.look()
+  assert.equal(q.sent.length, 0)
+})
+
+test('★ after an unreadable start-up `done`, a recent answer held `idle` for a child is armed and rings once the child settles (codex review r11)', async () => {
+  let settled = false
+  const r = rig({ settled: () => settled })
+  r.tick(Date.parse('2026-11-20T00:00:20Z'))
+  r.set('done', [])
+  await r.n.look()
+  r.tick(10_000)
+  const b = [user(0), { step_index: 1, type: 'PLANNER_RESPONSE', created_at: '2026-11-20T00:00:25Z', content: 'Committed.' }]
+  r.set('idle', b)
+  await r.n.look()
+  r.tick(10_000)
+  await r.n.look()
+  r.tick(10_000)
+  settled = true
+  r.set('done', b)
+  await r.n.look()
+  assert.deepEqual(r.sent.map((f) => f.label), ['完了'])
+})
