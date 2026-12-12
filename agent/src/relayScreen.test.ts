@@ -47,6 +47,24 @@ test('★ screen: wide characters take two columns; repeat, erase and delete cha
   assert.deepEqual(out.split('\n'), ['日本---|', 'abc'])
 })
 
+test('★★ screen: writing over half of a wide character blanks it whole, as a terminal does (2026-12-12)', { skip: !hasPython }, () => {
+  // agy redraws only what changed: its input box's rule drawn over a Japanese report read "── ─ ─ ───" (the next
+  // character written into a stray right half blanked the one just drawn), and the box was not found until a full redraw
+  const ja = String.raw`b"ab\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9exyz"` // ab日本語xyz
+  const rule = String.raw`b"\r" + "─".encode() * 10`
+  assert.deepEqual(screen(2, 12, [ja, rule]).split('\n')[0], '──────────z')
+  const desu = String.raw`b"\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\xe3\x81\xa7\xe3\x81\x99"` // 日本語です
+  // a narrow then a wide character one column off: the cut halves are blanked, the columns after keep their places
+  assert.deepEqual(screen(2, 12, [desu, String.raw`b"\rx\xe6\x97\xa5"`]).split('\n')[0], 'x日 語です')
+  // the right half written over
+  assert.deepEqual(screen(2, 12, [desu, String.raw`b"\r\x1b[1Cx"`]).split('\n')[0], ' x本語です')
+  // erased or deleted through half of one
+  assert.deepEqual(screen(2, 12, [desu, String.raw`b"\x1b[2G\x1b[1K"`]).split('\n')[0], '  本語です')
+  assert.deepEqual(screen(2, 12, [desu, String.raw`b"\x1b[3G\x1b[1P"`]).split('\n')[0], '日 語です')
+  // pushed past the right edge by an insert
+  assert.deepEqual(screen(2, 12, [String.raw`b"abcdefghij\xe6\x97\xa5"`, String.raw`b"\x1b[1G\x1b[1@"`]).split('\n')[0], ' abcdefghij')
+})
+
 test('★ screen: a subagent view on the alternate screen (absolute moves, a scroll region) leaves the main one as it was', { skip: !hasPython }, () => {
   const out = screen(4, 20, [
     String.raw`b"main 1\r\nmain 2"`,

@@ -2605,11 +2605,15 @@ test('★★ send (a team’s, `emptyBoxOnly`): typed only into an empty box; an
   //    `inputRowOf` / codex · agy review)
   withScreenPane(l, () => ['  ok', RULE60, '>', `  ${RULE60}`, '  text', RULE60, '? for shortcuts'].join('\n'))
   assert.equal((await sendToAgy(A, 'more', l.deps, undefined, only)).reason, 'not-empty')
-  // no box on the screen (the slash list pushed it off a short pane)
+  // no box on the screen (the slash list pushed it off a short pane): one redraw (Ctrl-L), then refused as not found
+  l.deps.screenSettleMs = 300
   withScreenPane(l, () => ['> /', '> /compact  Compact the conversation now (summarize', '  ↑/↓ Navigate · enter Select'].join('\n'))
-  assert.equal((await sendToAgy(A, 'more', l.deps, undefined, only)).reason, 'draft')
+  const nobox = await sendToAgy(A, 'more', l.deps, undefined, only)
+  assert.equal(nobox.reason, 'no-box')
+  assert.match(nobox.message ?? '', /Ctrl\+L/)
   await settle()
-  assert.equal(l.got.join(''), '')
+  assert.equal(l.got.join(''), '\x0c')
+  l.got.length = 0
   // ★ the empty box showing the grey mode hint (agy 1.5.27): typed (it was refused as "not-empty" / 2026-12-09)
   withScreenPane(l, () => ['  hi', RULE60, '> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)', RULE60, '? for shortcuts'].join('\n'))
   const hinted = await sendToAgy(A, 'hinted', l.deps, undefined, only)
@@ -2638,14 +2642,161 @@ test('★★ send (a team’s, `emptyBoxOnly`): an older relay that shows no scr
 
 test('★★ send: the input box not readable as one row (a wrapped draft, the slash list pushing it off a short pane): refused', async (t) => {
   const l = await lab(t)
-  // a short pane: "/" typed on the PC, the list pushed the box's rules off
-  withScreenPane(l, () => ['> /', '> /compact  Compact the conversation now (summarize', '  ↑/↓ Navigate · enter Select'].join('\n'))
-  assert.equal((await sendToAgy(A, 'exit the test container', l.deps)).reason, 'draft')
-  // a draft wrapped onto a second row
+  // a draft wrapped onto a second row: refused as a draft, no redraw (the box is on the screen)
   withScreenPane(l, () => ['  hi', RULE60, '> !rm -rf build && make', '  && make test', RULE60, '? for shortcuts'].join('\n'))
   assert.equal((await sendToAgy(A, 'go', l.deps)).reason, 'draft')
   await settle()
   assert.equal(l.got.join(''), '')
+  // a short pane: "/" typed on the PC, the list pushed the box's rules off — refused, nothing written (the phone's
+  //  send makes no redraw: its time is short)
+  withScreenPane(l, () => ['> /', '> /compact  Compact the conversation now (summarize', '  ↑/↓ Navigate · enter Select'].join('\n'))
+  assert.equal((await sendToAgy(A, 'exit the test container', l.deps)).reason, 'no-box')
+  await settle()
+  assert.equal(l.got.join(''), '')
+})
+
+test('★★ send: a garbled screen copy with no input box is redrawn once (Ctrl-L) for a team’s send, which goes on when the box shows (2026-12-12)', async (t) => {
+  const l = await lab(t)
+  l.deps.screenSettleMs = 1000
+  // the relay's copy out of step: the rule above the box lost, the one below cut (seen on a team's agy)
+  const garbled = ['  report', '', '>', '── ─────────────────────────', '[Gemini 4 Neon] pj | main | agy-4 | ctx 49% | high'].join('\n')
+  const healed = ['  report', RULE60, '>', RULE60, '[Gemini 4 Neon] pj | main | agy-4 | ctx 49% | high'].join('\n')
+  withScreenPane(l, () => (l.got.join('').includes('\x0c') ? healed : garbled))
+  l.deps.screenSettleMs = 1000
+  // the phone's send: refused with the words for it, no key (its time is short / codex review)
+  const phone = await sendToAgy(A, 'next step', l.deps)
+  assert.equal(phone.reason, 'no-box')
+  await settle()
+  assert.equal(l.got.join(''), '')
+  // a team's send: the redraw key first, then the text
+  const res = await sendToAgy(A, 'next step', l.deps, undefined, { emptyBoxOnly: true })
+  assert.equal(res.ok, true, res.message)
+  await settle()
+  assert.ok(l.got.join('').startsWith('\x0c'), JSON.stringify(l.got.join('')))
+  assert.ok(l.got.join('').includes('next step'))
+})
+
+test('★★ send: after a redraw the box must show the same on two looks (a frame read half drawn is not taken as empty)', async (t) => {
+  const l = await lab(t)
+  l.deps.screenSettleMs = 400
+  const garbled = ['  report', '', '>', '── ────', 'status'].join('\n')
+  // after the key: the box drawn empty, then its draft drawn in — every other look
+  let n = 0
+  const empty = ['  report', RULE60, '>', RULE60, 'status'].join('\n')
+  const draft = ['  report', RULE60, '> abc', RULE60, 'status'].join('\n')
+  withScreenPane(l, () => (l.got.join('').includes('\x0c') ? (++n % 2 ? empty : draft) : garbled))
+  l.deps.screenSettleMs = 1000
+  const res = await sendToAgy(A, 'more', l.deps, undefined, { emptyBoxOnly: true })
+  assert.equal(res.ok, false)
+  await settle()
+  assert.equal(l.got.join(''), '\x0c')
+})
+
+test('★★ send: no redraw key when the gate says no right before it, and at most one per agy in a while', async (t) => {
+  const l = await lab(t)
+  l.deps.screenSettleMs = 200
+  withScreenPane(l, () => ['  report', '', '>', '── ────', 'status'].join('\n'))
+  // a turn begun on the PC between the look and the key: nothing written
+  let looks = 0
+  const read = l.deps.readScreen!
+  l.deps.readScreen = async (p) => {
+    if (++looks === 1) l.setState({ agent_state: 'working' })
+    return read(p)
+  }
+  assert.equal((await sendToAgy(A, 'more', l.deps, undefined, { emptyBoxOnly: true })).reason, 'busy')
+  await settle()
+  assert.equal(l.got.join(''), '')
+  // idle again: one redraw; a second try within the gap sends none
+  l.deps.readScreen = read
+  l.setState({})
+  assert.equal((await sendToAgy(A, 'more', l.deps, undefined, { emptyBoxOnly: true })).reason, 'no-box')
+  assert.equal((await sendToAgy(A, 'more', l.deps, undefined, { emptyBoxOnly: true })).reason, 'no-box')
+  await settle()
+  assert.equal(l.got.join(''), '\x0c')
+})
+
+test('★★ send: no redraw key onto a dialog; with subagents running none either (codex review)', async (t) => {
+  const l = await lab(t)
+  l.deps.screenSettleMs = 1000
+  l.deps.redrawGapMs = 0
+  for (const screen of [
+    ['  hi', 'Question 1/1: Which hill?', '> 1. east', '  2. Write-in...', '  ↑/↓ Navigate · enter Select · esc Skip'],
+  ]) {
+    withScreenPane(l, () => screen.join('\n'))
+    assert.equal((await sendToAgy(A, 'more', l.deps, undefined, { emptyBoxOnly: true })).reason, 'draft', screen[2])
+  }
+  // subagents running, the parent's view with its box garbled: refused as before (not known to be the parent's view)
+  l.setState({ subagents: [{ name: 'self', role: 'run', status: 'running' }] })
+  withScreenPane(l, () => ['  hi', '', '>', '── ──────', '  ● Agent(self: Runner)  Generating · 9s', '? for shortcuts      Gemini 4 Neon · high · 1 subagent(s)'].join('\n'))
+  assert.equal((await sendToAgy(A, 'go on', l.deps, undefined, { emptyBoxOnly: true })).reason, 'subagent')
+  await settle()
+  assert.equal(l.got.join(''), '')
+})
+
+test('★★ send: soon after a redraw, a box seen on one look is confirmed by a second (a later send could read the frame half drawn)', async (t) => {
+  const l = await lab(t)
+  const garbled = ['  report', '', '>', '── ────', 'status'].join('\n')
+  const empty = ['  report', RULE60, '>', RULE60, 'status'].join('\n')
+  const draft = ['  report', RULE60, '> abc', RULE60, 'status'].join('\n')
+  // the first send presses the key and gives up (the box never shows in its time)
+  withScreenPane(l, () => garbled)
+  assert.equal((await sendToAgy(A, 'one', l.deps, undefined, { emptyBoxOnly: true })).reason, 'no-box')
+  await settle()
+  assert.equal(l.got.join(''), '\x0c')
+  // the next send reads the box drawn empty, then its draft drawn in (looks that keep changing): not taken
+  let n = 0
+  withScreenPane(l, () => (++n % 2 ? empty : draft))
+  assert.equal((await sendToAgy(A, 'two', l.deps, undefined, { emptyBoxOnly: true })).reason, 'no-box')
+  await settle()
+  assert.equal(l.got.join(''), '\x0c')
+  // the phone's send too (a "/" draft drawn in after the box would be run with its text)
+  // (its first two looks — leaving a subagent's view, then the box — see the empty box; the draft shows from the next)
+  const slash = ['  report', RULE60, '> /', RULE60, 'status'].join('\n')
+  let looks = 0
+  withScreenPane(l, () => (++looks <= 2 ? empty : slash))
+  assert.equal((await sendToAgy(A, 'exit the test container', l.deps)).reason, 'no-box')
+  assert.equal(looks, 3)
+  await settle()
+  assert.equal(l.got.join(''), '\x0c')
+  // steady: typed
+  withScreenPane(l, () => empty)
+  assert.equal((await sendToAgy(A, 'three', l.deps, undefined, { emptyBoxOnly: true })).ok, true)
+})
+
+test('★★ send while subagents run: no redraw key (their lock probe is made once and a redraw’s wait would outlive it)', async (t) => {
+  const l = await lab(t)
+  l.deps.redrawGapMs = 0
+  l.setState({ subagents: [{ name: 'self', role: 'run', status: 'running' }] })
+  // the parent's view as `parentViewShown` reads it (indented rules), but no flush-left box for a team's send
+  withScreenPane(l, () => ['  hi', `  ${RULE60}`, '>', `  ${RULE60}`, '  ● Agent(self: Runner)  Generating · 9s', '? for shortcuts      Gemini 4 Neon · high · 1 subagent(s)'].join('\n'))
+  assert.equal((await sendToAgy(A, 'go on', l.deps, undefined, { emptyBoxOnly: true })).reason, 'no-box')
+  await settle()
+  assert.equal(l.got.join(''), '')
+})
+
+test('★★ compact soon after a redraw: a look at the box is confirmed by a second; while subagents run a send takes one look (codex review)', async (t) => {
+  const l = await lab(t)
+  const garbled = ['  report', '', '>', '── ────', 'status'].join('\n')
+  withScreenPane(l, () => garbled)
+  assert.equal((await sendToAgy(A, 'one', l.deps, undefined, { emptyBoxOnly: true })).reason, 'no-box')
+  await settle()
+  assert.equal(l.got.join(''), '\x0c')
+  l.got.length = 0
+  // compact: the box drawn empty, then its draft drawn in — not taken, nothing typed
+  compactScreen(l)
+  const draw = l.deps.readScreen!
+  let n = 0
+  l.deps.readScreen = async (p) => ((await draw(p)) ?? '').replace(/^>$/m, ++n % 2 ? '>' : '> abc')
+  assert.equal((await compactAgy(A, l.deps, () => Date.now() + 9e8)).reason, 'unsure')
+  assert.deepEqual(l.got, [])
+  // a send while subagents run, still soon after the redraw: one look, typed (no wait on a lock probe made once)
+  l.setState({ subagents: [{ name: 'self', role: 'run', status: 'running' }] })
+  let looks = 0
+  withScreenPane(l, () => (++looks, parentView()))
+  const res = await sendToAgy(A, 'go on', l.deps, undefined, { emptyBoxOnly: true })
+  assert.equal(res.ok, true, res.message)
+  // (the screen looked at as before, with no confirming look added)
+  assert.equal(looks, 3)
 })
 
 test('★ send: the screen readable at the first look but not when the draft is checked: refused (nothing typed)', async (t) => {

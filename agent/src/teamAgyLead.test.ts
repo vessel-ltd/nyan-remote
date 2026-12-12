@@ -88,7 +88,7 @@ test('★★ notices wait while the agy lead works or its box holds text, and ar
 
 test('★ an agy send written in part is not typed again (its rest may sit in the box); a refusal is held as busy', () => {
   assert.deepEqual(agyLeadSendOutcome('partial'), { reason: 'partial', detail: 'closed-unknown' })
-  for (const r of ['busy', 'waiting', 'asking', 'not-empty', 'draft', 'too-soon'] as const) assert.deepEqual(agyLeadSendOutcome(r), { reason: 'busy' })
+  for (const r of ['busy', 'waiting', 'asking', 'not-empty', 'draft', 'no-box', 'too-soon'] as const) assert.deepEqual(agyLeadSendOutcome(r), { reason: 'busy' })
   assert.deepEqual(agyLeadSendOutcome('not-open'), { reason: 'not-open' })
   assert.deepEqual(agyLeadSendOutcome('box-unchecked'), { reason: 'box-unchecked' }, 'an old relay is said in the log, not hidden as busy')
 })

@@ -283,6 +283,7 @@ class Screen:
             src = self.grid[r + off]
             for c in range(min(cols, self.cols)):
                 grid[r][c] = src[c]
+            self._mend_edge(grid[r])
         self.grid, self.rows, self.cols = grid, rows, cols
         self.top, self.bottom = 0, rows - 1
         self.y = min(max(0, self.y - off), rows - 1)
@@ -292,7 +293,38 @@ class Screen:
     def text(self) -> str:
         if self.broken:
             return ""
-        return "\n".join("".join(ch for ch in row if ch is not None).rstrip() for row in self.grid)
+        return "\n".join(self._row_text(row).rstrip() for row in self.grid)
+
+    @staticmethod
+    def _wide(cell) -> bool:
+        return cell is not None and cell != "" and unicodedata.east_asian_width(cell[0]) in ("W", "F")
+
+    def _row_text(self, row) -> str:
+        # ★ A right half is skipped only after its own wide character: a stray one reads as a blank, so the columns after
+        #   it keep their places (2026-12-12: a dropped cell pulled the input box's rule and prompt out of line)
+        out = []
+        for c, ch in enumerate(row):
+            if ch is None:
+                if c > 0 and self._wide(row[c - 1]):
+                    continue
+                ch = " "
+            out.append(ch)
+        return "".join(out)
+
+    def _unsplit(self, row, x0: int, x1: int) -> None:
+        """★★ Before columns x0..x1-1 are written or erased: a wide character they cut in half is blanked whole, as a
+        terminal does (2026-12-12 / docs/AGY.md §14). Left alone, its other half stayed behind: the next character written
+        into a stray right half blanked the cell just drawn before it ("──────" over Japanese read "── ─ ─"), and agy,
+        which redraws only what changed, never fixed it — the input box was not found until a full redraw."""
+        if 0 < x0 < self.cols and row[x0] is None:
+            row[x0 - 1] = " "
+        if 0 < x1 < self.cols and row[x1] is None:
+            row[x1] = " "
+
+    def _mend_edge(self, row) -> None:
+        """A wide character left in the last column (its right half cut off by a resize) is blanked"""
+        if row and self._wide(row[-1]):
+            row[-1] = " "
 
     def safe_feed(self, data: bytes) -> None:
         """★ `feed` that never raises (the relay is in the user's daily path): anything unexpected leaves the screen
@@ -352,9 +384,8 @@ class Screen:
                 self._linefeed()
                 self.pending_wrap = False
         row = self.grid[self.y]
-        # a wide character half overwritten leaves a blank, not half a glyph
-        if row[self.x] is None and self.x > 0:
-            row[self.x - 1] = " "
+        # a wide character half overwritten leaves a blank, not half a glyph (either half)
+        self._unsplit(row, self.x, self.x + w)
         row[self.x] = ch
         if w == 2:
             row[self.x + 1] = None
@@ -366,6 +397,7 @@ class Screen:
 
     def _erase(self, y: int, x0: int, x1: int) -> None:
         row = self.grid[y]
+        self._unsplit(row, max(0, x0), min(self.cols, x1))
         for c in range(max(0, x0), min(self.cols, x1)):
             row[c] = " "
 
@@ -385,6 +417,8 @@ class Screen:
                     self.main = None
                     # (the main screen kept its own size; fitted to the current one)
                     self.grid = [(row + [" "] * self.cols)[: self.cols] for row in grid[-self.rows :]]
+                    for row in self.grid:
+                        self._mend_edge(row)
                     while len(self.grid) < self.rows:
                         self.grid.insert(0, [" "] * self.cols)
                     self.x, self.y, self.saved = min(x, self.cols - 1), min(y, self.rows - 1), saved
@@ -463,13 +497,16 @@ class Screen:
             self._erase(self.y, self.x, self.x + n)
         elif final == "P":
             row = self.grid[self.y]
+            self._unsplit(row, self.x, min(self.cols, self.x + n))
             del row[self.x:self.x + n]
             row.extend([" "] * (self.cols - len(row)))
         elif final == "@":
             row = self.grid[self.y]
             # (bounded: a huge count must not stall the relay)
+            self._unsplit(row, self.x, self.x)
             row[self.x:self.x] = [" "] * min(n, self.cols)
             del row[self.cols:]
+            self._mend_edge(row)
         elif final == "b":
             for _ in range(min(n, self.cols * self.rows)):
                 self._put(self.last)

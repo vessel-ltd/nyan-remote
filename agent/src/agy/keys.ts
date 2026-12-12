@@ -165,6 +165,8 @@ export interface AgyKeysDeps extends AgyDeps {
   openKeyLine?: (socketPath: string) => Promise<KeyLine | undefined>
   /** How long a screen change is waited for after a key (`SCREEN_SETTLE_MS`; tests shorten it) */
   screenSettleMs?: number
+  /** (tests) the least time between two redraw keys to one agy (`AGY_REDRAW_GAP_MS`) */
+  redrawGapMs?: number
   /** (tests) `AGY_COMPACT_DEADLINE_MS` */
   compactDeadlineMs?: number
   /** (tests) `AGY_STOP_CONFIRM_MS` */
@@ -287,7 +289,86 @@ async function parentViewShown(target: AgyTarget, deps: AgyKeysDeps): Promise<bo
   if (!target.pane.screen) return false
   const s = await (deps.readScreen ?? ((p: string) => readAgyScreen(p)))(target.pane.socketPath)
   if (s === undefined || s.trim() === '') return false
+  // ⚠️ The box too, also for a send (which could redraw a garbled one): a screen without it is not known to be the
+  //    parent's ready view, so no key goes there (accepted: a garbled copy while subagents run is refused as before)
   return viewOwnerOf(s) === 'parent' && !inChildView(s) && parseDialog(s) === undefined && inputRowOf(s) !== undefined
+}
+
+/** Ctrl-L: agy draws its whole screen again (measured 1.5.27: a draft, or "/" with its list open, stays as it was) */
+export const AGY_REDRAW = '\x0c'
+/** ★ The first look after the key waits this long, and the next one this long again: the two must agree (a frame read
+ *  half drawn could show the box without its draft / codex review: closer looks could both fall inside a pause) */
+const REDRAW_STEADY_MS = 250
+/** ★ At most one redraw per agy this often (a queue retrying a lead's report must not make its screen flicker) */
+export const AGY_REDRAW_GAP_MS = 30_000
+/** ★ How long the box is waited for after the key */
+const AGY_REDRAW_SETTLE_MS = 1000
+/** ★ For this long after a redraw key, every look at the box is confirmed by a second one */
+const AGY_REDRAW_RECENT_MS = 10_000
+const lastRedrawAt = new Map<string, number>()
+
+/**
+ * ★★ The screen, with the input box found by `find` — after one Ctrl-L when the first look shows none (2026-12-12).
+ * The relay's copy of the screen could go out of step with the PC's (a wide character half overwritten: fixed in
+ * relay.py, but an agy started before keeps its old relay), and agy, which redraws only what changed, never brought it
+ * back: every team send was refused although the box on the PC was empty. A full redraw rebuilds the copy.
+ * ⚠️ The key is sent only on a screen read but showing no box, and only when `mayKey` says so right before it (the
+ *    same gate as the text: idle, no card, still wanted). Then the box must show on two looks that agree.
+ * @returns the screen and what `find` read; `undefined` = not readable (as before); 'no-box' = no box even after it
+ */
+async function lookForBox<T>(
+  target: AgyTarget,
+  deps: AgyKeysDeps,
+  find: (screen: string) => T | undefined,
+  mayKey: () => boolean,
+  /** The box is on the screen, only not in the form `find` takes (a draft of several rows): 'shown', no redraw.
+   *  ⚠️ So is a dialog or a subagent's view (codex review: one opened after the gate's look would take the key) */
+  shown: (screen: string) => boolean = () => false,
+  /** ⚠️ false while subagents run: their gate is a lock probe made once, which a redraw's wait would outlive (agy review:
+   *  a /new on the PC meanwhile took the text) — no key then, as for a box the parent's-view check did not see */
+  mayRedraw = true,
+  /** Whether a look soon after a redraw is confirmed by a second one (not while subagents run: same reason) */
+  confirmRecent = mayRedraw,
+): Promise<{ screen: string; found: T } | 'shown' | 'no-box' | 'unreachable' | undefined> {
+  const look = deps.readScreen ?? ((p: string) => readAgyScreen(p))
+  const sock = target.pane.socketPath
+  // (with the pid: a new agy on a socket path used again is not held back by the one before / codex review)
+  const gapKey = `${sock}\0${target.pid}`
+  const last = lastRedrawAt.get(gapKey)
+  const first = await look(sock)
+  if (first === undefined || first.trim() === '') return undefined
+  const found = find(first)
+  if (found !== undefined) {
+    // ★ Soon after a redraw, a box is taken only on two looks that agree, as right after the key (codex review: a send
+    //   queued behind the one that pressed it could read the frame half drawn)
+    //   ⚠️ Not while subagents run (`mayRedraw` false): their lock probe was made once, and no wait may outlive it
+    //   (codex review) — one look, as before this change
+    if (!confirmRecent || last === undefined || Date.now() - last >= AGY_REDRAW_RECENT_MS) return { screen: first, found }
+    await new Promise((r) => setTimeout(r, REDRAW_STEADY_MS))
+    const again = await look(sock)
+    return again === first ? { screen: first, found } : 'no-box'
+  }
+  if (shown(first) || parseDialog(first) !== undefined || parseApproval(first) !== undefined || inChildView(first)) return 'shown'
+  if (!mayRedraw) return 'no-box'
+  if (last !== undefined && Date.now() - last < (deps.redrawGapMs ?? AGY_REDRAW_GAP_MS)) return 'no-box'
+  const res = await writeControl(sock, AGY_REDRAW, { beforeWrite: () => !mayKey() })
+  // (the relay gone: said so, not "no box" / agy review)
+  if (!res.ok) return res.reason === 'unreachable' ? 'unreachable' : 'no-box'
+  // (moved to the end: the oldest entry is the one dropped / codex review)
+  lastRedrawAt.delete(gapKey)
+  lastRedrawAt.set(gapKey, Date.now())
+  if (lastRedrawAt.size > 64) lastRedrawAt.delete(lastRedrawAt.keys().next().value!)
+  // (shorter than other waits: agy redraws at once, and a phone's send has 10 s in all / codex review)
+  const end = Date.now() + Math.min(deps.screenSettleMs ?? SCREEN_SETTLE_MS, AGY_REDRAW_SETTLE_MS)
+  let prev: string | undefined
+  for (;;) {
+    await new Promise((r) => setTimeout(r, REDRAW_STEADY_MS))
+    const x = await look(target.pane.socketPath)
+    const got = x === undefined ? undefined : find(x)
+    if (x !== undefined && got !== undefined && x === prev) return { screen: x, found: got }
+    prev = got === undefined ? undefined : x
+    if (Date.now() >= end) return x !== undefined && got === undefined && shown(x) ? 'shown' : 'no-box'
+  }
 }
 
 /** (no lock probe: for a check whose key only leaves a subagent's view) */
@@ -329,6 +410,7 @@ export type AgySendFailure =
   | 'child-view'
   | 'no-screen'
   | 'draft'
+  | 'no-box'
   | 'not-empty'
   | 'box-unchecked'
   | 'too-soon'
@@ -436,6 +518,13 @@ export const AGY_SEND_REFUSAL: Record<AgySendFailure, () => [number, string]> = 
     t(
       'PC の agy の入力欄に打ちかけの文があるか、入力欄が見えない状態です（つながって送られ、コマンドとして走るおそれがあるので、何もしていません）。PC で消すか閉じてから、もう一度してください。',
       'The agy input box on the PC holds unsent text or is not on the screen (this would be joined to it and could run as a command, so nothing was done). Clear or close it on the PC, then try again.',
+    ),
+  ],
+  'no-box': () => [
+    409,
+    t(
+      'PC の agy の入力欄が、nyan の画面の写しに見えません（何も送っていません）。PC で一覧やメニューが開いていれば閉じてください。開いていなければ写しが崩れています: PC の agy で Ctrl+L を押すか、ウィンドウの大きさを少し変えると直ります。そのあと、もう一度してください。',
+      'nyan cannot see the agy input box in its copy of the PC’s screen (nothing was sent). If a list or menu is open in agy on the PC, close it. If not, the copy is garbled: press Ctrl+L in agy on the PC, or resize its window a little. Then try again.',
     ),
   ],
   'too-soon': () => [429, t('圧縮の合図を送ったところです。', 'A compact was just sent.')],
@@ -606,15 +695,34 @@ export async function sendToAgy(
     if (withKids && !(await parentViewShown(target, deps))) return fail('subagent')
     // ⚠️ A draft left in the box that starts like a command ("/", "!", "?"): the text would be joined to it and run as
     //    that command — "/" + "exit the tests" closes agy (codex review). Read on a relay that shows the screen.
+    const keyHolds: LockCheck = probe ? probe.holdsLock : holds
+    // ★ The same gate as the text's, for the redraw key (`lookForBox`); what said no is told, not "no box"
+    let keyRefused: Exclude<AgyGate, 'idle' | 'ok'> | undefined
+    const mayKey = (): boolean => {
+      if (stillWanted && !stillWanted(target)) return !(keyRefused = 'unsure')
+      const g = sendNow(target, read, keyHolds, withKids)
+      if (g !== 'ok') keyRefused = g
+      return g === 'ok'
+    }
     if (opts.emptyBoxOnly) {
       // ⚠️ The whole box (`inputBoxOf`: flush-left rules only), not one row: a draft whose own indented "────" line sits
       //    under the prompt read as an empty one-row box (codex · agy review)
-      const s = await (deps.readScreen ?? ((p: string) => readAgyScreen(p)))(target.pane.socketPath)
-      const box = s === undefined ? undefined : inputBoxOf(s)
-      if (box === undefined) return fail('draft')
-      if (box.some((row) => row !== '')) return fail('not-empty')
-    } else if (target.pane.screen && unsafeDraft(await (deps.readScreen ?? ((p: string) => readAgyScreen(p)))(target.pane.socketPath))) return fail('draft')
-    const keyHolds: LockCheck = probe ? probe.holdsLock : holds
+      const got = await lookForBox(target, deps, inputBoxOf, mayKey, undefined, !withKids)
+      if (got === 'unreachable') return fail('unreachable')
+      if (got === undefined || got === 'shown') return fail('draft')
+      if (got === 'no-box') return fail(keyRefused ?? 'no-box')
+      if (got.found.some((row) => row !== '')) return fail('not-empty')
+    } else if (target.pane.screen) {
+      // (a box of several rows is a draft: refused as before, no redraw)
+      // ⚠️ No redraw on the phone's send: it has 10 s in all, and a Mac's lock probes use most of it (codex review: Enter
+      //    past the phone's timeout, then a retry sent it twice). A box not seen is refused with the words that say how
+      //    to bring it back. ★ Within 10 s of a team's redraw a look is still confirmed (250 ms more, rarely): one taken
+      //    half drawn could hide a "/" draft the text would run as a command (codex review)
+      const got = await lookForBox(target, deps, inputRowOf, mayKey, (x) => inputBoxOf(x) !== undefined, false, !withKids)
+      if (got === 'unreachable') return fail('unreachable')
+      if (got === 'no-box') return fail(keyRefused ?? 'no-box')
+      if (got === undefined || got === 'shown' || unsafeDraft(got.screen)) return fail('draft')
+    }
     // ★ Looked at again right before the body and right before Enter (a card, a turn the PC started)
     let refusedBy: Exclude<AgyGate, 'idle' | 'ok'> | undefined
     const stopHere = (): boolean => {
@@ -681,11 +789,11 @@ export async function compactAgy(
     if (gate !== 'ok') return fail(gate)
     const left = await leaveChildView(target, deps, () => Date.now() < deadline && sendNow(target, read, noProbe) === 'ok')
     if (left !== 'ok') return fail(left)
+    // ★ No redraw key here, but a look soon after one is confirmed by a second (`lookForBox` / codex review)
+    const got = await lookForBox(target, deps, inputRowOf, () => false, () => true)
+    if (got === undefined || got === 'shown' || got === 'no-box' || got === 'unreachable') return fail('unsure')
     const look = deps.readScreen ?? ((p: string) => readAgyScreen(p))
-    const first = await look(target.pane.socketPath)
-    if (first === undefined || first.trim() === '') return fail('unsure')
-    const box = inputRowOf(first)
-    if (box === undefined) return fail('unsure')
+    const box = got.found
     if (box !== '') return fail('draft')
     const line = await (deps.openKeyLine ?? openKeyLine)(target.pane.socketPath)
     if (!line) return fail('unreachable')

@@ -448,7 +448,7 @@ export interface AgyLeadDeps {
 export function agyLeadSendOutcome(reason: AgySendFailure | undefined): { reason?: string; detail?: string } {
   if (reason === 'partial') return { reason: 'partial', detail: 'closed-unknown' }
   // ⚠️ Not 'box-unchecked' (an agy whose relay reads no screen never takes one: said in the log, not hidden as busy)
-  const later: ReadonlySet<string> = new Set(['busy', 'waiting', 'asking', 'subagent', 'unsure', 'answering', 'child-view', 'draft', 'not-empty', 'too-soon'])
+  const later: ReadonlySet<string> = new Set(['busy', 'waiting', 'asking', 'subagent', 'unsure', 'answering', 'child-view', 'draft', 'no-box', 'not-empty', 'too-soon'])
   return { reason: reason !== undefined && later.has(reason) ? 'busy' : (reason ?? 'unreachable') }
 }
 const realAgyLeadDeps: AgyLeadDeps = {
