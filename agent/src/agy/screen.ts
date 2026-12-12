@@ -336,6 +336,34 @@ export function sameQuestionText(shown: string, question: string): boolean {
 }
 
 const RULE = /^─{8,}$/
+/** A rule as an out-of-step copy of the screen may show it: "─" with blanks among them, at least 8 (2026-12-12) */
+const RULE_LIKE = /^(?=(?:[^─]*─){8})[─ ]+$/
+/**
+ * A rule, also one broken in the copy. ⚠️ Not one with text at its end: agy's context indicator ("──── ctx 25.4k/1M")
+ * is not measured, and taking such a row as the box's rule made a status line shaped like a box read as the box (codex
+ * review: a team's text then went onto the real draft). A box with that indicator is not read (as before).
+ */
+const divider = (row: string | undefined): boolean => row !== undefined && RULE_LIKE.test(row)
+
+/**
+ * ★★ Whether a prompt row closed by a rule lies below `end` (2026-12-12, measured with the relay before its fix):
+ * agy draws every past message as rule / "> message" / … / the next one's rule — the shape of an input box with a
+ * draft. The input box is the lowest one, so a "box" with such a row under it is a past message: in a copy out of step
+ * (the real box's rule broken), it was read as a box with text, and a team's send was refused as "not-empty" without
+ * the redraw that would have brought the box back. ⚠️ A broken rule counts as one here (`RULE_LIKE`); the slash list
+ * under the box and a subagent list's focused row are not prompts (not closed by a rule / `inSubagentList`).
+ */
+function promptBelow(rows: readonly string[], end: number): boolean {
+  for (let k = end + 1; k < rows.length; k++) {
+    // ⚠️ With a rule right above it, as agy draws a message (codex review: a status line's own "> main" over a rule
+    //    is not one; agy review: nor a subagent list's focused row under a wrapped row)
+    if (!/^>(?: |$)/.test(rows[k]!) || !divider(rows[k - 1]) || inSubagentList(rows, k)) continue
+    let j = k + 1
+    while (j < rows.length && (rows[j] === '' || rows[j]!.startsWith('  '))) j++
+    if (divider(rows[j])) return true
+  }
+  return false
+}
 
 /**
  * ★ The grey hint agy draws in an empty input box while a mode other than the default one is on (measured 1.5.27):
@@ -376,6 +404,9 @@ export function inputRowOf(screen: string): string | undefined {
     if (inSubagentList(rows, i)) continue
     const m = /^>(?: (.*))?$/.exec(rows[i]!)
     if (m && RULE.test(rows[i - 1]!.trim()) && RULE.test(rows[i + 1]!.trim())) {
+      // ⚠️ Also here (agy review: a past message with an indented rule on its second row read as the box, and a phone's
+      //    text went onto a "/exit" draft in the real box under a broken rule)
+      if (promptBelow(rows, i + 1)) return undefined
       const row = (m[1] ?? '').trim()
       // ⚠️ The hint only above the box's own closing rule (flush left): not a draft whose own indented "────" follows it
       return RULE.test(rows[i + 1]!) && modeHint(m[1] ?? '', [...rows[i - 1]!.trim()].length) ? '' : row
@@ -400,7 +431,10 @@ export function inputBoxOf(screen: string): string[] | undefined {
     const box = [(m[1] ?? '').trim()]
     for (let j = i + 1; j < rows.length; j++) {
       // (the mode hint shows only in an empty box: one row)
-      if (RULE.test(rows[j]!)) return box.length === 1 && modeHint(m[1] ?? '', [...rows[i - 1]!].length) ? [''] : box
+      if (RULE.test(rows[j]!)) {
+        if (promptBelow(rows, j)) return undefined
+        return box.length === 1 && modeHint(m[1] ?? '', [...rows[i - 1]!].length) ? [''] : box
+      }
       if (rows[j] !== '' && !rows[j]!.startsWith('  ')) break
       box.push(rows[j]!.trim())
     }

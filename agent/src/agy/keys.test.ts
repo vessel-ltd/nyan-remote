@@ -2676,6 +2676,31 @@ test('★★ send: a garbled screen copy with no input box is redrawn once (Ctrl
   assert.ok(l.got.join('').includes('next step'))
 })
 
+test('★★ send: a box whose rule is broken under past messages is redrawn, not refused as "not-empty" (2026-12-12)', async (t) => {
+  const l = await lab(t)
+  // measured with the relay before its fix: a past message above reads as rule / "> …" / … / rule
+  const past = ['', RULE60, '> first', '', '  ok', '', RULE60, '> second', '', '  team-ok', '']
+  const garbled = [...past, ' ─'.repeat(50), '>', '─'.repeat(100), 'status'].join('\n')
+  const healed = [...past, '─'.repeat(100), '>', '─'.repeat(100), 'status'].join('\n')
+  withScreenPane(l, () => (l.got.join('').includes('\x0c') ? healed : garbled))
+  l.deps.screenSettleMs = 1000
+  const res = await sendToAgy(A, 'next step', l.deps, undefined, { emptyBoxOnly: true })
+  assert.equal(res.ok, true, res.message)
+  await settle()
+  assert.ok(l.got.join('').startsWith('\x0c'), JSON.stringify(l.got.join('')))
+  assert.ok(l.got.join('').includes('next step'))
+})
+
+test('★★ send: the phone’s text does not go onto a "/" draft under a broken rule, a past message read as the box (agy review, 2026-12-12)', async (t) => {
+  const l = await lab(t)
+  const s = ['', RULE60, '> check this section:', `  ${'─'.repeat(58)}`, '  details', '', '  ok', '', ' ─'.repeat(50), '> /exit', RULE60, 'status'].join('\n')
+  withScreenPane(l, () => s)
+  const res = await sendToAgy(A, 'hello', l.deps)
+  assert.equal(res.ok, false)
+  await settle()
+  assert.equal(l.got.join(''), '')
+})
+
 test('★★ send: after a redraw the box must show the same on two looks (a frame read half drawn is not taken as empty)', async (t) => {
   const l = await lab(t)
   l.deps.screenSettleMs = 400

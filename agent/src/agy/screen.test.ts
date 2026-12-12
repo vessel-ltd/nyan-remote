@@ -281,6 +281,41 @@ test('★ the input box with all its rows (a draft of several lines, measured 1.
   assert.equal(inputBoxOf([RULE, '> a', 'b', RULE].join('\n')), undefined)
 })
 
+test('★★ a past message (rule / "> message" / … / rule) is not the input box when the box\'s own rule is broken (2026-12-12)', () => {
+  // measured (agy 1.5.29 under the relay before its fix, tmux 100 columns): each past message has a rule above it
+  const wide = '─'.repeat(100)
+  const broken = ' ─'.repeat(50)
+  const footer = '[Gemini 4 Neon] agytest | Test | ctx 1% | high'
+  const past = ['', RULE, '> Reply with just the word: ok', '', '  ok', '', RULE, '> team test: reply with just the word: team-ok', '', '  team-ok', '']
+  assert.deepEqual(inputBoxOf([...past, wide, '>', wide, footer].join('\n')), [''])
+  assert.deepEqual(inputBoxOf([...past, wide, '> 下書き draft-keep', wide, footer].join('\n')), ['下書き draft-keep'])
+  assert.equal(inputRowOf([...past, wide, '>', wide, footer].join('\n')), '')
+  // the box's rule above broken: not the second past message read as a box with text
+  for (const box of ['>', '> 下書き draft-keep']) {
+    assert.equal(inputBoxOf([...past, broken, box, wide, footer].join('\n')), undefined, box)
+    assert.equal(inputRowOf([...past, broken, box, wide, footer].join('\n')), undefined, box)
+  }
+  // the rule below broken (also cut short)
+  assert.equal(inputBoxOf([...past, wide, '>', broken, footer].join('\n')), undefined)
+  assert.equal(inputBoxOf([...past, wide, '>', '── ─────────', footer].join('\n')), undefined)
+  // a draft of several rows under a broken rule
+  assert.equal(inputBoxOf([...past, broken, '> line one', '  line two', wide, footer].join('\n')), undefined)
+  // a row of the past message's answer that starts with ">" is not a prompt (not closed by a rule)
+  assert.deepEqual(inputBoxOf([...past.slice(0, -1), '> quoted in the answer', '', wide, '>', wide, footer].join('\n')), [''])
+  // a status line of several rows with its own "> …" over a rule is not a prompt (no rule right above it / codex review)
+  assert.deepEqual(inputBoxOf([...past, wide, '>', wide, 'Git status', '> main', '─'.repeat(16)].join('\n')), [''])
+  // ⚠️ a status line shaped like a box under the real one, its last rule with text: not read as the box (codex review)
+  assert.deepEqual(inputBoxOf([...past, wide, '> PC-only draft', wide, '─'.repeat(12), '>', `${'─'.repeat(12)} Tasks`].join('\n')), ['PC-only draft'])
+  // a subagent list focused on a row under a wrapped one (agy review): the box above it is still seen
+  const list = ['  ● Agent(self: Alpha) · Gemini 4 Neon', '    Blocked · Bash · 39s', '> ● Agent(self: Beta) · Gemini 4 Neon  Blocked · Bash · 37s', RULE, '? for shortcuts']
+  assert.deepEqual(inputBoxOf([...past, RULE, '>', RULE, ...list].join('\n')), [''])
+  // a past message with an indented rule on its second row, the box's rule broken over a "/" draft (agy review): no row
+  const ruledPast = ['', RULE, '> check this section:', `  ${'─'.repeat(58)}`, '  details', '', '  ok', '']
+  assert.equal(inputRowOf([...ruledPast, broken, '> /exit', RULE, footer].join('\n')), undefined)
+  assert.equal(inputBoxOf([...ruledPast, broken, '> /exit', RULE, footer].join('\n')), undefined)
+  assert.equal(inputRowOf([...ruledPast, RULE, '> /exit', RULE, footer].join('\n')), '/exit')
+})
+
 test('★ the slash command list shows /compact picked with "enter Select" (measured 1.5.14)', () => {
   const shown = parentWith('> /compact', ['> /compact  Compact the conversation now (summarize history to free up the context window)', '  ↑/↓ Navigate · enter Select · tab Complete', 'esc to cancel    auto · Gemini 4 Neon · high'])
   assert.equal(inputRowOf(shown), '/compact')

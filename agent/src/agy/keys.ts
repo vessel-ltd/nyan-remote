@@ -294,7 +294,12 @@ async function parentViewShown(target: AgyTarget, deps: AgyKeysDeps): Promise<bo
   return viewOwnerOf(s) === 'parent' && !inChildView(s) && parseDialog(s) === undefined && inputRowOf(s) !== undefined
 }
 
-/** Ctrl-L: agy draws its whole screen again (measured 1.5.27: a draft, or "/" with its list open, stays as it was) */
+/**
+ * Ctrl-L: agy draws its whole screen again (measured 1.5.27: a draft, or "/" with its list open, stays as it was).
+ * ⚠️ Only when it printed something since its last Ctrl-L (measured 1.5.29: 3676 bytes, then 0–15 for each press
+ * after; 2508 again after an answer). A copy broken by agy's own output is therefore redrawn; one broken without output
+ * is not, and the box stays unseen (refused as "no-box": resizing the window always redraws).
+ */
 export const AGY_REDRAW = '\x0c'
 /** ★ The first look after the key waits this long, and the next one this long again: the two must agree (a frame read
  *  half drawn could show the box without its draft / codex review: closer looks could both fall inside a pause) */
@@ -523,8 +528,8 @@ export const AGY_SEND_REFUSAL: Record<AgySendFailure, () => [number, string]> = 
   'no-box': () => [
     409,
     t(
-      'PC の agy の入力欄が、nyan の画面の写しに見えません（何も送っていません）。PC で一覧やメニューが開いていれば閉じてください。開いていなければ写しが崩れています: PC の agy で Ctrl+L を押すか、ウィンドウの大きさを少し変えると直ります。そのあと、もう一度してください。',
-      'nyan cannot see the agy input box in its copy of the PC’s screen (nothing was sent). If a list or menu is open in agy on the PC, close it. If not, the copy is garbled: press Ctrl+L in agy on the PC, or resize its window a little. Then try again.',
+      'PC の agy の入力欄が、nyan の画面の写しに見えません（何も送っていません）。PC で一覧やメニューが開いていれば閉じてください。開いていなければ写しが崩れています: PC で agy のウィンドウの大きさを少し変えると直ります（Ctrl+L で直ることもあります）。そのあと、もう一度してください。',
+      'nyan cannot see the agy input box in its copy of the PC’s screen (nothing was sent). If a list or menu is open in agy on the PC, close it. If not, the copy is garbled: resize agy’s window on the PC a little (Ctrl+L in agy may also do it). Then try again.',
     ),
   ],
   'too-soon': () => [429, t('圧縮の合図を送ったところです。', 'A compact was just sent.')],
