@@ -246,6 +246,24 @@ export function parseBanner(screen: string): string | undefined {
 }
 
 /**
+ * ★★ agy's feedback survey in place of the input box (2026-12-12, seen on a team's agy, 1.5.29): " How's the CLI
+ * experience so far? Help us improve:" then " [1] Good  [2] Fine  [3] Bad  [0] Skip" a row or two below. No input box
+ * shows until it is answered, so a team's send was refused as "no box" and a redraw key went onto it. ⚠️ Flush left
+ * or one space in, as agy draws it (an answer quoting it is indented two); the question text is agy's own (its binary).
+ * It can be turned off in agy's /settings ("Show Feedback Survey").
+ */
+export function surveyShown(screen: string): boolean {
+  const rows = screen.split('\n').map((l) => l.replace(/\s+$/, ''))
+  return rows.some((row, i) => {
+    if (!/^ ?How's the CLI experience so far\?/.test(row)) return false
+    const c = rows.slice(i + 1, i + 4).findIndex((r) => /^ ?\[1\] .*\[0\] Skip$/.test(r))
+    // ⚠️ Below every rule and every prompt row: one left above a box (in a copy out of step, its rule cut short) is not
+    //    in its place (agy · codex review)
+    return c >= 0 && !rows.slice(i + 2 + c).some((r) => RULE_LIKE.test(r) || /^>/.test(r))
+  })
+}
+
+/**
  * ★ The screen shows a subagent's view, not the parent's: its footer is the last row (but the status line under it)
  * and says "shift+k kill · esc back" (codex review: the parent's output saying "kill" and "esc back" near the bottom
  * was read as a child's view)
@@ -397,6 +415,8 @@ export function modeHint(row: string, width: number): boolean {
  * "────" / "> abc" / "────"); '' when empty, undefined when no input box is on the screen (a dialog, a subagent's view).
  */
 export function inputRowOf(screen: string): string | undefined {
+  // ⚠️ The survey in the box's place: a past message above it is not the box (agy review: a phone's text went onto it)
+  if (surveyShown(screen)) return undefined
   const rows = screen.split('\n').map((l) => l.replace(/\s+$/, ''))
   for (let i = rows.length - 2; i >= 1; i--) {
     // ⚠️ Not the subagent list's focused row ("> ● Agent(…)", agy 1.5.16 — also between two rules / docs/AGY.md §19.2),
@@ -422,6 +442,7 @@ export function inputRowOf(screen: string): string | undefined {
  * ("> /codesearch …" / "  /config …" / "  ↑/↓ Navigate …") is followed by the footer, not by a rule.
  */
 export function inputBoxOf(screen: string): string[] | undefined {
+  if (surveyShown(screen)) return undefined
   const rows = screen.split('\n').map((l) => l.replace(/\s+$/, ''))
   for (let i = rows.length - 2; i >= 1; i--) {
     if (inSubagentList(rows, i)) continue

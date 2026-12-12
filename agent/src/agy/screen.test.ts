@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { approvalChoicesShown, approvalShows, ownApprovalShows, rowsShowCommand, childViewOf, dialogFits, inChildView, inputBoxOf, inputRowOf, listAgy, listFocused, parseApproval, parseBanner, parseDialog, parseSubagentList, readAgyScreen, respondOffered, slashPicked, viewOwnerOf, sameQuestionText, showsQuestion } from './screen.ts'
+import { surveyShown, approvalChoicesShown, approvalShows, ownApprovalShows, rowsShowCommand, childViewOf, dialogFits, inChildView, inputBoxOf, inputRowOf, listAgy, listFocused, parseApproval, parseBanner, parseDialog, parseSubagentList, readAgyScreen, respondOffered, slashPicked, viewOwnerOf, sameQuestionText, showsQuestion } from './screen.ts'
 
 // ★ Screens as the relay rebuilt them from agy 1.5.13 (2026-11-21), trimmed
 const batch = [
@@ -314,6 +314,45 @@ test('★★ a past message (rule / "> message" / … / rule) is not the input b
   assert.equal(inputRowOf([...ruledPast, broken, '> /exit', RULE, footer].join('\n')), undefined)
   assert.equal(inputBoxOf([...ruledPast, broken, '> /exit', RULE, footer].join('\n')), undefined)
   assert.equal(inputRowOf([...ruledPast, RULE, '> /exit', RULE, footer].join('\n')), '/exit')
+})
+
+test('★★ agy\'s feedback survey in place of the input box (seen on a team\'s agy, 1.5.29 / 2026-12-12)', () => {
+  // as the PC showed it (trimmed): the end of an answer, then the survey, then the status line
+  const survey = [
+    RULE,
+    '> next step',
+    '',
+    '  • checks: all passed',
+    '  • nothing left running',
+    '',
+    " How's the CLI experience so far? Help us improve:",
+    ' [1] Good  [2] Fine  [3] Bad  [0] Skip',
+    '',
+    '[Gemini 4 Neon] pj | (detached)* | agy-3 | ctx 46% | high',
+    '  ⏵⏵ auto | weekly 58% left | 5 hours 54% left',
+  ].join('\n')
+  assert.equal(surveyShown(survey), true)
+  assert.equal(inputBoxOf(survey), undefined)
+  // quoted in an answer (indented as agy indents answers): not the survey
+  assert.equal(surveyShown(survey.replace(" How's", "  How's").replace(' [1]', '  [1]')), false)
+  // the question without its choices, or the choices without the question: not
+  assert.equal(surveyShown(survey.replace(' [1] Good  [2] Fine  [3] Bad  [0] Skip', '')), false)
+  assert.equal(surveyShown(survey.replace(" How's the CLI experience so far? Help us improve:", ' Something else:')), false)
+  // left above a box (a rule under it, also a broken one): not in its place (agy review)
+  const above = [" How's the CLI experience so far? Help us improve:", ' [1] Good  [2] Fine  [3] Bad  [0] Skip']
+  assert.equal(surveyShown([...above, RULE, '> next step', '', '  done', '', ' ─'.repeat(30), '>', RULE, 'status'].join('\n')), false)
+  assert.equal(surveyShown([...above, RULE, '> line one', '  line two', RULE, '? for shortcuts'].join('\n')), false)
+  // left above a box whose rules are cut short in the copy: a prompt row below it (codex review)
+  assert.equal(surveyShown(['  report', ...above, '', '>', '── ────', 'status'].join('\n')), false)
+  // ★ the live survey under past messages: no box read from them (agy review)
+  const turns = ['', RULE, '> first', '', '  ok', '', RULE, '> second', '', '  done', '']
+  const live = [...turns, ...above, '', 'status'].join('\n')
+  assert.equal(surveyShown(live), true)
+  assert.equal(inputBoxOf(live), undefined)
+  assert.equal(inputRowOf(live), undefined)
+  const ruled = ['', RULE, '> check this section:', `  ${'─'.repeat(58)}`, '  details', '', ...above, '', 'status'].join('\n')
+  assert.equal(inputRowOf(ruled), undefined)
+  assert.equal(inputBoxOf(ruled), undefined)
 })
 
 test('★ the slash command list shows /compact picked with "enter Select" (measured 1.5.14)', () => {

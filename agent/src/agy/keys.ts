@@ -52,7 +52,7 @@ import {
 } from '../claude/keys.ts'
 import { callBeforeState, readTailRecords, turnEnd, type PendingCall } from './pending.ts'
 import { parseAgyQuestion, questionTextsOf, type AgyAnswerPlan, type AgyQuestion, type AgyStep } from './questions.ts'
-import { approvalChoicesShown, approvalShows, ownApprovalShows, childViewOf, dialogFits, inChildView, inputBoxOf, inputRowOf, listAgy, listFocused, noteUnlisted, parseApproval, previewAsks, parseBanner, parseSubagentList, respondOffered, slashPicked, viewOwnerOf, parseDialog, readAgyScreen, sameQuestionText, showsQuestion, type FooterHint, type ScreenDialog } from './screen.ts'
+import { surveyShown, approvalChoicesShown, approvalShows, ownApprovalShows, childViewOf, dialogFits, inChildView, inputBoxOf, inputRowOf, listAgy, listFocused, noteUnlisted, parseApproval, previewAsks, parseBanner, parseSubagentList, respondOffered, slashPicked, viewOwnerOf, parseDialog, readAgyScreen, sameQuestionText, showsQuestion, type FooterHint, type ScreenDialog } from './screen.ts'
 import {
   AGY_PREFIX,
   AGY_QUESTION_TOOL,
@@ -334,7 +334,7 @@ async function lookForBox<T>(
   mayRedraw = true,
   /** Whether a look soon after a redraw is confirmed by a second one (not while subagents run: same reason) */
   confirmRecent = mayRedraw,
-): Promise<{ screen: string; found: T } | 'shown' | 'no-box' | 'unreachable' | undefined> {
+): Promise<{ screen: string; found: T } | 'shown' | 'survey' | 'no-box' | 'unreachable' | undefined> {
   const look = deps.readScreen ?? ((p: string) => readAgyScreen(p))
   const sock = target.pane.socketPath
   // (with the pid: a new agy on a socket path used again is not held back by the one before / codex review)
@@ -354,6 +354,8 @@ async function lookForBox<T>(
     return again === first ? { screen: first, found } : 'no-box'
   }
   if (shown(first) || parseDialog(first) !== undefined || parseApproval(first) !== undefined || inChildView(first)) return 'shown'
+  // ★ agy's feedback survey: no key onto it (a digit would answer it), the human answers it on the PC
+  if (surveyShown(first)) return 'survey'
   if (!mayRedraw) return 'no-box'
   if (last !== undefined && Date.now() - last < (deps.redrawGapMs ?? AGY_REDRAW_GAP_MS)) return 'no-box'
   const res = await writeControl(sock, AGY_REDRAW, { beforeWrite: () => !mayKey() })
@@ -416,6 +418,7 @@ export type AgySendFailure =
   | 'no-screen'
   | 'draft'
   | 'no-box'
+  | 'survey'
   | 'not-empty'
   | 'box-unchecked'
   | 'too-soon'
@@ -530,6 +533,13 @@ export const AGY_SEND_REFUSAL: Record<AgySendFailure, () => [number, string]> = 
     t(
       'PC の agy の入力欄が、nyan の画面の写しに見えません（何も送っていません）。PC で一覧やメニューが開いていれば閉じてください。開いていなければ写しが崩れています: PC で agy のウィンドウの大きさを少し変えると直ります（Ctrl+L で直ることもあります）。そのあと、もう一度してください。',
       'nyan cannot see the agy input box in its copy of the PC’s screen (nothing was sent). If a list or menu is open in agy on the PC, close it. If not, the copy is garbled: resize agy’s window on the PC a little (Ctrl+L in agy may also do it). Then try again.',
+    ),
+  ],
+  survey: () => [
+    409,
+    t(
+      'PC の agy にアンケート（How\'s the CLI experience so far?）が出ていて、入力欄がありません（何も送っていません）。PC で答えてください（0 で飛ばせます）。そのあと、もう一度してください。今後出さないようにするなら、agy の /settings で「Show Feedback Survey」をオフにできます。',
+      'agy on the PC shows its feedback survey (How\'s the CLI experience so far?) instead of the input box (nothing was sent). Answer it on the PC (0 skips it), then try again. To stop it showing, turn off "Show Feedback Survey" in agy’s /settings.',
     ),
   ],
   'too-soon': () => [429, t('圧縮の合図を送ったところです。', 'A compact was just sent.')],
@@ -697,7 +707,11 @@ export async function sendToAgy(
     // ★ The slow lock probe first (without blocking), then the screen, then only quick checks right before each key: a
     //   card the parent opens meanwhile shows on the screen, which is read after the probe (codex review)
     const probe = withKids ? await probedChecks(deps, readTailRecords, target.pid) : undefined
-    if (withKids && !(await parentViewShown(target, deps))) return fail('subagent')
+    if (withKids && !(await parentViewShown(target, deps))) {
+      // (the survey hides the subagent list too: told as the survey, not "go back to the main screen" / codex review)
+      const s = target.pane.screen ? await (deps.readScreen ?? ((p: string) => readAgyScreen(p)))(target.pane.socketPath) : undefined
+      return fail(s !== undefined && surveyShown(s) ? 'survey' : 'subagent')
+    }
     // ⚠️ A draft left in the box that starts like a command ("/", "!", "?"): the text would be joined to it and run as
     //    that command — "/" + "exit the tests" closes agy (codex review). Read on a relay that shows the screen.
     const keyHolds: LockCheck = probe ? probe.holdsLock : holds
@@ -714,6 +728,7 @@ export async function sendToAgy(
       //    under the prompt read as an empty one-row box (codex · agy review)
       const got = await lookForBox(target, deps, inputBoxOf, mayKey, undefined, !withKids)
       if (got === 'unreachable') return fail('unreachable')
+      if (got === 'survey') return fail('survey')
       if (got === undefined || got === 'shown') return fail('draft')
       if (got === 'no-box') return fail(keyRefused ?? 'no-box')
       if (got.found.some((row) => row !== '')) return fail('not-empty')
@@ -725,6 +740,7 @@ export async function sendToAgy(
       //    half drawn could hide a "/" draft the text would run as a command (codex review)
       const got = await lookForBox(target, deps, inputRowOf, mayKey, (x) => inputBoxOf(x) !== undefined, false, !withKids)
       if (got === 'unreachable') return fail('unreachable')
+      if (got === 'survey') return fail('survey')
       if (got === 'no-box') return fail(keyRefused ?? 'no-box')
       if (got === undefined || got === 'shown' || unsafeDraft(got.screen)) return fail('draft')
     }
@@ -796,7 +812,7 @@ export async function compactAgy(
     if (left !== 'ok') return fail(left)
     // ★ No redraw key here, but a look soon after one is confirmed by a second (`lookForBox` / codex review)
     const got = await lookForBox(target, deps, inputRowOf, () => false, () => true)
-    if (got === undefined || got === 'shown' || got === 'no-box' || got === 'unreachable') return fail('unsure')
+    if (got === undefined || got === 'shown' || got === 'survey' || got === 'no-box' || got === 'unreachable') return fail('unsure')
     const look = deps.readScreen ?? ((p: string) => readAgyScreen(p))
     const box = got.found
     if (box !== '') return fail('draft')
@@ -822,6 +838,8 @@ export async function compactAgy(
         const s = await look(target.pane.socketPath)
         const box = s === undefined ? undefined : inputRowOf(s)
         if (box !== undefined && box !== AGY_COMPACT.command && box !== '') return fail('partial')
+        // (no Ctrl-U onto agy's survey: it hides the box, and what it takes is not measured / codex review)
+        if (s !== undefined && surveyShown(s)) return fail('partial')
         if (!(await line.write(AGY_COMPACT_CLEAR))) return fail('partial')
         const end = Date.now() + (deps.screenSettleMs ?? SCREEN_SETTLE_MS)
         for (;;) {

@@ -2486,6 +2486,22 @@ test('★★ compact: the box pushed off a short pane by the list (not readable)
   assert.deepEqual(l.got, ['/compact', '\x15'])
 })
 
+test('★ the survey while a subagent runs, and the survey in place of "/compact": told as the survey, no key onto it (codex review)', async (t) => {
+  const l = await lab(t)
+  const survey = ['  ok', '', " How's the CLI experience so far? Help us improve:", ' [1] Good  [2] Fine  [3] Bad  [0] Skip', '', 'status'].join('\n')
+  l.setState({ subagents: [{ name: 'self', role: 'run', status: 'running' }] })
+  withScreenPane(l, () => survey)
+  assert.equal((await sendToAgy(A, 'hello', l.deps)).reason, 'survey')
+  assert.equal((await sendToAgy(A, 'hello', l.deps, undefined, { emptyBoxOnly: true })).reason, 'survey')
+  assert.deepEqual(l.got, [])
+  const m = await lab(t)
+  compactScreen(m)
+  const RULE = '─'.repeat(60)
+  m.deps.readScreen = async () => (m.got.length === 0 ? ['  ok', RULE, '>', RULE, '? for shortcuts'].join('\n') : survey)
+  assert.equal((await compactAgy(A, m.deps, () => Date.now() + 2e8)).reason, 'partial')
+  assert.deepEqual(m.got, ['/compact'])
+})
+
 /** The pane says the relay shows the screen; the screen is `screen` */
 function withScreenPane(l: Lab, screen: () => string): void {
   const pane = join(l.root, 'panes', `${PID}.json`)
@@ -2697,6 +2713,27 @@ test('★★ send: the phone’s text does not go onto a "/" draft under a broke
   withScreenPane(l, () => s)
   const res = await sendToAgy(A, 'hello', l.deps)
   assert.equal(res.ok, false)
+  await settle()
+  assert.equal(l.got.join(''), '')
+})
+
+test('★★ send: agy\'s feedback survey is not typed onto, nor redrawn: refused with its own words (2026-12-12)', async (t) => {
+  const l = await lab(t)
+  const s = [RULE60, '> next step', '', '  done', '', " How's the CLI experience so far? Help us improve:", ' [1] Good  [2] Fine  [3] Bad  [0] Skip', '', 'status'].join('\n')
+  withScreenPane(l, () => s)
+  l.deps.screenSettleMs = 1000
+  const team = await sendToAgy(A, 'next step', l.deps, undefined, { emptyBoxOnly: true })
+  assert.equal(team.reason, 'survey')
+  assert.match(team.message ?? '', /Show Feedback Survey/)
+  const phone = await sendToAgy(A, 'next step', l.deps)
+  assert.equal(phone.reason, 'survey')
+  await settle()
+  assert.equal(l.got.join(''), '')
+  // under past messages, one with a rule on its second row (agy review): still the survey, nothing typed
+  const survey = [" How's the CLI experience so far? Help us improve:", ' [1] Good  [2] Fine  [3] Bad  [0] Skip', '', 'status']
+  withScreenPane(l, () => ['', RULE60, '> first', '', '  ok', '', RULE60, '> check this section:', `  ${'─'.repeat(58)}`, '  details', '', ...survey].join('\n'))
+  assert.equal((await sendToAgy(A, 'hello', l.deps)).reason, 'survey')
+  assert.equal((await sendToAgy(A, 'hello', l.deps, undefined, { emptyBoxOnly: true })).reason, 'survey')
   await settle()
   assert.equal(l.got.join(''), '')
 })

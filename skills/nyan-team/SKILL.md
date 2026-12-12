@@ -77,7 +77,9 @@ Every member is reached the same way, whatever its tool (Claude, Codex or agy):
   - A send that fails may still have started (Codex) or left text typed in the prompt (agy): check `nyan team status`
     / `read`, and for agy ask the user to look at the PC, before trying again. nyan types into an agy member only
     when its prompt on the PC is empty (no need to ask the user beforehand): if `send` says the box has text, ask the
-    user to empty it on the PC, then send again.
+    user to empty it on the PC, then send again. If it says agy shows its feedback survey, ask the user to answer it on
+    the PC (0 skips it), then send again, and tell them it can be turned off in agy's `/settings` ("Show Feedback
+    Survey").
 - **Results**: when a member's turn finishes you receive a message from `nyan-team` with its last words (once, at that
   moment; if it does not reach you the user's phone rings instead — use `nyan team read m2`). **A Codex or agy lead**
   gets them as a new turn that starts with `[nyan-team]`, only when it is idle (agy: and only while its input box on
